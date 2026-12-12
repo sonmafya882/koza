@@ -1,0 +1,2242 @@
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
+import {
+  AudioLines,
+  HeadphoneOff,
+  Headphones,
+  Mic,
+  MicOff,
+  PhoneOff,
+  Settings,
+  UploadCloud,
+  Volume2,
+  X,
+} from 'lucide-react';
+import { onAuthStateChanged, signOut } from 'firebase/auth';
+import { doc, getDoc } from 'firebase/firestore';
+import { AuthScreen, type BlockedAccessInfo } from './components/AuthScreen';
+import { ChannelSidebar } from './components/ChannelSidebar';
+import { ChatHeader } from './components/ChatHeader';
+import { FriendsModal } from './components/FriendsModal';
+import { FriendsView } from './components/FriendsView';
+import { ForumChannelView } from './components/ForumChannelView';
+import { InviteModal } from './components/InviteModal';
+import { LeftEdgePullHandle } from './components/LeftEdgePullHandle';
+import { MediaFeedView } from './components/MediaFeedView';
+import { MediaLightbox } from './components/MediaLightbox';
+import { MemberSidebar } from './components/MemberSidebar';
+import { MessageComposer } from './components/MessageComposer';
+import { MessageList } from './components/MessageList';
+import { ChannelModal, ServerModal } from './components/Modals';
+import { OfflineIndicator } from './components/PWAInstallButton';
+import { PollChannelView } from './components/PollChannelView';
+import { ProfileCardModal } from './components/ProfileCardModal';
+import { SettingsModal, type SettingsTabId } from './components/SettingsModal';
+import { VoiceStageView, type VoiceFloatingReaction } from './components/VoiceStageView';
+import { auth, firestoreDb } from './firebase';
+import { useVoiceChat } from './hooks/useVoiceChat';
+import type {
+  AppPreferences,
+  Attachment,
+  Channel,
+  ChannelType,
+  ChatMessage,
+  DmThread,
+  ForumPost,
+  ForumReply,
+  FriendRelation,
+  PollItem,
+  ServerInviteCard,
+  ServerSummary,
+  StagedUpload,
+  UserProfile,
+  VoiceParticipant,
+  WebRtcSignalPayload,
+} from './types/chat';
+import {
+  clampChannelSidebarWidth,
+  classifyAttachmentKind,
+  DEFAULT_APP_PREFS,
+  groupVoiceParticipantsByChannel,
+  normalizeInviteCode,
+  shouldOpenPullDrawer,
+  SIDEBAR_DEFAULT_WIDTH,
+  upsertMessageIdempotent,
+} from './utils/chatLogic';
+import {
+  acceptFriendInFirestore,
+  checkUserAccessAllowed,
+  deleteMessageInFirestore,
+  editMessageInFirestore,
+  ensureUserWorkspaceBootstrap,
+  joinServerByInviteCode,
+  joinVoiceInFirestore,
+  leaveVoiceInFirestore,
+  mapPublicProfileDoc,
+  removeFriendInFirestore,
+  sendFriendRequestInFirestore,
+  sendMessageInFirestore,
+  sendVoiceReactionInFirestore,
+  sendVoiceSignalInFirestore,
+  setTypingInFirestore,
+  setUserOnlineStatus,
+  startDmWithUserInFirestore,
+  subscribeChannelMessages,
+  subscribeChannelPolls,
+  subscribeDmMessages,
+  subscribeDmThreads,
+  subscribeForumPosts,
+  subscribeForumReplies,
+  subscribeFriendships,
+  subscribeMyVoiceSignals,
+  subscribePublicDirectory,
+  subscribeServerMembers,
+  subscribeServerVoiceParticipants,
+  subscribeTypingStatus,
+  subscribeUserServers,
+  subscribeVoiceReactions,
+  toggleMessageReactionInFirestore,
+  updateVoiceStateInFirestore,
+} from './utils/firebaseData';
+import { uploadFileInChunks, type UploadScopeTarget } from './utils/uploader';
+
+const APP_PREFS_STORAGE_KEY = 'kora_app_preferences';
+
+function loadAppPreferences(): AppPreferences {
+  try {
+    const raw = window.localStorage.getItem(APP_PREFS_STORAGE_KEY);
+    if (!raw) return DEFAULT_APP_PREFS;
+    const parsed = JSON.parse(raw) as Partial<AppPreferences>;
+    return {
+      soundEffects: typeof parsed.soundEffects === 'boolean' ? parsed.soundEffects : DEFAULT_APP_PREFS.soundEffects,
+      compactMode: typeof parsed.compactMode === 'boolean' ? parsed.compactMode : DEFAULT_APP_PREFS.compactMode,
+      enterToSend: typeof parsed.enterToSend === 'boolean' ? parsed.enterToSend : DEFAULT_APP_PREFS.enterToSend,
+      fontSize:
+        parsed.fontSize === 'sm' || parsed.fontSize === 'md' || parsed.fontSize === 'lg'
+          ? parsed.fontSize
+          : DEFAULT_APP_PREFS.fontSize,
+      timeFormat:
+        parsed.timeFormat === '12h' || parsed.timeFormat === '24h'
+          ? parsed.timeFormat
+          : DEFAULT_APP_PREFS.timeFormat,
+      showAvatars: typeof parsed.showAvatars === 'boolean' ? parsed.showAvatars : DEFAULT_APP_PREFS.showAvatars,
+      largeMediaPreview:
+        typeof parsed.largeMediaPreview === 'boolean'
+          ? parsed.largeMediaPreview
+          : DEFAULT_APP_PREFS.largeMediaPreview,
+      sendTypingIndicator:
+        typeof parsed.sendTypingIndicator === 'boolean'
+          ? parsed.sendTypingIndicator
+          : DEFAULT_APP_PREFS.sendTypingIndicator,
+      themeSurface:
+        parsed.themeSurface === 'obsidian' ||
+        parsed.themeSurface === 'midnight' ||
+        parsed.themeSurface === 'charcoal'
+          ? parsed.themeSurface
+          : DEFAULT_APP_PREFS.themeSurface,
+      dmNotifications:
+        typeof parsed.dmNotifications === 'boolean' ? parsed.dmNotifications : DEFAULT_APP_PREFS.dmNotifications,
+      mentionSound:
+        typeof parsed.mentionSound === 'boolean' ? parsed.mentionSound : DEFAULT_APP_PREFS.mentionSound,
+      voiceJoinSound:
+        typeof parsed.voiceJoinSound === 'boolean' ? parsed.voiceJoinSound : DEFAULT_APP_PREFS.voiceJoinSound,
+      autoOpenVoiceStage:
+        typeof parsed.autoOpenVoiceStage === 'boolean'
+          ? parsed.autoOpenVoiceStage
+          : DEFAULT_APP_PREFS.autoOpenVoiceStage,
+    };
+  } catch {
+    return DEFAULT_APP_PREFS;
+  }
+}
+
+export default function App() {
+  const [authChecked, setAuthChecked] = useState(false);
+  const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
+  const [blockedAccess, setBlockedAccess] = useState<BlockedAccessInfo | null>(null);
+  const [servers, setServers] = useState<ServerSummary[]>([]);
+  const [rawDmThreads, setRawDmThreads] = useState<DmThread[]>([]);
+  const [directoryUsers, setDirectoryUsers] = useState<UserProfile[]>([]);
+  const [rawFriends, setRawFriends] = useState<FriendRelation[]>([]);
+  const [onlineUserIds, setOnlineUserIds] = useState<Set<string>>(new Set());
+  const [browserOnline, setBrowserOnline] = useState<boolean>(
+    typeof navigator !== 'undefined' ? navigator.onLine : true,
+  );
+
+  const [activeMode, setActiveMode] = useState<'dm' | 'server'>('server');
+  const [dmSubView, setDmSubView] = useState<'friends' | 'thread'>('thread');
+  const [activeServerId, setActiveServerId] = useState<string | null>(null);
+  const [activeChannelId, setActiveChannelId] = useState<string | null>(null);
+  const [activeDmThreadId, setActiveDmThreadId] = useState<string | null>(null);
+
+  const [viewMode, setViewMode] = useState<'chat' | 'media'>('chat');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [showMemberSidebar, setShowMemberSidebar] = useState(true);
+  const [mobileMembersOpen, setMobileMembersOpen] = useState(false);
+  const [leftPanelOpen, setLeftPanelOpen] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('kora_left_panel_open') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [channelSidebarWidth, setChannelSidebarWidth] = useState<number>(() => {
+    try {
+      const saved = Number(window.localStorage.getItem('kora_channel_sidebar_width'));
+      if (saved > 0) return clampChannelSidebarWidth(saved).width;
+    } catch {
+      // Ignore storage errors
+    }
+    return SIDEBAR_DEFAULT_WIDTH;
+  });
+  const [pullOffset, setPullOffset] = useState<number | null>(null);
+  const [isResizingSidebar, setIsResizingSidebar] = useState(false);
+
+  const [appPreferences, setAppPreferences] = useState<AppPreferences>(loadAppPreferences);
+  const updateAppPreferences = useCallback((partial: Partial<AppPreferences>) => {
+    setAppPreferences((prev) => {
+      const next = { ...prev, ...partial };
+      try {
+        window.localStorage.setItem(APP_PREFS_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage error
+      }
+      return next;
+    });
+  }, []);
+
+  const updateLeftPanelOpen = useCallback((open: boolean) => {
+    setLeftPanelOpen(open);
+    try {
+      window.localStorage.setItem('kora_left_panel_open', open ? 'true' : 'false');
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  const [rawMessages, setRawMessages] = useState<ChatMessage[]>([]);
+  const [messagesLoading, setMessagesLoading] = useState(false);
+  const [pollsByChannel, setPollsByChannel] = useState<Record<string, PollItem[]>>({});
+  const [pollsLoading, setPollsLoading] = useState(false);
+  const [forumPostsByChannel, setForumPostsByChannel] = useState<Record<string, ForumPost[]>>({});
+  const [forumRepliesByPost, setForumRepliesByPost] = useState<Record<string, ForumReply[]>>({});
+  const [activeForumPostId, setActiveForumPostId] = useState<string | null>(null);
+  const [forumLoading, setForumLoading] = useState(false);
+
+  const [rawServerMembers, setRawServerMembers] = useState<UserProfile[]>([]);
+  const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
+  const [stagedUploads, setStagedUploads] = useState<StagedUpload[]>([]);
+  const [isDraggingOver, setIsDraggingOver] = useState(false);
+  const [typingMap, setTypingMap] = useState<Map<string, string>>(new Map());
+
+  const [lightboxItem, setLightboxItem] = useState<{
+    attachment: Attachment;
+    authorName: string;
+    createdAt: number;
+  } | null>(null);
+
+  const [serverModalOpen, setServerModalOpen] = useState(false);
+  const [pendingUrlInviteCode, setPendingUrlInviteCode] = useState('');
+  const [channelModalOpen, setChannelModalOpen] = useState(false);
+  const [channelModalDefaultType, setChannelModalDefaultType] = useState<ChannelType>('text');
+  const [settingsModalOpen, setSettingsModalOpen] = useState(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTabId>('profile');
+  const [inviteModalOpen, setInviteModalOpen] = useState(false);
+  const [friendsModalOpen, setFriendsModalOpen] = useState(false);
+  const [profileCardUser, setProfileCardUser] = useState<UserProfile | null>(null);
+
+  const [voiceParticipantsByChannel, setVoiceParticipantsByChannel] = useState<
+    Record<string, VoiceParticipant[]>
+  >({});
+  const [voiceErrorBanner, setVoiceErrorBanner] = useState<string | null>(null);
+  const [voiceStageOpen, setVoiceStageOpen] = useState(false);
+  const [voiceReactions, setVoiceReactions] = useState<VoiceFloatingReaction[]>([]);
+
+  const voiceSignalHandlerRef = useRef<
+    ((payload: { fromUserId: string; channelId: string; signal: WebRtcSignalPayload }) => void) | null
+  >(null);
+
+  const currentUserRef = useRef<UserProfile | null>(null);
+  currentUserRef.current = currentUser;
+  const serversRef = useRef<ServerSummary[]>([]);
+  serversRef.current = servers;
+  const activeServerIdRef = useRef<string | null>(null);
+  activeServerIdRef.current = activeServerId;
+  const appPrefsRef = useRef<AppPreferences>(appPreferences);
+  appPrefsRef.current = appPreferences;
+  const activeVoiceChannelRef = useRef<{ id: string; serverId: string } | null>(null);
+  const voiceParticipantsByServerRef = useRef<Map<string, VoiceParticipant[]>>(new Map());
+  const prevVoicePeerIdsRef = useRef<Set<string>>(new Set());
+  const seenMsgIdsRef = useRef<Set<string>>(new Set());
+  const messageStreamPrimedRef = useRef(false);
+
+  const activeTargetRef = useRef<{
+    mode: 'dm' | 'server';
+    channelId: string | null;
+    dmThreadId: string | null;
+  }>({
+    mode: 'server',
+    channelId: null,
+    dmThreadId: null,
+  });
+
+  activeTargetRef.current = {
+    mode: activeMode,
+    channelId: activeChannelId,
+    dmThreadId: activeDmThreadId,
+  };
+
+  const directoryById = useMemo(
+    () => new Map(directoryUsers.map((u) => [u.id, u])),
+    [directoryUsers],
+  );
+  const directoryByIdRef = useRef<Map<string, UserProfile>>(directoryById);
+  directoryByIdRef.current = directoryById;
+
+  const dmThreads = useMemo(
+    () =>
+      rawDmThreads.map((t) => {
+        const freshPeer = directoryById.get(t.peer.id);
+        return {
+          ...t,
+          peer: {
+            ...(freshPeer ?? t.peer),
+            online: onlineUserIds.has(t.peer.id),
+          },
+        };
+      }),
+    [rawDmThreads, directoryById, onlineUserIds],
+  );
+
+  const friends = useMemo(
+    () =>
+      rawFriends.map((f) => {
+        const freshPeer = directoryById.get(f.peer.id);
+        return {
+          ...f,
+          peer: {
+            ...(freshPeer ?? f.peer),
+            online: onlineUserIds.has(f.peer.id),
+          },
+        };
+      }),
+    [rawFriends, directoryById, onlineUserIds],
+  );
+
+  const serverMembers = useMemo(
+    () =>
+      rawServerMembers.map((m) => {
+        const fresh = directoryById.get(m.id);
+        return {
+          ...(fresh ?? m),
+          online: onlineUserIds.has(m.id),
+        };
+      }),
+    [rawServerMembers, directoryById, onlineUserIds],
+  );
+
+  const messages = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return rawMessages;
+    return rawMessages.filter(
+      (m) =>
+        m.content.toLowerCase().includes(q) ||
+        m.author.displayName.toLowerCase().includes(q) ||
+        m.attachments.some((a) => a.fileName.toLowerCase().includes(q)),
+    );
+  }, [rawMessages, searchQuery]);
+
+  const playUiCue = useCallback((kind: 'voice_join' | 'voice_leave' | 'dm' | 'mention') => {
+    const prefs = appPrefsRef.current;
+    if (!prefs.soundEffects) return;
+    if ((kind === 'voice_join' || kind === 'voice_leave') && !prefs.voiceJoinSound) return;
+    if (kind === 'dm' && !prefs.dmNotifications) return;
+    if (kind === 'mention' && !prefs.mentionSound) return;
+    try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      const now = ctx.currentTime;
+      if (kind === 'voice_join') {
+        osc.frequency.setValueAtTime(523.25, now);
+        osc.frequency.exponentialRampToValueAtTime(659.25, now + 0.12);
+      } else if (kind === 'voice_leave') {
+        osc.frequency.setValueAtTime(523.25, now);
+        osc.frequency.exponentialRampToValueAtTime(392.0, now + 0.12);
+      } else {
+        osc.frequency.setValueAtTime(587.33, now);
+      }
+      gain.gain.setValueAtTime(0.05, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.17);
+      setTimeout(() => {
+        ctx.close().catch(() => {});
+      }, 250);
+    } catch {
+      // Ignore blocked audio cue
+    }
+  }, []);
+
+  const openSettingsModal = useCallback((tab: SettingsTabId = 'profile') => {
+    setSettingsInitialTab(tab);
+    setSettingsModalOpen(true);
+  }, []);
+
+  // Track browser online status for live connection badge
+  useEffect(() => {
+    const onOnline = () => setBrowserOnline(true);
+    const onOffline = () => setBrowserOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
+
+  // Listen to Firebase Auth state on startup (and parse ?invite=CODE)
+  useEffect(() => {
+    let cancelled = false;
+    const params = new URLSearchParams(window.location.search);
+    const urlInvite = normalizeInviteCode(params.get('invite') || '');
+    if (urlInvite) {
+      setPendingUrlInviteCode(urlInvite);
+    }
+
+    const unsub = onAuthStateChanged(auth, async (fbUser) => {
+      if (cancelled) return;
+      if (!fbUser) {
+        setBlockedAccess(null);
+        setCurrentUser(null);
+        setAuthChecked(true);
+        return;
+      }
+
+      try {
+        await fbUser.reload().catch(() => {});
+        if (cancelled) return;
+        const freshUser = auth.currentUser ?? fbUser;
+
+        // Require verified email before entering workspace (keep unverified session active for AuthScreen resend/check)
+        if (!freshUser.emailVerified) {
+          setBlockedAccess(null);
+          setCurrentUser(null);
+          setAuthChecked(true);
+          return;
+        }
+
+        const allowed = await checkUserAccessAllowed(freshUser);
+        if (cancelled) return;
+        if (!allowed) {
+          setBlockedAccess({ email: freshUser.email || '' });
+          setCurrentUser(null);
+          setAuthChecked(true);
+          return;
+        }
+
+        setBlockedAccess(null);
+        if (currentUserRef.current?.id === freshUser.uid) {
+          setAuthChecked(true);
+          return;
+        }
+
+        const profile = await ensureUserWorkspaceBootstrap(freshUser);
+        if (cancelled) return;
+        setCurrentUser(profile);
+        if (urlInvite) {
+          setServerModalOpen(true);
+        }
+      } catch (err) {
+        console.error('Oturum başlatma hatası:', err);
+        if (!cancelled) {
+          setCurrentUser(null);
+        }
+      } finally {
+        if (!cancelled) {
+          setAuthChecked(true);
+        }
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      unsub();
+    };
+  }, []);
+
+  // Best-effort offline presence update on tab close
+  useEffect(() => {
+    if (!currentUser) return;
+    const uid = currentUser.id;
+    const onPageHide = () => {
+      void setUserOnlineStatus(uid, false);
+      const activeVoice = activeVoiceChannelRef.current;
+      if (activeVoice) {
+        void leaveVoiceInFirestore(uid, activeVoice.serverId);
+      }
+    };
+    window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('beforeunload', onPageHide);
+    return () => {
+      window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('beforeunload', onPageHide);
+    };
+  }, [currentUser?.id]);
+
+  // Core Firestore real-time workspace subscriptions when logged in
+  useEffect(() => {
+    if (!currentUser) {
+      setServers([]);
+      setRawDmThreads([]);
+      setDirectoryUsers([]);
+      setRawFriends([]);
+      setOnlineUserIds(new Set());
+      setRawServerMembers([]);
+      setVoiceParticipantsByChannel({});
+      voiceParticipantsByServerRef.current.clear();
+      return;
+    }
+
+    const uid = currentUser.id;
+
+    const unsubDirectory = subscribePublicDirectory(uid, (users, onlineIds) => {
+      setDirectoryUsers(users);
+      setOnlineUserIds(onlineIds);
+      const selfProfile = users.find((u) => u.id === uid);
+      if (selfProfile) {
+        setCurrentUser((prev) =>
+          prev
+            ? {
+                ...prev,
+                displayName: selfProfile.displayName,
+                avatarUrl: selfProfile.avatarUrl,
+                bio: selfProfile.bio,
+                bannerColor: selfProfile.bannerColor,
+                bannerUrl: selfProfile.bannerUrl,
+                customStatus: selfProfile.customStatus,
+                presenceStatus: selfProfile.presenceStatus,
+                accentColor: selfProfile.accentColor,
+                online: selfProfile.online,
+              }
+            : prev,
+        );
+      }
+    });
+
+    const unsubServers = subscribeUserServers(uid, (srvs) => {
+      setServers(srvs);
+      if (srvs.length > 0 && !activeTargetRef.current.channelId && !activeTargetRef.current.dmThreadId) {
+        const firstServer = srvs[0];
+        setActiveMode('server');
+        setActiveServerId(firstServer.id);
+        const firstNonVoice =
+          firstServer.channels.find((c) => c.type !== 'voice') ?? firstServer.channels[0];
+        if (firstNonVoice) {
+          setActiveChannelId(firstNonVoice.id);
+          setViewMode(firstNonVoice.type === 'media' ? 'media' : 'chat');
+        }
+      }
+    });
+
+    const unsubDms = subscribeDmThreads(uid, directoryByIdRef.current, (threads) => {
+      setRawDmThreads(threads);
+    });
+
+    const unsubFriends = subscribeFriendships(uid, directoryByIdRef.current, (list) => {
+      setRawFriends(list);
+    });
+
+    const unsubSignals = subscribeMyVoiceSignals(uid, (payload) => {
+      voiceSignalHandlerRef.current?.(payload);
+    });
+
+    return () => {
+      unsubDirectory();
+      unsubServers();
+      unsubDms();
+      unsubFriends();
+      unsubSignals();
+    };
+  }, [currentUser?.id]);
+
+  const activeServer = useMemo(
+    () => servers.find((s) => s.id === activeServerId) ?? null,
+    [servers, activeServerId],
+  );
+
+  const activeChannel = useMemo(
+    () => activeServer?.channels.find((c) => c.id === activeChannelId) ?? null,
+    [activeServer, activeChannelId],
+  );
+
+  const activeDmThread = useMemo(
+    () => dmThreads.find((d) => d.id === activeDmThreadId) ?? null,
+    [dmThreads, activeDmThreadId],
+  );
+
+  // Sync active server channels if server loads asynchronously after selection
+  useEffect(() => {
+    if (
+      activeMode === 'server' &&
+      activeServer &&
+      activeServer.channels.length > 0 &&
+      !activeChannel
+    ) {
+      const firstNonVoice =
+        activeServer.channels.find((c) => c.type !== 'voice') ?? activeServer.channels[0];
+      if (firstNonVoice) {
+        setActiveChannelId(firstNonVoice.id);
+        setViewMode(firstNonVoice.type === 'media' ? 'media' : 'chat');
+      }
+    }
+  }, [activeMode, activeServer, activeChannel]);
+
+  // Subscribe to active server members
+  useEffect(() => {
+    if (!currentUser || activeMode !== 'server' || !activeServerId) {
+      setRawServerMembers([]);
+      return;
+    }
+    return subscribeServerMembers(activeServerId, (members) => {
+      setRawServerMembers(members);
+    });
+  }, [currentUser?.id, activeMode, activeServerId]);
+
+  // Subscribe to voice participants across all joined servers
+  const joinedServerIdsKey = useMemo(
+    () => servers.map((s) => s.id).sort().join(','),
+    [servers],
+  );
+
+  useEffect(() => {
+    if (!currentUser || !joinedServerIdsKey) {
+      voiceParticipantsByServerRef.current.clear();
+      setVoiceParticipantsByChannel({});
+      return;
+    }
+
+    const ids = joinedServerIdsKey.split(',').filter(Boolean);
+    const idSet = new Set(ids);
+    for (const existingSrvId of [...voiceParticipantsByServerRef.current.keys()]) {
+      if (!idSet.has(existingSrvId)) {
+        voiceParticipantsByServerRef.current.delete(existingSrvId);
+      }
+    }
+
+    const unsubs = ids.map((srvId) =>
+      subscribeServerVoiceParticipants(srvId, (serverId, list) => {
+        voiceParticipantsByServerRef.current.set(serverId, list);
+        const all: VoiceParticipant[] = [];
+        for (const pList of voiceParticipantsByServerRef.current.values()) {
+          all.push(...pList);
+        }
+        setVoiceParticipantsByChannel(groupVoiceParticipantsByChannel(all));
+      }),
+    );
+
+    return () => {
+      for (const unsub of unsubs) unsub();
+    };
+  }, [currentUser?.id, joinedServerIdsKey]);
+
+  // Subscribe to active channel messages, polls, forum posts, and typing indicators
+  useEffect(() => {
+    if (!currentUser) return;
+    if (activeMode === 'server' && (!activeServerId || !activeChannelId)) return;
+    if (activeMode === 'dm' && (dmSubView === 'friends' || !activeDmThreadId)) return;
+
+    setActiveForumPostId(null);
+    setTypingMap(new Map());
+    seenMsgIdsRef.current.clear();
+    messageStreamPrimedRef.current = false;
+
+    if (activeMode === 'server' && activeChannel?.type === 'poll' && activeServerId && activeChannelId) {
+      setPollsLoading(true);
+      const unsubPolls = subscribeChannelPolls(activeServerId, activeChannelId, (polls) => {
+        setPollsByChannel((prev) => ({ ...prev, [activeChannelId]: polls }));
+        setPollsLoading(false);
+      });
+      return () => unsubPolls();
+    }
+
+    if (activeMode === 'server' && activeChannel?.type === 'forum' && activeServerId && activeChannelId) {
+      setForumLoading(true);
+      const unsubForum = subscribeForumPosts(
+        activeServerId,
+        activeChannelId,
+        currentUser.id,
+        (posts) => {
+          setForumPostsByChannel((prev) => ({ ...prev, [activeChannelId]: posts }));
+          setForumLoading(false);
+        },
+      );
+      return () => unsubForum();
+    }
+
+    setMessagesLoading(true);
+    const handleMsgSnapshot = (nextMessages: ChatMessage[]) => {
+      if (!messageStreamPrimedRef.current) {
+        for (const m of nextMessages) {
+          seenMsgIdsRef.current.add(m.id);
+        }
+        messageStreamPrimedRef.current = true;
+      } else {
+        const myId = currentUserRef.current?.id;
+        const myHandle = currentUserRef.current?.username?.toLowerCase();
+        for (const m of nextMessages) {
+          if (seenMsgIdsRef.current.has(m.id)) continue;
+          seenMsgIdsRef.current.add(m.id);
+          if (m.userId !== myId) {
+            if (m.dmThreadId) {
+              playUiCue('dm');
+            } else if (myHandle && m.content.toLowerCase().includes(`@${myHandle}`)) {
+              playUiCue('mention');
+            }
+          }
+        }
+      }
+      setRawMessages(nextMessages);
+      setMessagesLoading(false);
+    };
+
+    const unsubMsgs =
+      activeMode === 'server' && activeServerId && activeChannelId
+        ? subscribeChannelMessages(activeServerId, activeChannelId, handleMsgSnapshot)
+        : activeMode === 'dm' && activeDmThreadId
+          ? subscribeDmMessages(activeDmThreadId, handleMsgSnapshot)
+          : () => {};
+
+    const unsubTyping = subscribeTypingStatus(
+      {
+        mode: activeMode,
+        serverId: activeServerId,
+        channelId: activeChannelId,
+        dmThreadId: activeDmThreadId,
+      },
+      currentUser.id,
+      setTypingMap,
+    );
+
+    return () => {
+      unsubMsgs();
+      unsubTyping();
+    };
+  }, [
+    currentUser?.id,
+    activeMode,
+    dmSubView,
+    activeServerId,
+    activeChannelId,
+    activeChannel?.type,
+    activeDmThreadId,
+    playUiCue,
+  ]);
+
+  // Subscribe to replies of the selected forum post
+  useEffect(() => {
+    if (
+      !currentUser ||
+      activeMode !== 'server' ||
+      activeChannel?.type !== 'forum' ||
+      !activeServerId ||
+      !activeChannelId ||
+      !activeForumPostId
+    ) {
+      return;
+    }
+
+    return subscribeForumReplies(
+      activeServerId,
+      activeChannelId,
+      activeForumPostId,
+      (replies) => {
+        setForumRepliesByPost((prev) => ({ ...prev, [activeForumPostId]: replies }));
+      },
+    );
+  }, [
+    currentUser?.id,
+    activeMode,
+    activeChannel?.type,
+    activeServerId,
+    activeChannelId,
+    activeForumPostId,
+  ]);
+
+  // Voice signaling handlers backed by Firestore
+  const sendVoiceJoin = useCallback(
+    (channelId: string, state: { muted: boolean; deafened: boolean }) => {
+      const user = currentUserRef.current;
+      if (!user) return;
+      const srvId =
+        serversRef.current.find((s) => s.channels.some((c) => c.id === channelId))?.id ||
+        activeServerIdRef.current;
+      if (!srvId) return;
+      void joinVoiceInFirestore({
+        user,
+        serverId: srvId,
+        channelId,
+        muted: state.muted,
+        deafened: state.deafened,
+      });
+    },
+    [],
+  );
+
+  const sendVoiceLeave = useCallback(() => {
+    const uid = currentUserRef.current?.id;
+    const activeVoice = activeVoiceChannelRef.current;
+    if (!uid || !activeVoice) return;
+    void leaveVoiceInFirestore(uid, activeVoice.serverId);
+  }, []);
+
+  const sendVoiceState = useCallback(
+    (state: { muted?: boolean; deafened?: boolean; speaking?: boolean }) => {
+      const uid = currentUserRef.current?.id;
+      const activeVoice = activeVoiceChannelRef.current;
+      if (!uid || !activeVoice) return;
+      void updateVoiceStateInFirestore({
+        userId: uid,
+        serverId: activeVoice.serverId,
+        ...state,
+      });
+    },
+    [],
+  );
+
+  const sendVoiceSignal = useCallback(
+    (toUserId: string, channelId: string, signal: WebRtcSignalPayload) => {
+      const uid = currentUserRef.current?.id;
+      if (!uid) return;
+      void sendVoiceSignalInFirestore(uid, toUserId, channelId, signal);
+    },
+    [],
+  );
+
+  const realtimeConnected = Boolean(currentUser) && browserOnline;
+
+  const {
+    activeVoiceChannel,
+    muted: voiceMuted,
+    deafened: voiceDeafened,
+    listenOnly: voiceListenOnly,
+    voiceNotice,
+    audioPlaybackBlocked,
+    voiceConnectionState,
+    voiceTransportMode,
+    voiceSettings,
+    pttActive,
+    setPttActive,
+    dismissVoiceNotice,
+    unlockAudioPlayback,
+    retryMicrophone,
+    updateVoiceSettings,
+    joinVoiceChannel,
+    leaveVoiceChannel,
+    toggleMute: toggleVoiceMute,
+    toggleDeafen: toggleVoiceDeafen,
+    handleVoiceSignal,
+  } = useVoiceChat({
+    currentUserId: currentUser?.id ?? null,
+    wsConnected: realtimeConnected,
+    relaySupported: false,
+    voiceParticipantsByChannel,
+    sendVoiceJoin,
+    sendVoiceLeave,
+    sendVoiceState,
+    sendVoiceSignal,
+  });
+
+  voiceSignalHandlerRef.current = handleVoiceSignal;
+  activeVoiceChannelRef.current = activeVoiceChannel
+    ? { id: activeVoiceChannel.id, serverId: activeVoiceChannel.serverId }
+    : null;
+
+  // Subscribe to floating reactions while in a voice channel
+  useEffect(() => {
+    if (!currentUser || !activeVoiceChannel) {
+      setVoiceReactions([]);
+      return;
+    }
+    return subscribeVoiceReactions(
+      activeVoiceChannel.serverId,
+      activeVoiceChannel.id,
+      (reaction) => {
+        setVoiceReactions((prev) => [...prev.slice(-15), reaction]);
+        window.setTimeout(() => {
+          setVoiceReactions((prev) => prev.filter((item) => item.id !== reaction.id));
+        }, 3600);
+      },
+    );
+  }, [currentUser?.id, activeVoiceChannel?.id, activeVoiceChannel?.serverId]);
+
+  // Play join/leave sound cues when other participants join or leave active voice room
+  useEffect(() => {
+    if (!activeVoiceChannel || !currentUser) {
+      prevVoicePeerIdsRef.current.clear();
+      return;
+    }
+    const peers = (voiceParticipantsByChannel[activeVoiceChannel.id] ?? [])
+      .filter((p) => p.userId !== currentUser.id)
+      .map((p) => p.userId);
+    const nextSet = new Set(peers);
+    const prevSet = prevVoicePeerIdsRef.current;
+
+    if (prevSet.size > 0 || nextSet.size > 0) {
+      let joined = false;
+      let left = false;
+      for (const id of nextSet) {
+        if (!prevSet.has(id)) joined = true;
+      }
+      for (const id of prevSet) {
+        if (!nextSet.has(id)) left = true;
+      }
+      if (joined) playUiCue('voice_join');
+      else if (left) playUiCue('voice_leave');
+    }
+    prevVoicePeerIdsRef.current = nextSet;
+  }, [activeVoiceChannel?.id, currentUser?.id, voiceParticipantsByChannel, playUiCue]);
+
+  // Push-to-Talk keyboard binding
+  useEffect(() => {
+    if (!activeVoiceChannel || voiceSettings.inputMode !== 'ptt') {
+      setPttActive(false);
+      return;
+    }
+    const targetCode = voiceSettings.pttKey || 'Space';
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.code !== targetCode || e.repeat) return;
+      const activeEl = document.activeElement as HTMLElement | null;
+      if (
+        activeEl &&
+        (activeEl.tagName === 'INPUT' ||
+          activeEl.tagName === 'TEXTAREA' ||
+          activeEl.tagName === 'SELECT' ||
+          activeEl.isContentEditable)
+      ) {
+        return;
+      }
+      if (targetCode === 'Space') e.preventDefault();
+      setPttActive(true);
+    };
+    const handleKeyUp = (e: KeyboardEvent) => {
+      if (e.code !== targetCode) return;
+      setPttActive(false);
+    };
+    const handleBlur = () => setPttActive(false);
+
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('keyup', handleKeyUp);
+    window.addEventListener('blur', handleBlur);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keyup', handleKeyUp);
+      window.removeEventListener('blur', handleBlur);
+      setPttActive(false);
+    };
+  }, [activeVoiceChannel, voiceSettings.inputMode, voiceSettings.pttKey, setPttActive]);
+
+  const mediaCount = useMemo(
+    () =>
+      messages.reduce(
+        (acc, msg) =>
+          acc +
+          msg.attachments.filter((a) => a.kind === 'image' || a.kind === 'video').length +
+          (msg.gifUrl ? 1 : 0),
+        0,
+      ),
+    [messages],
+  );
+
+  const totalLeftPanelWidth = channelSidebarWidth;
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') {
+        e.preventDefault();
+        updateLeftPanelOpen(!leftPanelOpen);
+      } else if (e.key === 'Escape' && leftPanelOpen && window.innerWidth < 768) {
+        updateLeftPanelOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [leftPanelOpen, updateLeftPanelOpen]);
+
+  const handleStartPull = useCallback(
+    (startX: number) => {
+      const startTime = performance.now();
+      let maxDelta = 0;
+
+      const onPointerMove = (moveEvent: PointerEvent) => {
+        const deltaX = Math.max(0, moveEvent.clientX - startX);
+        if (deltaX > maxDelta) maxDelta = deltaX;
+        if (deltaX > 4) {
+          setPullOffset(Math.min(totalLeftPanelWidth, deltaX));
+        }
+      };
+
+      const finishPull = (endClientX: number) => {
+        window.removeEventListener('pointermove', onPointerMove);
+        window.removeEventListener('pointerup', onPointerUp);
+        window.removeEventListener('pointercancel', onPointerCancel);
+        setPullOffset(null);
+        const deltaX = Math.max(0, endClientX - startX);
+        const elapsed = Math.max(16, performance.now() - startTime);
+        const velocity = deltaX / elapsed;
+        if (maxDelta > 5 && shouldOpenPullDrawer(deltaX, velocity)) {
+          updateLeftPanelOpen(true);
+        }
+      };
+
+      const onPointerUp = (upEvent: PointerEvent) => finishPull(upEvent.clientX);
+      const onPointerCancel = (cancelEvent: PointerEvent) => finishPull(cancelEvent.clientX);
+
+      window.addEventListener('pointermove', onPointerMove);
+      window.addEventListener('pointerup', onPointerUp);
+      window.addEventListener('pointercancel', onPointerCancel);
+    },
+    [totalLeftPanelWidth, updateLeftPanelOpen],
+  );
+
+  const handleResizeStart = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      const startX = e.clientX;
+      const startWidth = channelSidebarWidth;
+      setIsResizingSidebar(true);
+
+      const onPointerMove = (moveEvent: PointerEvent) => {
+        const rawWidth = startWidth + (moveEvent.clientX - startX);
+        const { width, shouldCollapse } = clampChannelSidebarWidth(rawWidth);
+        if (shouldCollapse) {
+          cleanup();
+          updateLeftPanelOpen(false);
+          return;
+        }
+        setChannelSidebarWidth(width);
+        try {
+          window.localStorage.setItem('kora_channel_sidebar_width', String(width));
+        } catch {
+          // Ignore storage errors
+        }
+      };
+
+      const cleanup = () => {
+        setIsResizingSidebar(false);
+        window.removeEventListener('pointermove', onPointerMove);
+        window.removeEventListener('pointerup', cleanup);
+        window.removeEventListener('pointercancel', cleanup);
+      };
+
+      window.addEventListener('pointermove', onPointerMove);
+      window.addEventListener('pointerup', cleanup);
+      window.addEventListener('pointercancel', cleanup);
+    },
+    [channelSidebarWidth, updateLeftPanelOpen],
+  );
+
+  const closeOnMobileViewport = () => {
+    if (window.innerWidth < 768) {
+      updateLeftPanelOpen(false);
+    }
+  };
+
+  const resolveUserProfileById = async (userId: string): Promise<UserProfile | null> => {
+    if (currentUser && userId === currentUser.id) return currentUser;
+    const cached =
+      directoryById.get(userId) ||
+      serverMembers.find((u) => u.id === userId) ||
+      friends.find((f) => f.peer.id === userId)?.peer ||
+      dmThreads.find((d) => d.peer.id === userId)?.peer;
+    if (cached) return cached;
+
+    try {
+      const snap = await getDoc(doc(firestoreDb, 'public_profiles', userId));
+      if (snap.exists()) {
+        return mapPublicProfileDoc(snap.data() as Record<string, unknown>, currentUser?.id);
+      }
+    } catch {
+      // Ignore fetch error
+    }
+    return null;
+  };
+
+  const buildInviteCard = (inviteCode: string): ServerInviteCard | null => {
+    const clean = normalizeInviteCode(inviteCode);
+    const matched =
+      servers.find((s) => normalizeInviteCode(s.inviteCode) === clean) ?? activeServer;
+    if (!matched) return null;
+    const memberCount =
+      matched.id === activeServer?.id ? Math.max(1, serverMembers.length) : 1;
+    return {
+      serverId: matched.id,
+      name: matched.name,
+      iconText: matched.iconText,
+      iconColor: matched.iconColor,
+      avatarUrl: matched.avatarUrl,
+      inviteCode: matched.inviteCode || clean,
+      memberCount,
+    };
+  };
+
+  const handleSelectServer = (serverId: string) => {
+    const srv = servers.find((s) => s.id === serverId);
+    setActiveMode('server');
+    setVoiceStageOpen(false);
+    setActiveServerId(serverId);
+    setActiveDmThreadId(null);
+    setReplyTo(null);
+    setTypingMap(new Map());
+    if (srv && srv.channels.length > 0) {
+      const firstCh = srv.channels.find((c) => c.type !== 'voice') ?? srv.channels[0];
+      setActiveChannelId(firstCh.id);
+      setViewMode(firstCh.type === 'media' ? 'media' : 'chat');
+    } else {
+      setActiveChannelId(null);
+    }
+  };
+
+  const handleSelectChannel = (channel: Channel) => {
+    setActiveMode('server');
+    setVoiceStageOpen(false);
+    setActiveChannelId(channel.id);
+    setActiveDmThreadId(null);
+    setReplyTo(null);
+    setTypingMap(new Map());
+    setViewMode(channel.type === 'media' ? 'media' : 'chat');
+    closeOnMobileViewport();
+  };
+
+  const handleJoinVoiceChannelUi = (channel: Channel) => {
+    if (!activeServer) return;
+    if (activeVoiceChannel?.id === channel.id) {
+      setVoiceStageOpen(true);
+      closeOnMobileViewport();
+      return;
+    }
+    playUiCue('voice_join');
+    void joinVoiceChannel(channel, activeServer.name);
+    if (appPreferences.autoOpenVoiceStage) {
+      setVoiceStageOpen(true);
+    }
+    closeOnMobileViewport();
+  };
+
+  const handleLeaveVoiceChannelUi = () => {
+    playUiCue('voice_leave');
+    setVoiceStageOpen(false);
+    leaveVoiceChannel();
+  };
+
+  const handleSelectDmHome = () => {
+    setActiveMode('dm');
+    setVoiceStageOpen(false);
+    setReplyTo(null);
+    setTypingMap(new Map());
+    setViewMode('chat');
+    if (activeDmThreadId) {
+      setDmSubView('thread');
+    } else if (dmThreads.length > 0) {
+      setActiveDmThreadId(dmThreads[0].id);
+      setDmSubView('thread');
+    } else {
+      setDmSubView('friends');
+    }
+  };
+
+  const handleSelectFriendsView = () => {
+    setActiveMode('dm');
+    setDmSubView('friends');
+    setVoiceStageOpen(false);
+    setReplyTo(null);
+    setTypingMap(new Map());
+    setViewMode('chat');
+    closeOnMobileViewport();
+  };
+
+  const handleSelectDmThread = (dmId: string) => {
+    setActiveMode('dm');
+    setDmSubView('thread');
+    setVoiceStageOpen(false);
+    setActiveDmThreadId(dmId);
+    setReplyTo(null);
+    setTypingMap(new Map());
+    setViewMode('chat');
+    closeOnMobileViewport();
+  };
+
+  const handleStartDmWithUser = async (userId: string) => {
+    if (!currentUser) return;
+    const target = await resolveUserProfileById(userId);
+    if (!target) return;
+    const thread = await startDmWithUserInFirestore(currentUser, target);
+    setRawDmThreads((prev) => {
+      if (prev.some((d) => d.id === thread.id)) return prev;
+      return [thread, ...prev];
+    });
+    setActiveMode('dm');
+    setDmSubView('thread');
+    setVoiceStageOpen(false);
+    setActiveDmThreadId(thread.id);
+    setViewMode('chat');
+    closeOnMobileViewport();
+  };
+
+  const handleLoadForumReplies = useCallback((postId: string) => {
+    setActiveForumPostId(postId);
+  }, []);
+
+  const handleOpenProfileById = (userId: string) => {
+    if (currentUser && userId === currentUser.id) {
+      setProfileCardUser(currentUser);
+      return;
+    }
+    const found =
+      serverMembers.find((u) => u.id === userId) ||
+      directoryUsers.find((u) => u.id === userId) ||
+      friends.find((f) => f.peer.id === userId)?.peer ||
+      dmThreads.find((d) => d.peer.id === userId)?.peer;
+
+    if (found) {
+      setProfileCardUser({
+        ...found,
+        online: onlineUserIds.has(found.id),
+      });
+      return;
+    }
+
+    const msgAuthor = rawMessages.find((m) => m.author.id === userId)?.author;
+    if (msgAuthor) {
+      setProfileCardUser({
+        id: msgAuthor.id,
+        username: msgAuthor.username,
+        displayName: msgAuthor.displayName,
+        avatarUrl: msgAuthor.avatarUrl,
+        bio: '',
+        online: onlineUserIds.has(msgAuthor.id),
+        createdAt: Date.now(),
+      });
+    }
+  };
+
+  const handleSendFriendRequest = async (input: { username?: string; userId?: string }) => {
+    if (!currentUser) return;
+    await sendFriendRequestInFirestore(currentUser.id, input);
+  };
+
+  const handleAcceptFriend = async (relationId: string) => {
+    await acceptFriendInFirestore(relationId);
+  };
+
+  const handleRemoveFriend = async (relationId: string) => {
+    await removeFriendInFirestore(relationId);
+  };
+
+  const handleSendInviteToUser = async (userId: string, inviteCode: string) => {
+    if (!currentUser) return;
+    const target = await resolveUserProfileById(userId);
+    if (!target) throw new Error('Kullanıcı bulunamadı.');
+    const dmThread = await startDmWithUserInFirestore(currentUser, target);
+    setRawDmThreads((prev) => {
+      if (prev.some((d) => d.id === dmThread.id)) return prev;
+      return [dmThread, ...prev];
+    });
+    const inviteCard = buildInviteCard(inviteCode);
+    await sendMessageInFirestore({
+      author: currentUser,
+      dmThreadId: dmThread.id,
+      content: inviteCard ? '' : `Sunucu davet kodu: ${normalizeInviteCode(inviteCode)}`,
+      invite: inviteCard,
+    });
+  };
+
+  const handleSendInviteToCurrentChat = async (inviteCode: string) => {
+    if (!currentUser) return;
+    const isServerChat = activeMode === 'server' && Boolean(activeServerId && activeChannelId);
+    const isDmChat = activeMode === 'dm' && Boolean(activeDmThreadId);
+    if (!isServerChat && !isDmChat) return;
+
+    const inviteCard = buildInviteCard(inviteCode);
+    const sent = await sendMessageInFirestore({
+      author: currentUser,
+      serverId: isServerChat ? activeServerId : null,
+      channelId: isServerChat ? activeChannelId : null,
+      dmThreadId: isDmChat ? activeDmThreadId : null,
+      content: inviteCard ? '' : `Sunucu davet kodu: ${normalizeInviteCode(inviteCode)}`,
+      invite: inviteCard,
+    });
+    setRawMessages((prev) => upsertMessageIdempotent(prev, sent));
+  };
+
+  const handleJoinInviteFromMessage = async (inviteCode: string, serverId: string) => {
+    if (!currentUser) return;
+    const existing = servers.find((s) => s.id === serverId);
+    if (existing) {
+      handleSelectServer(existing.id);
+      return;
+    }
+    const joined = await joinServerByInviteCode(currentUser, inviteCode);
+    setServers((prev) => (prev.some((s) => s.id === joined.id) ? prev : [...prev, joined]));
+    setActiveMode('server');
+    setActiveServerId(joined.id);
+    if (joined.channels.length > 0) {
+      const firstNonVoice =
+        joined.channels.find((c) => c.type !== 'voice') ?? joined.channels[0];
+      setActiveChannelId(firstNonVoice.id);
+      setViewMode(firstNonVoice.type === 'media' ? 'media' : 'chat');
+    } else {
+      setActiveChannelId(null);
+    }
+  };
+
+  const handleFilesSelected = (files: FileList | File[]) => {
+    if (!currentUser) return;
+    const scope: UploadScopeTarget | null =
+      activeMode === 'server' && activeServerId
+        ? { type: 'server', id: activeServerId, uploaderId: currentUser.id }
+        : activeMode === 'dm' && activeDmThreadId
+          ? { type: 'dm', id: activeDmThreadId, uploaderId: currentUser.id }
+          : null;
+    if (!scope) return;
+
+    const arr = Array.from(files);
+    for (const file of arr) {
+      const localId = `up_${crypto.randomUUID()}`;
+      const kind = classifyAttachmentKind(file.type, file.name);
+      const previewUrl = kind === 'image' ? URL.createObjectURL(file) : undefined;
+      const abortController = new AbortController();
+
+      const initial: StagedUpload = {
+        localId,
+        file,
+        fileName: file.name || 'dosya',
+        mimeType: file.type || 'application/octet-stream',
+        sizeBytes: file.size,
+        kind,
+        progress: 0,
+        uploadedBytes: 0,
+        speedBytesPerSec: 0,
+        status: 'uploading',
+        previewUrl,
+        abortController,
+      };
+
+      setStagedUploads((prev) => [...prev, initial]);
+
+      uploadFileInChunks(
+        file,
+        (info) => {
+          setStagedUploads((prev) =>
+            prev.map((item) =>
+              item.localId === localId
+                ? {
+                    ...item,
+                    progress: info.progress,
+                    uploadedBytes: info.uploadedBytes,
+                    speedBytesPerSec: info.speedBytesPerSec,
+                  }
+                : item,
+            ),
+          );
+        },
+        abortController.signal,
+        scope,
+      )
+        .then((attachment) => {
+          setStagedUploads((prev) =>
+            prev.map((item) =>
+              item.localId === localId
+                ? { ...item, status: 'ready', progress: 100, attachment }
+                : item,
+            ),
+          );
+        })
+        .catch((err) => {
+          if (err instanceof DOMException && err.name === 'AbortError') return;
+          setStagedUploads((prev) =>
+            prev.map((item) =>
+              item.localId === localId
+                ? {
+                    ...item,
+                    status: 'error',
+                    errorMessage: err instanceof Error ? err.message : 'Yükleme başarısız',
+                  }
+                : item,
+            ),
+          );
+        });
+    }
+  };
+
+  const handleRemoveUpload = (localId: string) => {
+    setStagedUploads((prev) => {
+      const target = prev.find((u) => u.localId === localId);
+      if (target) {
+        target.abortController?.abort();
+        if (target.previewUrl) URL.revokeObjectURL(target.previewUrl);
+      }
+      return prev.filter((u) => u.localId !== localId);
+    });
+  };
+
+  const handleSendMessage = async (content: string) => {
+    if (!currentUser) return;
+    const isServerChat = activeMode === 'server' && Boolean(activeServerId && activeChannelId);
+    const isDmChat = activeMode === 'dm' && Boolean(activeDmThreadId);
+    if (!isServerChat && !isDmChat) return;
+
+    const readyAttachments = stagedUploads
+      .filter((u) => u.status === 'ready' && u.attachment)
+      .map((u) => u.attachment!);
+
+    const sent = await sendMessageInFirestore({
+      author: currentUser,
+      serverId: isServerChat ? activeServerId : null,
+      channelId: isServerChat ? activeChannelId : null,
+      dmThreadId: isDmChat ? activeDmThreadId : null,
+      content,
+      replyTo,
+      attachments: readyAttachments,
+    });
+
+    setRawMessages((prev) => upsertMessageIdempotent(prev, sent));
+    setReplyTo(null);
+    setStagedUploads((prev) => {
+      for (const u of prev) {
+        if (u.previewUrl) URL.revokeObjectURL(u.previewUrl);
+      }
+      return [];
+    });
+  };
+
+  const handleSendGif = async (gifUrl: string) => {
+    if (!currentUser) return;
+    const isServerChat = activeMode === 'server' && Boolean(activeServerId && activeChannelId);
+    const isDmChat = activeMode === 'dm' && Boolean(activeDmThreadId);
+    if (!isServerChat && !isDmChat) return;
+
+    const sent = await sendMessageInFirestore({
+      author: currentUser,
+      serverId: isServerChat ? activeServerId : null,
+      channelId: isServerChat ? activeChannelId : null,
+      dmThreadId: isDmChat ? activeDmThreadId : null,
+      content: '',
+      gifUrl,
+      replyTo,
+    });
+    setRawMessages((prev) => upsertMessageIdempotent(prev, sent));
+    setReplyTo(null);
+  };
+
+  const handleToggleReaction = async (messageId: string, emoji: string) => {
+    if (!currentUser) return;
+    const isServerChat = activeMode === 'server' && Boolean(activeServerId && activeChannelId);
+    const isDmChat = activeMode === 'dm' && Boolean(activeDmThreadId);
+    if (!isServerChat && !isDmChat) return;
+
+    await toggleMessageReactionInFirestore({
+      userId: currentUser.id,
+      messageId,
+      emoji,
+      serverId: isServerChat ? activeServerId : null,
+      channelId: isServerChat ? activeChannelId : null,
+      dmThreadId: isDmChat ? activeDmThreadId : null,
+    });
+  };
+
+  const handleEditMessage = async (messageId: string, content: string) => {
+    const isServerChat = activeMode === 'server' && Boolean(activeServerId && activeChannelId);
+    const isDmChat = activeMode === 'dm' && Boolean(activeDmThreadId);
+    if (!isServerChat && !isDmChat) return;
+
+    await editMessageInFirestore({
+      messageId,
+      content,
+      serverId: isServerChat ? activeServerId : null,
+      channelId: isServerChat ? activeChannelId : null,
+      dmThreadId: isDmChat ? activeDmThreadId : null,
+    });
+  };
+
+  const handleDeleteMessage = async (messageId: string) => {
+    const isServerChat = activeMode === 'server' && Boolean(activeServerId && activeChannelId);
+    const isDmChat = activeMode === 'dm' && Boolean(activeDmThreadId);
+    if (!isServerChat && !isDmChat) return;
+
+    await deleteMessageInFirestore({
+      messageId,
+      serverId: isServerChat ? activeServerId : null,
+      channelId: isServerChat ? activeChannelId : null,
+      dmThreadId: isDmChat ? activeDmThreadId : null,
+    });
+  };
+
+  const handleLogout = async () => {
+    const uid = currentUser?.id;
+    const activeVoice = activeVoiceChannelRef.current;
+    leaveVoiceChannel();
+    if (uid && activeVoice) {
+      await leaveVoiceInFirestore(uid, activeVoice.serverId).catch(() => {});
+    }
+    if (uid) {
+      await setUserOnlineStatus(uid, false).catch(() => {});
+    }
+    await signOut(auth).catch(() => {});
+    setCurrentUser(null);
+    setServers([]);
+    setRawDmThreads([]);
+    setRawFriends([]);
+    setRawMessages([]);
+    setActiveServerId(null);
+    setActiveChannelId(null);
+    setActiveDmThreadId(null);
+  };
+
+  const handleDrop = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsDraggingOver(false);
+    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      handleFilesSelected(e.dataTransfer.files);
+    }
+  };
+
+  if (!authChecked) {
+    return (
+      <div className="min-h-screen w-full bg-[#0C0D10] flex items-center justify-center">
+        <div className="text-sm text-zinc-400">Kora Sohbet hazırlanıyor...</div>
+      </div>
+    );
+  }
+
+  if (!currentUser) {
+    return (
+      <AuthScreen
+        blockedAccess={blockedAccess}
+        onAccessCleared={() => setBlockedAccess(null)}
+        onAuthenticated={(user) => {
+          setBlockedAccess(null);
+          setCurrentUser(user);
+          if (pendingUrlInviteCode) {
+            setServerModalOpen(true);
+          }
+        }}
+      />
+    );
+  }
+
+  const hasActiveConversation =
+    (activeMode === 'server' && Boolean(activeChannel)) ||
+    (activeMode === 'dm' && dmSubView === 'thread' && Boolean(activeDmThread));
+
+  const isSpecialChannel =
+    activeMode === 'server' &&
+    (activeChannel?.type === 'poll' || activeChannel?.type === 'forum');
+
+  const composerPlaceholder =
+    activeMode === 'server' && activeChannel
+      ? `${activeChannel.name} odasına mesaj, GIF veya dosya gönder...`
+      : activeDmThread
+        ? `${activeDmThread.peer.displayName} kişisine mesaj, GIF veya dosya gönder...`
+        : 'Bir sohbet seçin...';
+
+  const voiceStatusLabel =
+    voiceConnectionState === 'reconnecting'
+      ? 'Yeniden bağlanıyor...'
+      : voiceConnectionState === 'connecting'
+        ? 'Bağlanıyor...'
+        : voiceTransportMode === 'relay'
+          ? 'Bağlı · Aktarım'
+          : 'Bağlı';
+
+  const rootSurfaceClass =
+    appPreferences.themeSurface === 'midnight'
+      ? 'bg-[#0E131B]'
+      : appPreferences.themeSurface === 'charcoal'
+        ? 'bg-[#171615]'
+        : 'bg-[#121418]';
+
+  const effectiveVoiceStageOpen = Boolean(activeVoiceChannel && voiceStageOpen);
+
+  return (
+    <div
+      className={`h-screen w-full ${rootSurfaceClass} text-zinc-100 flex overflow-hidden relative`}
+      onDragOver={(e) => {
+        e.preventDefault();
+        if (hasActiveConversation && !effectiveVoiceStageOpen && !isSpecialChannel) {
+          setIsDraggingOver(true);
+        }
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setIsDraggingOver(false);
+      }}
+      onDrop={handleDrop}
+    >
+      {/* Drag-and-drop overlay */}
+      {isDraggingOver && (
+        <div className="fixed inset-0 z-40 bg-[#0C0D10]/85 border-2 border-dashed border-[#E8A33D] m-3 rounded-2xl flex flex-col items-center justify-center pointer-events-none">
+          <UploadCloud className="w-12 h-12 text-[#E8A33D] mb-3" />
+          <p className="font-display text-xl font-bold text-white">
+            Dosya veya Görselleri Buraya Bırakın
+          </p>
+          <p className="text-sm text-zinc-300 mt-1">
+            Görseller otomatik sıkıştırılır; dosyalar doğrudan bulut sohbetine eklenir.
+          </p>
+        </div>
+      )}
+
+      {/* Collapsed Left-Edge Cursor Pull Rail */}
+      {!leftPanelOpen && (
+        <LeftEdgePullHandle
+          activeMode={activeMode}
+          activeServer={activeServer}
+          wsConnected={realtimeConnected}
+          isDragging={pullOffset !== null}
+          onStartPull={handleStartPull}
+          onClickOpen={() => updateLeftPanelOpen(true)}
+        />
+      )}
+
+      {/* Live cursor-pull preview overlay while dragging from left edge */}
+      {!leftPanelOpen && pullOffset !== null && pullOffset > 4 && (
+        <div className="fixed inset-0 z-40 pointer-events-none">
+          <div
+            className="absolute inset-0 bg-black transition-opacity duration-75"
+            style={{ opacity: Math.min(0.5, (pullOffset / totalLeftPanelWidth) * 0.5) }}
+          />
+          <div
+            className="relative flex h-full shadow-2xl"
+            style={{
+              width: `${totalLeftPanelWidth}px`,
+              transform: `translateX(${pullOffset - totalLeftPanelWidth}px)`,
+            }}
+          >
+            <ChannelSidebar
+              currentUser={currentUser}
+              wsConnected={realtimeConnected}
+              servers={servers}
+              activeMode={activeMode}
+              dmSubView={dmSubView}
+              activeServer={activeServer}
+              activeServerId={activeServerId}
+              activeChannelId={activeChannelId}
+              activeDmThreadId={activeDmThreadId}
+              dmThreads={dmThreads}
+              friends={friends}
+              directoryUsers={directoryUsers.map((u) => ({
+                ...u,
+                online: onlineUserIds.has(u.id),
+              }))}
+              voiceParticipantsByChannel={voiceParticipantsByChannel}
+              activeVoiceChannel={activeVoiceChannel}
+              voiceMuted={voiceMuted}
+              voiceDeafened={voiceDeafened}
+              voiceListenOnly={voiceListenOnly}
+              width={channelSidebarWidth}
+              onSelectDmHome={handleSelectDmHome}
+              onSelectFriendsView={handleSelectFriendsView}
+              onSelectServer={handleSelectServer}
+              onOpenServerModal={() => setServerModalOpen(true)}
+              onOpenInviteModal={() => setInviteModalOpen(true)}
+              onOpenFriendsModal={() => setFriendsModalOpen(true)}
+              onSelectChannel={handleSelectChannel}
+              onJoinVoiceChannel={handleJoinVoiceChannelUi}
+              onOpenVoiceStage={() => setVoiceStageOpen(true)}
+              onLeaveVoiceChannel={handleLeaveVoiceChannelUi}
+              onToggleVoiceMute={toggleVoiceMute}
+              onToggleVoiceDeafen={toggleVoiceDeafen}
+              onSelectDmThread={handleSelectDmThread}
+              onStartDmWithUser={(uid) => void handleStartDmWithUser(uid)}
+              onOpenCreateChannel={(defaultType = 'text') => {
+                setChannelModalDefaultType(defaultType);
+                setChannelModalOpen(true);
+              }}
+              onOpenSettingsModal={openSettingsModal}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Unified Kora Workspace Drawer */}
+      {leftPanelOpen && (
+        <>
+          <div className="fixed inset-y-0 left-0 z-40 md:static md:z-auto flex h-full shrink-0 bg-[#15171C] shadow-2xl md:shadow-none">
+            <ChannelSidebar
+              currentUser={currentUser}
+              wsConnected={realtimeConnected}
+              servers={servers}
+              activeMode={activeMode}
+              dmSubView={dmSubView}
+              activeServer={activeServer}
+              activeServerId={activeServerId}
+              activeChannelId={activeChannelId}
+              activeDmThreadId={activeDmThreadId}
+              dmThreads={dmThreads}
+              friends={friends}
+              directoryUsers={directoryUsers.map((u) => ({
+                ...u,
+                online: onlineUserIds.has(u.id),
+              }))}
+              voiceParticipantsByChannel={voiceParticipantsByChannel}
+              activeVoiceChannel={activeVoiceChannel}
+              voiceMuted={voiceMuted}
+              voiceDeafened={voiceDeafened}
+              voiceListenOnly={voiceListenOnly}
+              width={channelSidebarWidth}
+              isResizing={isResizingSidebar}
+              onResizeStart={handleResizeStart}
+              onCollapsePanel={() => updateLeftPanelOpen(false)}
+              onSelectDmHome={handleSelectDmHome}
+              onSelectFriendsView={handleSelectFriendsView}
+              onSelectServer={handleSelectServer}
+              onOpenServerModal={() => setServerModalOpen(true)}
+              onOpenInviteModal={() => setInviteModalOpen(true)}
+              onOpenFriendsModal={() => setFriendsModalOpen(true)}
+              onSelectChannel={handleSelectChannel}
+              onJoinVoiceChannel={handleJoinVoiceChannelUi}
+              onOpenVoiceStage={() => setVoiceStageOpen(true)}
+              onLeaveVoiceChannel={handleLeaveVoiceChannelUi}
+              onToggleVoiceMute={toggleVoiceMute}
+              onToggleVoiceDeafen={toggleVoiceDeafen}
+              onSelectDmThread={handleSelectDmThread}
+              onStartDmWithUser={(uid) => void handleStartDmWithUser(uid)}
+              onOpenCreateChannel={(defaultType = 'text') => {
+                setChannelModalDefaultType(defaultType);
+                setChannelModalOpen(true);
+              }}
+              onOpenSettingsModal={openSettingsModal}
+            />
+          </div>
+          <button
+            type="button"
+            aria-label="Menüyü kapat"
+            onClick={() => updateLeftPanelOpen(false)}
+            className="fixed inset-0 z-30 bg-black/60 md:hidden"
+          />
+        </>
+      )}
+
+      {/* Main Chat Viewport */}
+      <main className={`flex-1 min-w-0 flex flex-col h-full ${rootSurfaceClass}`}>
+        <ChatHeader
+          activeMode={activeMode}
+          dmSubView={dmSubView}
+          channel={activeChannel}
+          dmThread={activeDmThread}
+          viewMode={viewMode}
+          onChangeViewMode={setViewMode}
+          searchQuery={searchQuery}
+          onChangeSearchQuery={setSearchQuery}
+          showMemberSidebar={showMemberSidebar}
+          onToggleMemberSidebar={() => {
+            if (window.innerWidth >= 1024) setShowMemberSidebar((v) => !v);
+            else setMobileMembersOpen((v) => !v);
+          }}
+          leftPanelOpen={leftPanelOpen}
+          onToggleLeftPanel={() => updateLeftPanelOpen(!leftPanelOpen)}
+          mediaCount={mediaCount}
+          activeVoiceChannel={activeVoiceChannel}
+          voiceStageOpen={effectiveVoiceStageOpen}
+          onOpenVoiceStage={() => setVoiceStageOpen(true)}
+        />
+
+        {!effectiveVoiceStageOpen && (activeVoiceChannel || voiceNotice || voiceErrorBanner) && (
+          <div className="px-3 sm:px-4 py-2 bg-[#14161B] border-b border-[#2EC486]/25 flex flex-wrap items-center justify-between gap-2 sm:gap-3 shrink-0">
+            <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 flex-1">
+              {activeVoiceChannel && (
+                <>
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#2EC486] min-w-0">
+                    <AudioLines className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">{activeVoiceChannel.name}</span>
+                  </span>
+                  <span className="hidden sm:inline text-zinc-600 shrink-0" aria-hidden="true">
+                    ·
+                  </span>
+                  <span className="text-[11px] font-medium text-[#7CE5B5] shrink-0 whitespace-nowrap">
+                    {voiceStatusLabel}
+                  </span>
+                  <span className="hidden sm:inline text-zinc-600 shrink-0" aria-hidden="true">
+                    ·
+                  </span>
+                  <span className="text-[11px] sm:text-xs text-zinc-400 font-mono-nums shrink-0 whitespace-nowrap">
+                    {voiceParticipantsByChannel[activeVoiceChannel.id]?.length ?? 1}
+                    <span className="hidden sm:inline"> katılımcı</span>
+                  </span>
+                </>
+              )}
+              {(voiceErrorBanner || voiceNotice) && (
+                <span
+                  className="text-xs text-amber-200 truncate"
+                  title={voiceErrorBanner || voiceNotice || ''}
+                >
+                  {voiceErrorBanner || voiceNotice}
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              {audioPlaybackBlocked && activeVoiceChannel && (
+                <button
+                  type="button"
+                  onClick={() => void unlockAudioPlayback()}
+                  className="px-2.5 py-1 rounded-lg bg-[#E8A33D] hover:bg-[#F2B452] text-[#0C0D10] text-xs font-bold flex items-center gap-1 whitespace-nowrap transition-colors"
+                >
+                  <Volume2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>Sesi Etkinleştir</span>
+                </button>
+              )}
+
+              {voiceListenOnly && activeVoiceChannel && (
+                <button
+                  type="button"
+                  onClick={() => void retryMicrophone()}
+                  className="px-2.5 py-1 rounded-lg bg-[#2EC486] hover:bg-[#38D493] text-[#08120E] text-xs font-bold flex items-center gap-1 whitespace-nowrap transition-colors"
+                >
+                  <Mic className="w-3.5 h-3.5 shrink-0" />
+                  <span>Mikrofonu Bağla</span>
+                </button>
+              )}
+
+              {activeVoiceChannel && (
+                <>
+                  <button
+                    type="button"
+                    onClick={toggleVoiceMute}
+                    aria-label={voiceMuted ? 'Mikrofonu aç' : 'Mikrofonu kapat'}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-medium flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+                      voiceMuted
+                        ? 'bg-rose-500/20 text-rose-200 hover:bg-rose-500/30'
+                        : 'bg-[#1E2129] text-zinc-200 hover:bg-[#282C36]'
+                    }`}
+                  >
+                    {voiceMuted ? (
+                      <MicOff className="w-3.5 h-3.5 shrink-0" />
+                    ) : (
+                      <Mic className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                    <span className="hidden sm:inline">
+                      {voiceMuted ? 'Sessiz' : 'Mikrofon'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={toggleVoiceDeafen}
+                    aria-label={voiceDeafened ? 'Kulaklığı aç' : 'Kulaklığı kapat'}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-medium flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+                      voiceDeafened
+                        ? 'bg-rose-500/20 text-rose-200 hover:bg-rose-500/30'
+                        : 'bg-[#1E2129] text-zinc-200 hover:bg-[#282C36]'
+                    }`}
+                  >
+                    {voiceDeafened ? (
+                      <HeadphoneOff className="w-3.5 h-3.5 shrink-0" />
+                    ) : (
+                      <Headphones className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                    <span className="hidden sm:inline">
+                      {voiceDeafened ? 'Sağır' : 'Kulaklık'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => openSettingsModal('voice')}
+                    aria-label="Ses ayarlarını aç"
+                    title="Ses ayarları"
+                    className="p-1.5 rounded-lg bg-[#1E2129] hover:bg-[#282C36] text-zinc-300 hover:text-white transition-colors"
+                  >
+                    <Settings className="w-3.5 h-3.5" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleLeaveVoiceChannelUi}
+                    aria-label="Sesli sohbetten çık"
+                    className="px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-xs font-medium text-rose-200 flex items-center gap-1 whitespace-nowrap transition-colors"
+                  >
+                    <PhoneOff className="w-3.5 h-3.5 shrink-0" />
+                    <span className="hidden sm:inline">Ayrıl</span>
+                  </button>
+                </>
+              )}
+
+              {(voiceErrorBanner || voiceNotice) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setVoiceErrorBanner(null);
+                    dismissVoiceNotice();
+                  }}
+                  aria-label="Bildirimi kapat"
+                  className="p-1 rounded text-zinc-400 hover:text-white"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {effectiveVoiceStageOpen && activeVoiceChannel ? (
+          <VoiceStageView
+            channel={activeVoiceChannel}
+            participants={voiceParticipantsByChannel[activeVoiceChannel.id] ?? []}
+            currentUserId={currentUser.id}
+            muted={voiceMuted}
+            deafened={voiceDeafened}
+            listenOnly={voiceListenOnly}
+            inputMode={voiceSettings.inputMode}
+            pttKey={voiceSettings.pttKey}
+            pttActive={pttActive}
+            connectionState={voiceConnectionState}
+            transportMode={voiceTransportMode}
+            audioPlaybackBlocked={audioPlaybackBlocked}
+            reactions={voiceReactions}
+            onUnlockAudio={() => void unlockAudioPlayback()}
+            onRetryMicrophone={() => void retryMicrophone()}
+            onToggleMute={toggleVoiceMute}
+            onToggleDeafen={toggleVoiceDeafen}
+            onLeave={handleLeaveVoiceChannelUi}
+            onBackToChat={() => setVoiceStageOpen(false)}
+            onOpenVoiceSettings={() => openSettingsModal('voice')}
+            onSendReaction={(emoji) =>
+              void sendVoiceReactionInFirestore(
+                activeVoiceChannel.serverId,
+                activeVoiceChannel.id,
+                currentUser.id,
+                emoji,
+              )
+            }
+            onOpenProfile={handleOpenProfileById}
+            directoryUsers={[currentUser, ...directoryUsers]}
+          />
+        ) : activeMode === 'dm' && dmSubView === 'friends' ? (
+          <FriendsView
+            friends={friends}
+            directoryUsers={directoryUsers.map((u) => ({
+              ...u,
+              online: onlineUserIds.has(u.id),
+            }))}
+            currentUserId={currentUser.id}
+            activeServer={activeServer}
+            onSendFriendRequest={handleSendFriendRequest}
+            onAcceptFriend={handleAcceptFriend}
+            onRemoveFriend={handleRemoveFriend}
+            onStartDm={(uid) => void handleStartDmWithUser(uid)}
+            onOpenProfile={(u) => setProfileCardUser(u)}
+            onInviteToServer={handleSendInviteToUser}
+          />
+        ) : !hasActiveConversation ? (
+          <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">
+            <h2 className="font-display text-xl font-bold text-white">
+              {activeMode === 'dm' ? 'Direkt Mesaj Başlatın' : 'Bir Oda Seçin'}
+            </h2>
+            <p className="text-sm text-zinc-400 mt-1.5 max-w-md">
+              {activeMode === 'dm'
+                ? 'Sol taraftaki arkadaş veya kişi listesinden birini seçerek mesaj, GIF veya dosya göndermeye başlayın.'
+                : 'Soldaki listeden bir sunucu ve oda seçin.'}
+            </p>
+          </div>
+        ) : activeMode === 'server' && activeChannel?.type === 'poll' ? (
+          <PollChannelView
+            channel={activeChannel}
+            polls={pollsByChannel[activeChannel.id] ?? []}
+            loading={pollsLoading}
+            currentUser={currentUser}
+            timeFormat={appPreferences.timeFormat}
+            onPollCreated={(poll) =>
+              setPollsByChannel((prev) => {
+                const list = prev[poll.channelId] ?? [];
+                if (list.some((p) => p.id === poll.id)) return prev;
+                return { ...prev, [poll.channelId]: [poll, ...list] };
+              })
+            }
+            onPollUpdated={(poll) =>
+              setPollsByChannel((prev) => ({
+                ...prev,
+                [poll.channelId]: (prev[poll.channelId] ?? []).map((p) =>
+                  p.id === poll.id ? poll : p,
+                ),
+              }))
+            }
+            onOpenProfile={handleOpenProfileById}
+          />
+        ) : activeMode === 'server' && activeChannel?.type === 'forum' ? (
+          <ForumChannelView
+            channel={activeChannel}
+            currentUser={currentUser}
+            posts={forumPostsByChannel[activeChannel.id] ?? []}
+            repliesByPost={forumRepliesByPost}
+            loading={forumLoading}
+            timeFormat={appPreferences.timeFormat}
+            onPostCreated={(post) =>
+              setForumPostsByChannel((prev) => {
+                const list = prev[post.channelId] ?? [];
+                if (list.some((p) => p.id === post.id)) return prev;
+                return { ...prev, [post.channelId]: [post, ...list] };
+              })
+            }
+            onPostUpdated={(post) =>
+              setForumPostsByChannel((prev) => ({
+                ...prev,
+                [post.channelId]: (prev[post.channelId] ?? []).map((p) =>
+                  p.id === post.id ? post : p,
+                ),
+              }))
+            }
+            onReplyCreated={(postId, reply, updatedPost) => {
+              setForumRepliesByPost((prev) => {
+                const list = prev[postId] ?? [];
+                if (list.some((r) => r.id === reply.id)) return prev;
+                return { ...prev, [postId]: [...list, reply] };
+              });
+              if (updatedPost) {
+                setForumPostsByChannel((prev) => ({
+                  ...prev,
+                  [updatedPost.channelId]: (prev[updatedPost.channelId] ?? []).map((p) =>
+                    p.id === updatedPost.id ? updatedPost : p,
+                  ),
+                }));
+              }
+            }}
+            onLoadReplies={handleLoadForumReplies}
+            onOpenProfile={handleOpenProfileById}
+          />
+        ) : (
+          <>
+            {viewMode === 'chat' || activeMode === 'dm' ? (
+              <MessageList
+                messages={messages}
+                currentUserId={currentUser.id}
+                servers={servers}
+                loading={messagesLoading}
+                emptyTitle={
+                  activeMode === 'server' && activeChannel
+                    ? `${activeChannel.name} odasına hoş geldiniz`
+                    : `${activeDmThread?.peer.displayName ?? ''} ile sohbet`
+                }
+                emptySubtitle="İlk mesajı yazın, GIF gönderin veya görselleri ve dosyaları sohbete sürükleyip bırakın."
+                typingUsers={[...typingMap.values()]}
+                compactMode={appPreferences.compactMode}
+                channelType={activeMode === 'server' ? activeChannel?.type : 'text'}
+                fontSize={appPreferences.fontSize}
+                timeFormat={appPreferences.timeFormat}
+                showAvatars={appPreferences.showAvatars}
+                largeMediaPreview={appPreferences.largeMediaPreview}
+                onReply={(msg) => setReplyTo(msg)}
+                onToggleReaction={handleToggleReaction}
+                onEditMessage={handleEditMessage}
+                onDeleteMessage={handleDeleteMessage}
+                onOpenLightbox={(attachment, authorName, createdAt) =>
+                  setLightboxItem({ attachment, authorName, createdAt })
+                }
+                onOpenProfile={handleOpenProfileById}
+                onJoinInvite={(inviteCode, serverId) =>
+                  void handleJoinInviteFromMessage(inviteCode, serverId)
+                }
+              />
+            ) : (
+              <MediaFeedView
+                messages={messages}
+                onOpenLightbox={(attachment, authorName, createdAt) =>
+                  setLightboxItem({ attachment, authorName, createdAt })
+                }
+              />
+            )}
+
+            <MessageComposer
+              placeholder={composerPlaceholder}
+              replyTo={replyTo}
+              onCancelReply={() => setReplyTo(null)}
+              stagedUploads={stagedUploads}
+              onFilesSelected={handleFilesSelected}
+              onRemoveUpload={handleRemoveUpload}
+              onSendMessage={handleSendMessage}
+              onSendGif={handleSendGif}
+              enterToSend={appPreferences.enterToSend}
+              onTypingChange={(isTyping) => {
+                if (!appPreferences.sendTypingIndicator && isTyping) return;
+                void setTypingInFirestore({
+                  user: currentUser,
+                  serverId: activeMode === 'server' ? activeServerId : null,
+                  channelId: activeMode === 'server' ? activeChannelId : null,
+                  dmThreadId: activeMode === 'dm' ? activeDmThreadId : null,
+                  isTyping,
+                });
+              }}
+            />
+          </>
+        )}
+      </main>
+
+      {/* Right Member / Info Sidebar (Desktop static + Mobile drawer) */}
+      {showMemberSidebar && hasActiveConversation && !effectiveVoiceStageOpen && (
+        <MemberSidebar
+          activeMode={activeMode}
+          members={serverMembers}
+          currentUserId={currentUser.id}
+          dmThread={activeDmThread}
+          messages={messages}
+          onStartDm={(uid) => void handleStartDmWithUser(uid)}
+          onOpenProfile={(u) => setProfileCardUser(u)}
+          onOpenAttachment={(attachment, authorName, createdAt) =>
+            setLightboxItem({ attachment, authorName, createdAt })
+          }
+        />
+      )}
+
+      {mobileMembersOpen && hasActiveConversation && !effectiveVoiceStageOpen && (
+        <>
+          <button
+            type="button"
+            aria-label="Üye panelini kapat"
+            onClick={() => setMobileMembersOpen(false)}
+            className="fixed inset-0 z-30 bg-black/60 lg:hidden"
+          />
+          <MemberSidebar
+            activeMode={activeMode}
+            members={serverMembers}
+            currentUserId={currentUser.id}
+            dmThread={activeDmThread}
+            messages={messages}
+            onStartDm={(uid) => void handleStartDmWithUser(uid)}
+            onOpenProfile={(u) => setProfileCardUser(u)}
+            onOpenAttachment={(attachment, authorName, createdAt) =>
+              setLightboxItem({ attachment, authorName, createdAt })
+            }
+            isMobileDrawer
+            onCloseMobile={() => setMobileMembersOpen(false)}
+          />
+        </>
+      )}
+
+      {/* Lightbox & Modals */}
+      <MediaLightbox item={lightboxItem} onClose={() => setLightboxItem(null)} />
+
+      <ServerModal
+        open={serverModalOpen}
+        currentUser={currentUser}
+        initialInviteCode={pendingUrlInviteCode}
+        onClose={() => {
+          setServerModalOpen(false);
+          setPendingUrlInviteCode('');
+        }}
+        onServerAdded={(srv) => {
+          setServers((prev) => (prev.some((s) => s.id === srv.id) ? prev : [...prev, srv]));
+          setActiveMode('server');
+          setVoiceStageOpen(false);
+          setActiveServerId(srv.id);
+          const firstNonVoice = srv.channels.find((c) => c.type !== 'voice') ?? srv.channels[0];
+          if (firstNonVoice) {
+            setActiveChannelId(firstNonVoice.id);
+            setViewMode(firstNonVoice.type === 'media' ? 'media' : 'chat');
+          } else {
+            setActiveChannelId(null);
+          }
+          setPendingUrlInviteCode('');
+        }}
+      />
+
+      <ChannelModal
+        open={channelModalOpen}
+        serverId={activeServerId}
+        existingChannelCount={activeServer?.channels.length ?? 0}
+        defaultType={channelModalDefaultType}
+        onClose={() => setChannelModalOpen(false)}
+        onChannelCreated={(ch) => {
+          setServers((prev) =>
+            prev.map((s) =>
+              s.id === ch.serverId && !s.channels.some((c) => c.id === ch.id)
+                ? { ...s, channels: [...s.channels, ch] }
+                : s,
+            ),
+          );
+          if (ch.type === 'voice') {
+            const srv = servers.find((s) => s.id === ch.serverId);
+            playUiCue('voice_join');
+            void joinVoiceChannel(ch, srv?.name || activeServer?.name || 'Sunucu');
+            if (appPreferences.autoOpenVoiceStage) {
+              setVoiceStageOpen(true);
+            }
+          } else {
+            setVoiceStageOpen(false);
+            setActiveChannelId(ch.id);
+            setViewMode(ch.type === 'media' ? 'media' : 'chat');
+          }
+        }}
+      />
+
+      <SettingsModal
+        open={settingsModalOpen}
+        initialTab={settingsInitialTab}
+        user={currentUser}
+        joinedServerIds={servers.map((s) => s.id)}
+        voiceSettings={voiceSettings}
+        appPreferences={appPreferences}
+        onClose={() => setSettingsModalOpen(false)}
+        onUserUpdated={(updated) => setCurrentUser(updated)}
+        onUpdateVoiceSettings={updateVoiceSettings}
+        onUpdateAppPreferences={updateAppPreferences}
+        onLogout={handleLogout}
+      />
+
+      <InviteModal
+        open={inviteModalOpen}
+        server={activeServer}
+        friends={friends}
+        dmThreads={dmThreads}
+        onClose={() => setInviteModalOpen(false)}
+        onSendInviteToUser={handleSendInviteToUser}
+        onSendInviteToCurrentChat={
+          hasActiveConversation ? handleSendInviteToCurrentChat : undefined
+        }
+      />
+
+      <FriendsModal
+        open={friendsModalOpen}
+        friends={friends}
+        directoryUsers={directoryUsers.map((u) => ({
+          ...u,
+          online: onlineUserIds.has(u.id),
+        }))}
+        currentUserId={currentUser.id}
+        activeServer={activeServer}
+        onClose={() => setFriendsModalOpen(false)}
+        onSendFriendRequest={handleSendFriendRequest}
+        onAcceptFriend={handleAcceptFriend}
+        onRemoveFriend={handleRemoveFriend}
+        onStartDm={(uid) => void handleStartDmWithUser(uid)}
+        onOpenProfile={(u) => setProfileCardUser(u)}
+        onInviteToServer={handleSendInviteToUser}
+      />
+
+      <ProfileCardModal
+        profile={profileCardUser}
+        currentUserId={currentUser.id}
+        friends={friends}
+        onClose={() => setProfileCardUser(null)}
+        onStartDm={(uid) => void handleStartDmWithUser(uid)}
+        onEditOwnProfile={() => openSettingsModal('profile')}
+        onSendFriendRequest={(userId) => handleSendFriendRequest({ userId })}
+        onAcceptFriend={handleAcceptFriend}
+      />
+
+      <OfflineIndicator />
+    </div>
+  );
+}

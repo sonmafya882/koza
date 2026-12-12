@@ -1,0 +1,8 @@
+{
+  "rewrites": [
+    {
+      "source": "/((?!assets/|gifs/|.*\\..*).*)",
+      "destination": "/index.html"
+    }
+  ]
+}

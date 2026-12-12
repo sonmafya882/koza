@@ -1,0 +1,2404 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  increment,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
+  runTransaction,
+  serverTimestamp,
+  setDoc,
+  Timestamp,
+  updateDoc,
+  where,
+  writeBatch,
+  type Unsubscribe,
+} from 'firebase/firestore';
+import type { User as FirebaseUser } from 'firebase/auth';
+import {
+  firestoreDb,
+  handleFirestoreError,
+  OperationType,
+  syncVerifiedUserProfileDoc,
+} from '../firebase';
+import type {
+  AccessInviteEntry,
+  AllowedFriendEntry,
+  Attachment,
+  Channel,
+  ChannelType,
+  ChatMessage,
+  DmThread,
+  ForumPost,
+  ForumReply,
+  FriendRelation,
+  PollItem,
+  PollOption,
+  PresenceStatus,
+  ReactionGroup,
+  ServerInviteCard,
+  ServerSummary,
+  UserProfile,
+  VoiceParticipant,
+  WebRtcSignalPayload,
+} from '../types/chat';
+import {
+  buildDeterministicPairId,
+  clampTextField,
+  deriveUsernameFromEmail,
+  generateAccessInviteCode,
+  isAdminEmail,
+  isValidEmailAddress,
+  makeServerInitials,
+  normalizeAccessEmail,
+  normalizeAccessInviteCode,
+  normalizeChannelType,
+  normalizeInviteCode,
+  OWNER_ADMIN_EMAIL,
+  sanitizeHexColor,
+} from './chatLogic';
+
+export const DEFAULT_SERVER_ID = 'srv_kora_topluluk';
+const DEFAULT_AVATAR_URL = '/src/assets/images/avatar_neon_abstract_1796558130754.jpg';
+const DEFAULT_SERVER_EMBLEM = '/src/assets/images/server_community_emblem_1796558130787.jpg';
+
+function toMillis(val: unknown): number {
+  if (typeof val === 'number' && Number.isFinite(val)) return val;
+  if (val instanceof Timestamp) return val.toMillis();
+  if (val && typeof val === 'object' && 'toMillis' in val && typeof (val as { toMillis: unknown }).toMillis === 'function') {
+    return (val as { toMillis: () => number }).toMillis();
+  }
+  return Date.now();
+}
+
+function normalizePresence(raw: unknown): PresenceStatus {
+  if (raw === 'busy' || raw === 'dnd' || raw === 'invisible') return raw;
+  return 'online';
+}
+
+export function mapPublicProfileDoc(
+  data: Record<string, unknown>,
+  viewerUid?: string | null,
+): UserProfile {
+  const uid = String(data.uid || '');
+  const isSelf = Boolean(viewerUid && viewerUid === uid);
+  const rawPresence = normalizePresence(data.presenceStatus);
+  const rawOnline = Boolean(data.online);
+  return {
+    id: uid,
+    username: String(data.username || 'kullanici'),
+    displayName: String(data.displayName || 'Kullanıcı'),
+    avatarUrl: typeof data.avatarUrl === 'string' ? data.avatarUrl : null,
+    bio: typeof data.bio === 'string' ? data.bio : '',
+    bannerColor: sanitizeHexColor(data.bannerColor, '#1F2430'),
+    bannerUrl: typeof data.bannerUrl === 'string' ? data.bannerUrl : null,
+    customStatus: typeof data.customStatus === 'string' ? data.customStatus : '',
+    presenceStatus: isSelf ? rawPresence : rawPresence === 'invisible' ? 'online' : rawPresence,
+    accentColor: sanitizeHexColor(data.accentColor, '#E8A33D'),
+    online: rawPresence === 'invisible' ? false : rawOnline,
+    createdAt: toMillis(data.createdAt),
+  };
+}
+
+function mapServerMemberDoc(data: Record<string, unknown>): UserProfile {
+  const rawPresence = normalizePresence(data.presenceStatus);
+  return {
+    id: String(data.uid || ''),
+    username: String(data.username || 'kullanici'),
+    displayName: String(data.displayName || 'Kullanıcı'),
+    avatarUrl: typeof data.avatarUrl === 'string' ? data.avatarUrl : null,
+    bio: '',
+    bannerColor: '#1F2430',
+    bannerUrl: null,
+    customStatus: '',
+    presenceStatus: rawPresence === 'invisible' ? 'online' : rawPresence,
+    accentColor: sanitizeHexColor(data.accentColor, '#E8A33D'),
+    online: rawPresence === 'invisible' ? false : Boolean(data.online),
+    createdAt: toMillis(data.joinedAt),
+  };
+}
+
+function mapMessageDoc(data: Record<string, unknown>): ChatMessage {
+  const authorRaw = (data.author || {}) as Record<string, unknown>;
+  const attachmentsRaw = Array.isArray(data.attachments) ? (data.attachments as Attachment[]) : [];
+  const reactionsRaw = Array.isArray(data.reactions) ? (data.reactions as ReactionGroup[]) : [];
+  return {
+    id: String(data.id || ''),
+    channelId: typeof data.channelId === 'string' ? data.channelId : null,
+    dmThreadId: typeof data.dmThreadId === 'string' ? data.dmThreadId : null,
+    userId: String(data.userId || ''),
+    author: {
+      id: String(authorRaw.id || data.userId || ''),
+      username: String(authorRaw.username || 'kullanici'),
+      displayName: String(authorRaw.displayName || 'Kullanıcı'),
+      avatarUrl: typeof authorRaw.avatarUrl === 'string' ? authorRaw.avatarUrl : null,
+    },
+    content: typeof data.content === 'string' ? data.content : '',
+    gifUrl: typeof data.gifUrl === 'string' ? data.gifUrl : null,
+    invite: (data.invite as ServerInviteCard | null | undefined) ?? null,
+    replyToId: typeof data.replyToId === 'string' ? data.replyToId : null,
+    replyTo: (data.replyTo as ChatMessage['replyTo'] | undefined) ?? null,
+    attachments: attachmentsRaw,
+    reactions: reactionsRaw,
+    createdAt: toMillis(data.createdAt),
+    editedAt: typeof data.editedAt === 'number' ? data.editedAt : null,
+  };
+}
+
+export async function ensureUserWorkspaceBootstrap(
+  fbUser: FirebaseUser,
+  preferredUsername?: string,
+  preferredDisplayName?: string,
+): Promise<UserProfile> {
+  const uid = fbUser.uid;
+  const email = fbUser.email || '';
+  const provider: 'password' | 'google.com' = fbUser.providerData.some(
+    (p) => p.providerId === 'google.com',
+  )
+    ? 'google.com'
+    : 'password';
+
+  const existingPrivateSnap = await getDoc(doc(firestoreDb, 'users', uid)).catch((err) =>
+    handleFirestoreError(err, OperationType.GET, `users/${uid}`),
+  );
+  const existingPublicSnap = await getDoc(doc(firestoreDb, 'public_profiles', uid)).catch((err) =>
+    handleFirestoreError(err, OperationType.GET, `public_profiles/${uid}`),
+  );
+
+  const existingPrivate = existingPrivateSnap.exists() ? existingPrivateSnap.data() : null;
+  const existingPublic = existingPublicSnap.exists() ? existingPublicSnap.data() : null;
+
+  const resolvedUsername = clampTextField(
+    preferredUsername ||
+      (existingPublic?.username as string | undefined) ||
+      (existingPrivate?.username as string | undefined) ||
+      deriveUsernameFromEmail(email),
+    32,
+    'kullanici',
+  )
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]/g, '_');
+  const safeUsername = resolvedUsername.length >= 3 ? resolvedUsername : `uye_${uid.slice(0, 6)}`;
+
+  const rawDisplay =
+    preferredDisplayName ||
+    (existingPublic?.displayName as string | undefined) ||
+    (existingPrivate?.displayName as string | undefined) ||
+    fbUser.displayName ||
+    safeUsername;
+  const safeDisplayName = clampTextField(rawDisplay, 40, safeUsername);
+  const finalDisplayName = safeDisplayName.length >= 2 ? safeDisplayName : `${safeDisplayName}_k`;
+
+  await syncVerifiedUserProfileDoc({
+    uid,
+    email,
+    username: safeUsername,
+    displayName: finalDisplayName,
+    provider,
+  });
+
+  const publicRef = doc(firestoreDb, 'public_profiles', uid);
+  let profileData: Record<string, unknown>;
+
+  if (!existingPublic) {
+    const initialAvatar =
+      typeof fbUser.photoURL === 'string' && fbUser.photoURL.length <= 150_000
+        ? fbUser.photoURL
+        : DEFAULT_AVATAR_URL;
+    try {
+      await setDoc(publicRef, {
+        uid,
+        username: safeUsername,
+        displayName: finalDisplayName,
+        avatarUrl: initialAvatar,
+        bio: '',
+        bannerColor: '#1F2430',
+        bannerUrl: null,
+        customStatus: '',
+        presenceStatus: 'online',
+        accentColor: '#E8A33D',
+        online: true,
+        discoverable: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `public_profiles/${uid}`);
+    }
+    const fresh = await getDoc(publicRef).catch((err) =>
+      handleFirestoreError(err, OperationType.GET, `public_profiles/${uid}`),
+    );
+    profileData = (fresh.data() || {}) as Record<string, unknown>;
+  } else {
+    try {
+      await updateDoc(publicRef, {
+        online: true,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `public_profiles/${uid}`);
+    }
+    profileData = { ...existingPublic, online: true };
+  }
+
+  // Ensure username lookup doc exists for O(1) friend requests
+  const usernameKey = safeUsername.toLowerCase();
+  const usernameRef = doc(firestoreDb, 'usernames', usernameKey);
+  try {
+    const uSnap = await getDoc(usernameRef);
+    if (!uSnap.exists()) {
+      await setDoc(usernameRef, {
+        uid,
+        username: safeUsername,
+        displayName: finalDisplayName,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else if (uSnap.data()?.uid === uid && uSnap.data()?.displayName !== finalDisplayName) {
+      await updateDoc(usernameRef, {
+        username: safeUsername,
+        displayName: finalDisplayName,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `usernames/${usernameKey}`);
+  }
+
+  const userProfile: UserProfile = {
+    ...mapPublicProfileDoc(profileData, uid),
+    email: fbUser.email ?? null,
+    emailVerified: fbUser.emailVerified,
+  };
+
+  // Seed default community server if missing and ensure current user is a member
+  await ensureStarterCommunityMembership(userProfile);
+
+  return userProfile;
+}
+
+async function ensureStarterCommunityMembership(user: UserProfile): Promise<void> {
+  const srvRef = doc(firestoreDb, 'servers', DEFAULT_SERVER_ID);
+  const srvSnap = await getDoc(srvRef).catch((err) =>
+    handleFirestoreError(err, OperationType.GET, `servers/${DEFAULT_SERVER_ID}`),
+  );
+
+  const memberRef = doc(firestoreDb, 'servers', DEFAULT_SERVER_ID, 'members', user.id);
+  const membershipIndexRef = doc(
+    firestoreDb,
+    'user_servers',
+    user.id,
+    'memberships',
+    DEFAULT_SERVER_ID,
+  );
+
+  if (!srvSnap.exists()) {
+    const batch = writeBatch(firestoreDb);
+    batch.set(srvRef, {
+      id: DEFAULT_SERVER_ID,
+      name: 'Kora Topluluk',
+      iconText: 'KT',
+      iconColor: '#5B6BFF',
+      avatarUrl: DEFAULT_SERVER_EMBLEM,
+      inviteCode: 'KORA2026',
+      ownerId: 'system',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(doc(firestoreDb, 'invites', 'KORA2026'), {
+      inviteCode: 'KORA2026',
+      serverId: DEFAULT_SERVER_ID,
+      ownerId: 'system',
+      createdAt: serverTimestamp(),
+    });
+    batch.set(memberRef, {
+      uid: user.id,
+      username: user.username,
+      displayName: user.displayName,
+      avatarUrl: user.avatarUrl,
+      presenceStatus: user.presenceStatus || 'online',
+      accentColor: user.accentColor || '#E8A33D',
+      online: true,
+      role: 'member',
+      joinedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(membershipIndexRef, {
+      serverId: DEFAULT_SERVER_ID,
+      userId: user.id,
+      role: 'member',
+      joinedAt: serverTimestamp(),
+    });
+
+    const defaultChannels: Array<{
+      id: string;
+      name: string;
+      topic: string;
+      type: ChannelType;
+      position: number;
+    }> = [
+      {
+        id: 'ch_genel',
+        name: 'genel',
+        topic: 'Anlık sohbet, GIF ve görsel paylaşımı.',
+        type: 'text',
+        position: 0,
+      },
+      {
+        id: 'ch_medya_akisi',
+        name: 'medya-akışı',
+        topic: 'Fotoğraf ve görseller için görsel akış kanalı.',
+        type: 'media',
+        position: 1,
+      },
+      {
+        id: 'ch_dosya_merkezi',
+        name: 'dosya-merkezi',
+        topic: 'Belgeler, görseller ve topluluk paylaşımları.',
+        type: 'text',
+        position: 2,
+      },
+      {
+        id: 'ch_sesli_sohbet',
+        name: 'sesli-sohbet',
+        topic: 'Canlı sesli sohbet odası — konuşmak için tıklayın.',
+        type: 'voice',
+        position: 3,
+      },
+      {
+        id: 'ch_duyurular',
+        name: 'duyurular',
+        topic: 'Topluluk güncellemeleri, sürüm notları ve önemli duyurular.',
+        type: 'announcement',
+        position: 4,
+      },
+      {
+        id: 'ch_anketler',
+        name: 'anketler',
+        topic: 'Topluluk oylamaları — yeni fikirleri birlikte seçelim.',
+        type: 'poll',
+        position: 5,
+      },
+      {
+        id: 'ch_forum',
+        name: 'forum',
+        topic: 'Konu başlıkları açın, tartışın ve önerilerinizi paylaşın.',
+        type: 'forum',
+        position: 6,
+      },
+    ];
+
+    for (const ch of defaultChannels) {
+      batch.set(doc(firestoreDb, 'servers', DEFAULT_SERVER_ID, 'channels', ch.id), {
+        id: ch.id,
+        serverId: DEFAULT_SERVER_ID,
+        name: ch.name,
+        topic: ch.topic,
+        type: ch.type,
+        position: ch.position,
+        createdAt: serverTimestamp(),
+      });
+    }
+
+    try {
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `servers/${DEFAULT_SERVER_ID}`);
+    }
+    return;
+  }
+
+  const memberSnap = await getDoc(memberRef).catch((err) =>
+    handleFirestoreError(err, OperationType.GET, `servers/${DEFAULT_SERVER_ID}/members/${user.id}`),
+  );
+  if (!memberSnap.exists()) {
+    const batch = writeBatch(firestoreDb);
+    batch.set(memberRef, {
+      uid: user.id,
+      username: user.username,
+      displayName: user.displayName,
+      avatarUrl: user.avatarUrl,
+      presenceStatus: user.presenceStatus || 'online',
+      accentColor: user.accentColor || '#E8A33D',
+      online: true,
+      role: 'member',
+      joinedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(membershipIndexRef, {
+      serverId: DEFAULT_SERVER_ID,
+      userId: user.id,
+      role: 'member',
+      joinedAt: serverTimestamp(),
+    });
+    try {
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `servers/${DEFAULT_SERVER_ID}/members/${user.id}`);
+    }
+  }
+}
+
+export async function setUserOnlineStatus(uid: string, online: boolean): Promise<void> {
+  try {
+    await updateDoc(doc(firestoreDb, 'public_profiles', uid), {
+      online,
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Ignore transient disconnect update failure during tab close/logout
+  }
+}
+
+export async function updateMyProfileInFirestore(
+  currentUser: UserProfile,
+  input: {
+    displayName: string;
+    bio: string;
+    avatarUrl: string | null;
+    bannerColor?: string;
+    bannerUrl?: string | null;
+    customStatus?: string;
+    presenceStatus?: PresenceStatus;
+    accentColor?: string;
+  },
+  joinedServerIds: string[],
+): Promise<UserProfile> {
+  const displayName = clampTextField(input.displayName, 40, currentUser.displayName);
+  const bio = clampTextField(input.bio, 200, '');
+  const customStatus = clampTextField(input.customStatus ?? '', 80, '');
+  const bannerColor = sanitizeHexColor(input.bannerColor, currentUser.bannerColor || '#1F2430');
+  const accentColor = sanitizeHexColor(input.accentColor, currentUser.accentColor || '#E8A33D');
+  const presenceStatus = normalizePresence(input.presenceStatus ?? currentUser.presenceStatus);
+  const avatarUrl =
+    typeof input.avatarUrl === 'string' && input.avatarUrl.length <= 150_000
+      ? input.avatarUrl
+      : null;
+  const bannerUrl =
+    typeof input.bannerUrl === 'string' && input.bannerUrl.length <= 200_000
+      ? input.bannerUrl
+      : null;
+
+  const batch = writeBatch(firestoreDb);
+
+  batch.update(doc(firestoreDb, 'public_profiles', currentUser.id), {
+    displayName,
+    bio,
+    avatarUrl,
+    bannerColor,
+    bannerUrl,
+    customStatus,
+    presenceStatus,
+    accentColor,
+    online: presenceStatus !== 'invisible',
+    updatedAt: serverTimestamp(),
+  });
+
+  batch.update(doc(firestoreDb, 'users', currentUser.id), {
+    displayName,
+    updatedAt: serverTimestamp(),
+  });
+
+  batch.update(doc(firestoreDb, 'usernames', currentUser.username.toLowerCase()), {
+    displayName,
+    updatedAt: serverTimestamp(),
+  });
+
+  for (const srvId of joinedServerIds.slice(0, 40)) {
+    batch.update(doc(firestoreDb, 'servers', srvId, 'members', currentUser.id), {
+      displayName,
+      avatarUrl,
+      presenceStatus,
+      accentColor,
+      online: presenceStatus !== 'invisible',
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `public_profiles/${currentUser.id}`);
+  }
+
+  return {
+    ...currentUser,
+    displayName,
+    bio,
+    avatarUrl,
+    bannerColor,
+    bannerUrl,
+    customStatus,
+    presenceStatus,
+    accentColor,
+    online: presenceStatus !== 'invisible',
+  };
+}
+
+export function subscribePublicDirectory(
+  viewerUid: string,
+  onUsers: (users: UserProfile[], onlineIds: Set<string>) => void,
+): Unsubscribe {
+  const path = 'public_profiles';
+  const q = query(collection(firestoreDb, path), where('discoverable', '==', true), limit(60));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const users = snap.docs.map((d) =>
+        mapPublicProfileDoc(d.data() as Record<string, unknown>, viewerUid),
+      );
+      users.sort((a, b) => b.createdAt - a.createdAt);
+      const onlineIds = new Set(users.filter((u) => u.online).map((u) => u.id));
+      onUsers(users, onlineIds);
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, path),
+  );
+}
+
+export function subscribeUserServers(
+  uid: string,
+  onServers: (servers: ServerSummary[]) => void,
+): Unsubscribe {
+  const path = `user_servers/${uid}/memberships`;
+  const membershipsQuery = query(collection(firestoreDb, 'user_servers', uid, 'memberships'), limit(40));
+
+  const serverMap = new Map<string, Omit<ServerSummary, 'channels'>>();
+  const channelsMap = new Map<string, Channel[]>();
+  const innerUnsubs = new Map<string, () => void>();
+
+  const emit = () => {
+    const list: ServerSummary[] = [];
+    for (const [srvId, srv] of serverMap.entries()) {
+      const chs = [...(channelsMap.get(srvId) || [])].sort(
+        (a, b) => a.position - b.position || a.createdAt - b.createdAt,
+      );
+      list.push({ ...srv, channels: chs });
+    }
+    list.sort((a, b) => a.createdAt - b.createdAt);
+    onServers(list);
+  };
+
+  const unsubMemberships = onSnapshot(
+    membershipsQuery,
+    (snap) => {
+      const activeIds = new Set(snap.docs.map((d) => d.id));
+
+      for (const [oldId, cleanup] of innerUnsubs.entries()) {
+        if (!activeIds.has(oldId)) {
+          cleanup();
+          innerUnsubs.delete(oldId);
+          serverMap.delete(oldId);
+          channelsMap.delete(oldId);
+        }
+      }
+
+      for (const mDoc of snap.docs) {
+        const srvId = mDoc.id;
+        if (innerUnsubs.has(srvId)) continue;
+
+        const unsubSrv = onSnapshot(
+          doc(firestoreDb, 'servers', srvId),
+          (srvSnap) => {
+            if (!srvSnap.exists()) {
+              serverMap.delete(srvId);
+            } else {
+              const d = srvSnap.data() as Record<string, unknown>;
+              serverMap.set(srvId, {
+                id: String(d.id || srvId),
+                name: String(d.name || 'Sunucu'),
+                iconText: String(d.iconText || 'KS'),
+                iconColor: sanitizeHexColor(d.iconColor, '#5B6BFF'),
+                avatarUrl: typeof d.avatarUrl === 'string' ? d.avatarUrl : null,
+                inviteCode: String(d.inviteCode || ''),
+                ownerId: String(d.ownerId || ''),
+                createdAt: toMillis(d.createdAt),
+              });
+            }
+            emit();
+          },
+          (error) => handleFirestoreError(error, OperationType.GET, `servers/${srvId}`),
+        );
+
+        const chQuery = query(
+          collection(firestoreDb, 'servers', srvId, 'channels'),
+          orderBy('position', 'asc'),
+          limit(100),
+        );
+        const unsubCh = onSnapshot(
+          chQuery,
+          (chSnap) => {
+            const chs: Channel[] = chSnap.docs.map((c) => {
+              const cd = c.data() as Record<string, unknown>;
+              return {
+                id: String(cd.id || c.id),
+                serverId: String(cd.serverId || srvId),
+                name: String(cd.name || 'kanal'),
+                topic: typeof cd.topic === 'string' ? cd.topic : '',
+                type: normalizeChannelType(cd.type),
+                position: typeof cd.position === 'number' ? cd.position : 0,
+                createdAt: toMillis(cd.createdAt),
+              };
+            });
+            channelsMap.set(srvId, chs);
+            emit();
+          },
+          (error) =>
+            handleFirestoreError(error, OperationType.LIST, `servers/${srvId}/channels`),
+        );
+
+        innerUnsubs.set(srvId, () => {
+          unsubSrv();
+          unsubCh();
+        });
+      }
+
+      emit();
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, path),
+  );
+
+  return () => {
+    unsubMemberships();
+    for (const cleanup of innerUnsubs.values()) {
+      cleanup();
+    }
+    innerUnsubs.clear();
+  };
+}
+
+export function subscribeServerMembers(
+  serverId: string,
+  onMembers: (members: UserProfile[]) => void,
+): Unsubscribe {
+  const path = `servers/${serverId}/members`;
+  const q = query(collection(firestoreDb, 'servers', serverId, 'members'), limit(100));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const members = snap.docs.map((d) => mapServerMemberDoc(d.data() as Record<string, unknown>));
+      members.sort((a, b) => a.displayName.localeCompare(b.displayName, 'tr'));
+      onMembers(members);
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, path),
+  );
+}
+
+export async function createServerInFirestore(
+  user: UserProfile,
+  name: string,
+  iconColor = '#E8A33D',
+): Promise<ServerSummary> {
+  const cleanName = clampTextField(name, 50);
+  if (cleanName.length < 2) {
+    throw new Error('Sunucu adı en az 2 karakter olmalıdır.');
+  }
+  const serverId = `srv_${crypto.randomUUID()}`;
+  const inviteCode = crypto.randomUUID().replace(/-/g, '').slice(0, 8).toUpperCase();
+  const safeColor = sanitizeHexColor(iconColor, '#E8A33D');
+  const iconText = makeServerInitials(cleanName);
+
+  const chGenelId = `ch_${crypto.randomUUID()}`;
+  const chMedyaId = `ch_${crypto.randomUUID()}`;
+  const chSesliId = `ch_${crypto.randomUUID()}`;
+
+  const batch = writeBatch(firestoreDb);
+  batch.set(doc(firestoreDb, 'servers', serverId), {
+    id: serverId,
+    name: cleanName,
+    iconText,
+    iconColor: safeColor,
+    avatarUrl: null,
+    inviteCode,
+    ownerId: user.id,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(doc(firestoreDb, 'invites', inviteCode), {
+    inviteCode,
+    serverId,
+    ownerId: user.id,
+    createdAt: serverTimestamp(),
+  });
+  batch.set(doc(firestoreDb, 'servers', serverId, 'members', user.id), {
+    uid: user.id,
+    username: user.username,
+    displayName: user.displayName,
+    avatarUrl: user.avatarUrl,
+    presenceStatus: user.presenceStatus || 'online',
+    accentColor: user.accentColor || '#E8A33D',
+    online: true,
+    role: 'owner',
+    joinedAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(doc(firestoreDb, 'user_servers', user.id, 'memberships', serverId), {
+    serverId,
+    userId: user.id,
+    role: 'owner',
+    joinedAt: serverTimestamp(),
+  });
+  batch.set(doc(firestoreDb, 'servers', serverId, 'channels', chGenelId), {
+    id: chGenelId,
+    serverId,
+    name: 'genel',
+    topic: 'Sunucu genel sohbet kanalı.',
+    type: 'text',
+    position: 0,
+    createdAt: serverTimestamp(),
+  });
+  batch.set(doc(firestoreDb, 'servers', serverId, 'channels', chMedyaId), {
+    id: chMedyaId,
+    serverId,
+    name: 'medya',
+    topic: 'Fotoğraf ve medya galerisi.',
+    type: 'media',
+    position: 1,
+    createdAt: serverTimestamp(),
+  });
+  batch.set(doc(firestoreDb, 'servers', serverId, 'channels', chSesliId), {
+    id: chSesliId,
+    serverId,
+    name: 'sesli-sohbet',
+    topic: 'Canlı sesli sohbet odası.',
+    type: 'voice',
+    position: 2,
+    createdAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `servers/${serverId}`);
+  }
+
+  const now = Date.now();
+  return {
+    id: serverId,
+    name: cleanName,
+    iconText,
+    iconColor: safeColor,
+    avatarUrl: null,
+    inviteCode,
+    ownerId: user.id,
+    createdAt: now,
+    channels: [
+      {
+        id: chGenelId,
+        serverId,
+        name: 'genel',
+        topic: 'Sunucu genel sohbet kanalı.',
+        type: 'text',
+        position: 0,
+        createdAt: now,
+      },
+      {
+        id: chMedyaId,
+        serverId,
+        name: 'medya',
+        topic: 'Fotoğraf ve medya galerisi.',
+        type: 'media',
+        position: 1,
+        createdAt: now + 1,
+      },
+      {
+        id: chSesliId,
+        serverId,
+        name: 'sesli-sohbet',
+        topic: 'Canlı sesli sohbet odası.',
+        type: 'voice',
+        position: 2,
+        createdAt: now + 2,
+      },
+    ],
+  };
+}
+
+export async function joinServerByInviteCode(
+  user: UserProfile,
+  rawInviteCode: string,
+): Promise<ServerSummary> {
+  const code = normalizeInviteCode(rawInviteCode);
+  if (!code) {
+    throw new Error('Davet kodu girin.');
+  }
+
+  const invSnap = await getDoc(doc(firestoreDb, 'invites', code)).catch((err) =>
+    handleFirestoreError(err, OperationType.GET, `invites/${code}`),
+  );
+  if (!invSnap.exists()) {
+    throw new Error('Bu davet koduna sahip bir sunucu bulunamadı.');
+  }
+  const serverId = String(invSnap.data()?.serverId || '');
+  if (!serverId) {
+    throw new Error('Geçersiz davet kaydı.');
+  }
+
+  const batch = writeBatch(firestoreDb);
+  batch.set(doc(firestoreDb, 'servers', serverId, 'members', user.id), {
+    uid: user.id,
+    username: user.username,
+    displayName: user.displayName,
+    avatarUrl: user.avatarUrl,
+    presenceStatus: user.presenceStatus || 'online',
+    accentColor: user.accentColor || '#E8A33D',
+    online: true,
+    role: 'member',
+    joinedAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(doc(firestoreDb, 'user_servers', user.id, 'memberships', serverId), {
+    serverId,
+    userId: user.id,
+    role: 'member',
+    joinedAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `servers/${serverId}/members/${user.id}`);
+  }
+
+  const srvSnap = await getDoc(doc(firestoreDb, 'servers', serverId)).catch((err) =>
+    handleFirestoreError(err, OperationType.GET, `servers/${serverId}`),
+  );
+  const sd = (srvSnap.data() || {}) as Record<string, unknown>;
+  return {
+    id: serverId,
+    name: String(sd.name || 'Sunucu'),
+    iconText: String(sd.iconText || 'KS'),
+    iconColor: sanitizeHexColor(sd.iconColor, '#5B6BFF'),
+    avatarUrl: typeof sd.avatarUrl === 'string' ? sd.avatarUrl : null,
+    inviteCode: String(sd.inviteCode || code),
+    ownerId: String(sd.ownerId || ''),
+    channels: [],
+    createdAt: toMillis(sd.createdAt),
+  };
+}
+
+export async function createChannelInFirestore(
+  serverId: string,
+  position: number,
+  input: { name: string; topic: string; type: ChannelType },
+): Promise<Channel> {
+  const cleanName = input.name
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, '-')
+    .replace(/[^a-z0-9çğıöşü-]/gi, '')
+    .slice(0, 36);
+  if (cleanName.length < 2) {
+    throw new Error('Kanal adı en az 2 geçerli karakter olmalıdır.');
+  }
+  const cleanTopic = clampTextField(input.topic, 140, '');
+  const type = normalizeChannelType(input.type);
+  const channelId = `ch_${crypto.randomUUID()}`;
+
+  try {
+    await setDoc(doc(firestoreDb, 'servers', serverId, 'channels', channelId), {
+      id: channelId,
+      serverId,
+      name: cleanName,
+      topic: cleanTopic,
+      type,
+      position: Math.max(0, Math.min(500, position)),
+      createdAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `servers/${serverId}/channels/${channelId}`);
+  }
+
+  return {
+    id: channelId,
+    serverId,
+    name: cleanName,
+    topic: cleanTopic,
+    type,
+    position,
+    createdAt: Date.now(),
+  };
+}
+
+export function subscribeChannelMessages(
+  serverId: string,
+  channelId: string,
+  onMessages: (messages: ChatMessage[]) => void,
+): Unsubscribe {
+  const path = `servers/${serverId}/channels/${channelId}/messages`;
+  const q = query(
+    collection(firestoreDb, 'servers', serverId, 'channels', channelId, 'messages'),
+    orderBy('createdAt', 'desc'),
+    limit(120),
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => mapMessageDoc(d.data() as Record<string, unknown>))
+        .reverse();
+      onMessages(list);
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, path),
+  );
+}
+
+export function subscribeDmMessages(
+  dmThreadId: string,
+  onMessages: (messages: ChatMessage[]) => void,
+): Unsubscribe {
+  const path = `dm_threads/${dmThreadId}/messages`;
+  const q = query(
+    collection(firestoreDb, 'dm_threads', dmThreadId, 'messages'),
+    orderBy('createdAt', 'desc'),
+    limit(120),
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => mapMessageDoc(d.data() as Record<string, unknown>))
+        .reverse();
+      onMessages(list);
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, path),
+  );
+}
+
+export async function sendMessageInFirestore(input: {
+  author: UserProfile;
+  serverId?: string | null;
+  channelId?: string | null;
+  dmThreadId?: string | null;
+  content: string;
+  gifUrl?: string | null;
+  invite?: ServerInviteCard | null;
+  replyTo?: ChatMessage | null;
+  attachments?: Attachment[];
+}): Promise<ChatMessage> {
+  const messageId = `msg_${crypto.randomUUID()}`;
+  const cleanContent = clampTextField(input.content, 4000, '');
+  const gifUrl = input.gifUrl ? clampTextField(input.gifUrl, 512, '') : null;
+  const attachments = (input.attachments || []).slice(0, 10);
+  const replyTo: ChatMessage['replyTo'] = input.replyTo
+    ? {
+        id: input.replyTo.id,
+        authorName: clampTextField(input.replyTo.author.displayName, 40, 'Kullanıcı'),
+        content: clampTextField(input.replyTo.content, 4000, ''),
+        hasAttachments: input.replyTo.attachments.length > 0,
+      }
+    : null;
+
+  const authorSnippet = {
+    id: input.author.id,
+    username: clampTextField(input.author.username, 32, 'kullanici'),
+    displayName: clampTextField(input.author.displayName, 40, 'Kullanıcı'),
+    avatarUrl:
+      typeof input.author.avatarUrl === 'string' && input.author.avatarUrl.length <= 150_000
+        ? input.author.avatarUrl
+        : null,
+  };
+
+  const payload = {
+    id: messageId,
+    channelId: input.channelId ?? null,
+    dmThreadId: input.dmThreadId ?? null,
+    userId: input.author.id,
+    author: authorSnippet,
+    content: cleanContent,
+    gifUrl,
+    invite: input.invite ?? null,
+    replyToId: input.replyTo?.id ?? null,
+    replyTo,
+    attachments,
+    reactions: [],
+    createdAt: serverTimestamp(),
+    editedAt: null,
+    updatedAt: serverTimestamp(),
+  };
+
+  if (input.serverId && input.channelId) {
+    const path = `servers/${input.serverId}/channels/${input.channelId}/messages/${messageId}`;
+    try {
+      await setDoc(
+        doc(firestoreDb, 'servers', input.serverId, 'channels', input.channelId, 'messages', messageId),
+        payload,
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, path);
+    }
+  } else if (input.dmThreadId) {
+    const path = `dm_threads/${input.dmThreadId}/messages/${messageId}`;
+    const batch = writeBatch(firestoreDb);
+    batch.set(doc(firestoreDb, 'dm_threads', input.dmThreadId, 'messages', messageId), payload);
+    const previewText = clampTextField(
+      cleanContent || (gifUrl ? 'GIF gönderildi' : input.invite ? 'Sunucu daveti' : ''),
+      200,
+      '',
+    );
+    batch.update(doc(firestoreDb, 'dm_threads', input.dmThreadId), {
+      lastMessage: {
+        content: previewText,
+        createdAt: Date.now(),
+        hasAttachments: attachments.length > 0,
+      },
+      updatedAt: serverTimestamp(),
+    });
+    try {
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, path);
+    }
+  } else {
+    throw new Error('Mesaj hedefi bulunamadı.');
+  }
+
+  return {
+    id: messageId,
+    channelId: input.channelId ?? null,
+    dmThreadId: input.dmThreadId ?? null,
+    userId: input.author.id,
+    author: authorSnippet,
+    content: cleanContent,
+    gifUrl,
+    invite: input.invite ?? null,
+    replyToId: input.replyTo?.id ?? null,
+    replyTo,
+    attachments,
+    reactions: [],
+    createdAt: Date.now(),
+    editedAt: null,
+  };
+}
+
+export async function toggleMessageReactionInFirestore(input: {
+  userId: string;
+  messageId: string;
+  emoji: string;
+  serverId?: string | null;
+  channelId?: string | null;
+  dmThreadId?: string | null;
+}): Promise<void> {
+  const msgRef =
+    input.serverId && input.channelId
+      ? doc(
+          firestoreDb,
+          'servers',
+          input.serverId,
+          'channels',
+          input.channelId,
+          'messages',
+          input.messageId,
+        )
+      : input.dmThreadId
+        ? doc(firestoreDb, 'dm_threads', input.dmThreadId, 'messages', input.messageId)
+        : null;
+
+  if (!msgRef) return;
+  const path = msgRef.path;
+
+  try {
+    await runTransaction(firestoreDb, async (tx) => {
+      const snap = await tx.get(msgRef);
+      if (!snap.exists()) return;
+      const existing = Array.isArray(snap.data()?.reactions)
+        ? (snap.data()?.reactions as ReactionGroup[])
+        : [];
+      const next: ReactionGroup[] = existing.map((r) => ({ ...r, userIds: [...r.userIds] }));
+      const idx = next.findIndex((r) => r.emoji === input.emoji);
+      if (idx === -1) {
+        if (next.length < 25) {
+          next.push({ emoji: input.emoji, count: 1, userIds: [input.userId] });
+        }
+      } else {
+        const group = next[idx];
+        const hasUser = group.userIds.includes(input.userId);
+        if (hasUser) {
+          group.userIds = group.userIds.filter((id) => id !== input.userId);
+          group.count = group.userIds.length;
+          if (group.count === 0) next.splice(idx, 1);
+        } else {
+          group.userIds.push(input.userId);
+          group.count = group.userIds.length;
+        }
+      }
+      tx.update(msgRef, {
+        reactions: next.slice(0, 25),
+        updatedAt: serverTimestamp(),
+      });
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function editMessageInFirestore(input: {
+  messageId: string;
+  content: string;
+  serverId?: string | null;
+  channelId?: string | null;
+  dmThreadId?: string | null;
+}): Promise<void> {
+  const msgRef =
+    input.serverId && input.channelId
+      ? doc(
+          firestoreDb,
+          'servers',
+          input.serverId,
+          'channels',
+          input.channelId,
+          'messages',
+          input.messageId,
+        )
+      : input.dmThreadId
+        ? doc(firestoreDb, 'dm_threads', input.dmThreadId, 'messages', input.messageId)
+        : null;
+  if (!msgRef) return;
+  try {
+    await updateDoc(msgRef, {
+      content: clampTextField(input.content, 4000, ''),
+      editedAt: Date.now(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, msgRef.path);
+  }
+}
+
+export async function deleteMessageInFirestore(input: {
+  messageId: string;
+  serverId?: string | null;
+  channelId?: string | null;
+  dmThreadId?: string | null;
+}): Promise<void> {
+  const msgRef =
+    input.serverId && input.channelId
+      ? doc(
+          firestoreDb,
+          'servers',
+          input.serverId,
+          'channels',
+          input.channelId,
+          'messages',
+          input.messageId,
+        )
+      : input.dmThreadId
+        ? doc(firestoreDb, 'dm_threads', input.dmThreadId, 'messages', input.messageId)
+        : null;
+  if (!msgRef) return;
+  try {
+    await deleteDoc(msgRef);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, msgRef.path);
+  }
+}
+
+// --- POLLS ---
+export function subscribeChannelPolls(
+  serverId: string,
+  channelId: string,
+  onPolls: (polls: PollItem[]) => void,
+): Unsubscribe {
+  const path = `servers/${serverId}/channels/${channelId}/polls`;
+  const q = query(
+    collection(firestoreDb, 'servers', serverId, 'channels', channelId, 'polls'),
+    orderBy('createdAt', 'desc'),
+    limit(50),
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const polls: PollItem[] = snap.docs.map((d) => {
+        const data = d.data() as Record<string, unknown>;
+        const authorRaw = (data.author || {}) as Record<string, unknown>;
+        const options = Array.isArray(data.options) ? (data.options as PollOption[]) : [];
+        return {
+          id: String(data.id || d.id),
+          channelId: String(data.channelId || channelId),
+          question: String(data.question || ''),
+          allowMultiple: Boolean(data.allowMultiple),
+          closed: Boolean(data.closed),
+          author: {
+            id: String(authorRaw.id || data.userId || ''),
+            username: String(authorRaw.username || 'kullanici'),
+            displayName: String(authorRaw.displayName || 'Kullanıcı'),
+            avatarUrl: typeof authorRaw.avatarUrl === 'string' ? authorRaw.avatarUrl : null,
+          },
+          options,
+          totalVotes: typeof data.totalVotes === 'number' ? data.totalVotes : 0,
+          createdAt: toMillis(data.createdAt),
+        };
+      });
+      onPolls(polls);
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, path),
+  );
+}
+
+export async function createPollInFirestore(input: {
+  serverId: string;
+  channelId: string;
+  author: UserProfile;
+  question: string;
+  options: string[];
+  allowMultiple: boolean;
+}): Promise<PollItem> {
+  const pollId = `poll_${crypto.randomUUID()}`;
+  const cleanQuestion = clampTextField(input.question, 240);
+  const pollOptions: PollOption[] = input.options
+    .map((t) => clampTextField(t, 120))
+    .filter(Boolean)
+    .slice(0, 6)
+    .map((text) => ({
+      id: `opt_${crypto.randomUUID()}`,
+      text,
+      voteCount: 0,
+      voterIds: [],
+    }));
+
+  const authorSnippet = {
+    id: input.author.id,
+    username: clampTextField(input.author.username, 32, 'kullanici'),
+    displayName: clampTextField(input.author.displayName, 40, 'Kullanıcı'),
+    avatarUrl:
+      typeof input.author.avatarUrl === 'string' && input.author.avatarUrl.length <= 150_000
+        ? input.author.avatarUrl
+        : null,
+  };
+
+  const path = `servers/${input.serverId}/channels/${input.channelId}/polls/${pollId}`;
+  try {
+    await setDoc(
+      doc(firestoreDb, 'servers', input.serverId, 'channels', input.channelId, 'polls', pollId),
+      {
+        id: pollId,
+        channelId: input.channelId,
+        userId: input.author.id,
+        question: cleanQuestion,
+        allowMultiple: Boolean(input.allowMultiple),
+        closed: false,
+        author: authorSnippet,
+        options: pollOptions,
+        totalVotes: 0,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      },
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+
+  return {
+    id: pollId,
+    channelId: input.channelId,
+    question: cleanQuestion,
+    allowMultiple: Boolean(input.allowMultiple),
+    closed: false,
+    author: authorSnippet,
+    options: pollOptions,
+    totalVotes: 0,
+    createdAt: Date.now(),
+  };
+}
+
+export async function votePollInFirestore(input: {
+  serverId: string;
+  channelId: string;
+  pollId: string;
+  optionId: string;
+  userId: string;
+}): Promise<PollItem | null> {
+  const pollRef = doc(
+    firestoreDb,
+    'servers',
+    input.serverId,
+    'channels',
+    input.channelId,
+    'polls',
+    input.pollId,
+  );
+  try {
+    return await runTransaction(firestoreDb, async (tx) => {
+      const snap = await tx.get(pollRef);
+      if (!snap.exists()) return null;
+      const data = snap.data() as Record<string, unknown>;
+      if (data.closed) return null;
+
+      const allowMultiple = Boolean(data.allowMultiple);
+      const currentOptions = Array.isArray(data.options) ? (data.options as PollOption[]) : [];
+      const targetOpt = currentOptions.find((o) => o.id === input.optionId);
+      if (!targetOpt) return null;
+
+      const alreadyVotedThis = targetOpt.voterIds.includes(input.userId);
+      const nextOptions: PollOption[] = currentOptions.map((opt) => {
+        let voters = [...opt.voterIds];
+        if (opt.id === input.optionId) {
+          voters = alreadyVotedThis
+            ? voters.filter((id) => id !== input.userId)
+            : [...voters, input.userId];
+        } else if (!allowMultiple && !alreadyVotedThis) {
+          voters = voters.filter((id) => id !== input.userId);
+        }
+        return {
+          ...opt,
+          voterIds: voters,
+          voteCount: voters.length,
+        };
+      });
+
+      const totalVotes = nextOptions.reduce((sum, o) => sum + o.voteCount, 0);
+      tx.update(pollRef, {
+        options: nextOptions,
+        totalVotes,
+        updatedAt: serverTimestamp(),
+      });
+
+      const authorRaw = (data.author || {}) as Record<string, unknown>;
+      return {
+        id: String(data.id || input.pollId),
+        channelId: String(data.channelId || input.channelId),
+        question: String(data.question || ''),
+        allowMultiple,
+        closed: false,
+        author: {
+          id: String(authorRaw.id || data.userId || ''),
+          username: String(authorRaw.username || 'kullanici'),
+          displayName: String(authorRaw.displayName || 'Kullanıcı'),
+          avatarUrl: typeof authorRaw.avatarUrl === 'string' ? authorRaw.avatarUrl : null,
+        },
+        options: nextOptions,
+        totalVotes,
+        createdAt: toMillis(data.createdAt),
+      };
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, pollRef.path);
+  }
+}
+
+// --- FORUM ---
+export function subscribeForumPosts(
+  serverId: string,
+  channelId: string,
+  viewerUid: string,
+  onPosts: (posts: ForumPost[]) => void,
+): Unsubscribe {
+  const path = `servers/${serverId}/channels/${channelId}/forum_posts`;
+  const q = query(
+    collection(firestoreDb, 'servers', serverId, 'channels', channelId, 'forum_posts'),
+    orderBy('updatedAt', 'desc'),
+    limit(80),
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const posts: ForumPost[] = snap.docs.map((d) => {
+        const data = d.data() as Record<string, unknown>;
+        const authorRaw = (data.author || {}) as Record<string, unknown>;
+        const likedBy = Array.isArray(data.likedByUserIds)
+          ? (data.likedByUserIds as string[])
+          : [];
+        return {
+          id: String(data.id || d.id),
+          channelId: String(data.channelId || channelId),
+          userId: String(data.userId || ''),
+          author: {
+            id: String(authorRaw.id || data.userId || ''),
+            username: String(authorRaw.username || 'kullanici'),
+            displayName: String(authorRaw.displayName || 'Kullanıcı'),
+            avatarUrl: typeof authorRaw.avatarUrl === 'string' ? authorRaw.avatarUrl : null,
+          },
+          title: String(data.title || ''),
+          content: String(data.content || ''),
+          tag: String(data.tag || 'Genel'),
+          pinned: Boolean(data.pinned),
+          likeCount: typeof data.likeCount === 'number' ? data.likeCount : likedBy.length,
+          likedByMe: likedBy.includes(viewerUid),
+          replyCount: typeof data.replyCount === 'number' ? data.replyCount : 0,
+          createdAt: toMillis(data.createdAt),
+          updatedAt: toMillis(data.updatedAt),
+        };
+      });
+      posts.sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt);
+      onPosts(posts);
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, path),
+  );
+}
+
+export async function createForumPostInFirestore(input: {
+  serverId: string;
+  channelId: string;
+  author: UserProfile;
+  title: string;
+  content: string;
+  tag: string;
+}): Promise<ForumPost> {
+  const postId = `fp_${crypto.randomUUID()}`;
+  const cleanTitle = clampTextField(input.title, 140);
+  const cleanContent = clampTextField(input.content, 4000);
+  const cleanTag = clampTextField(input.tag, 32, 'Genel');
+  const authorSnippet = {
+    id: input.author.id,
+    username: clampTextField(input.author.username, 32, 'kullanici'),
+    displayName: clampTextField(input.author.displayName, 40, 'Kullanıcı'),
+    avatarUrl:
+      typeof input.author.avatarUrl === 'string' && input.author.avatarUrl.length <= 150_000
+        ? input.author.avatarUrl
+        : null,
+  };
+
+  const path = `servers/${input.serverId}/channels/${input.channelId}/forum_posts/${postId}`;
+  try {
+    await setDoc(
+      doc(firestoreDb, 'servers', input.serverId, 'channels', input.channelId, 'forum_posts', postId),
+      {
+        id: postId,
+        channelId: input.channelId,
+        userId: input.author.id,
+        author: authorSnippet,
+        title: cleanTitle,
+        content: cleanContent,
+        tag: cleanTag,
+        pinned: false,
+        likedByUserIds: [],
+        likeCount: 0,
+        replyCount: 0,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      },
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+
+  const now = Date.now();
+  return {
+    id: postId,
+    channelId: input.channelId,
+    userId: input.author.id,
+    author: authorSnippet,
+    title: cleanTitle,
+    content: cleanContent,
+    tag: cleanTag,
+    pinned: false,
+    likeCount: 0,
+    likedByMe: false,
+    replyCount: 0,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+export async function toggleForumLikeInFirestore(input: {
+  serverId: string;
+  channelId: string;
+  postId: string;
+  userId: string;
+}): Promise<void> {
+  const postRef = doc(
+    firestoreDb,
+    'servers',
+    input.serverId,
+    'channels',
+    input.channelId,
+    'forum_posts',
+    input.postId,
+  );
+  try {
+    await runTransaction(firestoreDb, async (tx) => {
+      const snap = await tx.get(postRef);
+      if (!snap.exists()) return;
+      const liked = Array.isArray(snap.data()?.likedByUserIds)
+        ? [...(snap.data()?.likedByUserIds as string[])]
+        : [];
+      const exists = liked.includes(input.userId);
+      const next = exists
+        ? liked.filter((id) => id !== input.userId)
+        : liked.length < 500
+          ? [...liked, input.userId]
+          : liked;
+      tx.update(postRef, {
+        likedByUserIds: next,
+        likeCount: next.length,
+        updatedAt: serverTimestamp(),
+      });
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, postRef.path);
+  }
+}
+
+export function subscribeForumReplies(
+  serverId: string,
+  channelId: string,
+  postId: string,
+  onReplies: (replies: ForumReply[]) => void,
+): Unsubscribe {
+  const path = `servers/${serverId}/channels/${channelId}/forum_posts/${postId}/replies`;
+  const q = query(
+    collection(
+      firestoreDb,
+      'servers',
+      serverId,
+      'channels',
+      channelId,
+      'forum_posts',
+      postId,
+      'replies',
+    ),
+    orderBy('createdAt', 'asc'),
+    limit(150),
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list: ForumReply[] = snap.docs.map((d) => {
+        const data = d.data() as Record<string, unknown>;
+        const authorRaw = (data.author || {}) as Record<string, unknown>;
+        return {
+          id: String(data.id || d.id),
+          postId: String(data.postId || postId),
+          userId: String(data.userId || ''),
+          author: {
+            id: String(authorRaw.id || data.userId || ''),
+            username: String(authorRaw.username || 'kullanici'),
+            displayName: String(authorRaw.displayName || 'Kullanıcı'),
+            avatarUrl: typeof authorRaw.avatarUrl === 'string' ? authorRaw.avatarUrl : null,
+          },
+          content: String(data.content || ''),
+          createdAt: toMillis(data.createdAt),
+        };
+      });
+      onReplies(list);
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, path),
+  );
+}
+
+export async function createForumReplyInFirestore(input: {
+  serverId: string;
+  channelId: string;
+  postId: string;
+  author: UserProfile;
+  content: string;
+}): Promise<ForumReply> {
+  const replyId = `frp_${crypto.randomUUID()}`;
+  const cleanContent = clampTextField(input.content, 2000);
+  const authorSnippet = {
+    id: input.author.id,
+    username: clampTextField(input.author.username, 32, 'kullanici'),
+    displayName: clampTextField(input.author.displayName, 40, 'Kullanıcı'),
+    avatarUrl:
+      typeof input.author.avatarUrl === 'string' && input.author.avatarUrl.length <= 150_000
+        ? input.author.avatarUrl
+        : null,
+  };
+
+  const replyRef = doc(
+    firestoreDb,
+    'servers',
+    input.serverId,
+    'channels',
+    input.channelId,
+    'forum_posts',
+    input.postId,
+    'replies',
+    replyId,
+  );
+  const postRef = doc(
+    firestoreDb,
+    'servers',
+    input.serverId,
+    'channels',
+    input.channelId,
+    'forum_posts',
+    input.postId,
+  );
+
+  const batch = writeBatch(firestoreDb);
+  batch.set(replyRef, {
+    id: replyId,
+    postId: input.postId,
+    userId: input.author.id,
+    author: authorSnippet,
+    content: cleanContent,
+    createdAt: serverTimestamp(),
+  });
+  batch.update(postRef, {
+    replyCount: increment(1),
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, replyRef.path);
+  }
+
+  return {
+    id: replyId,
+    postId: input.postId,
+    userId: input.author.id,
+    author: authorSnippet,
+    content: cleanContent,
+    createdAt: Date.now(),
+  };
+}
+
+// --- DIRECT MESSAGES ---
+export function subscribeDmThreads(
+  uid: string,
+  directoryById: Map<string, UserProfile>,
+  onThreads: (threads: DmThread[]) => void,
+): Unsubscribe {
+  const path = 'dm_threads';
+  const q = query(
+    collection(firestoreDb, path),
+    where('participantIds', 'array-contains', uid),
+    limit(50),
+  );
+  return onSnapshot(
+    q,
+    async (snap) => {
+      const rawThreads = snap.docs.map((d) => ({
+        id: d.id,
+        data: d.data() as Record<string, unknown>,
+      }));
+
+      const missingPeerIds = new Set<string>();
+      for (const item of rawThreads) {
+        const u1 = String(item.data.user1Id || '');
+        const u2 = String(item.data.user2Id || '');
+        const peerId = u1 === uid ? u2 : u1;
+        if (peerId && !directoryById.has(peerId)) {
+          missingPeerIds.add(peerId);
+        }
+      }
+
+      const fetchedPeers = new Map<string, UserProfile>();
+      await Promise.all(
+        [...missingPeerIds].map(async (peerId) => {
+          try {
+            const pSnap = await getDoc(doc(firestoreDb, 'public_profiles', peerId));
+            if (pSnap.exists()) {
+              fetchedPeers.set(
+                peerId,
+                mapPublicProfileDoc(pSnap.data() as Record<string, unknown>, uid),
+              );
+            }
+          } catch {
+            // ignore inaccessible peer
+          }
+        }),
+      );
+
+      const threads: DmThread[] = [];
+      for (const item of rawThreads) {
+        const d = item.data;
+        const u1 = String(d.user1Id || '');
+        const u2 = String(d.user2Id || '');
+        const peerId = u1 === uid ? u2 : u1;
+        const peer = directoryById.get(peerId) || fetchedPeers.get(peerId);
+        if (!peer) continue;
+        threads.push({
+          id: String(d.id || item.id),
+          peer,
+          lastMessage: (d.lastMessage as DmThread['lastMessage'] | undefined) ?? null,
+          createdAt: toMillis(d.createdAt),
+        });
+      }
+      threads.sort(
+        (a, b) =>
+          (b.lastMessage?.createdAt ?? b.createdAt) - (a.lastMessage?.createdAt ?? a.createdAt),
+      );
+      onThreads(threads);
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, path),
+  );
+}
+
+export async function startDmWithUserInFirestore(
+  me: UserProfile,
+  targetUser: UserProfile,
+): Promise<DmThread> {
+  if (!targetUser.id || targetUser.id === me.id) {
+    throw new Error('Geçerli bir kullanıcı seçin.');
+  }
+  const [u1, u2] = [me.id, targetUser.id].sort();
+  const threadId = buildDeterministicPairId('dm', u1, u2);
+  const ref = doc(firestoreDb, 'dm_threads', threadId);
+
+  const existing = await getDoc(ref).catch((err) =>
+    handleFirestoreError(err, OperationType.GET, `dm_threads/${threadId}`),
+  );
+
+  if (existing.exists()) {
+    const d = existing.data() as Record<string, unknown>;
+    return {
+      id: threadId,
+      peer: targetUser,
+      lastMessage: (d.lastMessage as DmThread['lastMessage'] | undefined) ?? null,
+      createdAt: toMillis(d.createdAt),
+    };
+  }
+
+  try {
+    await setDoc(ref, {
+      id: threadId,
+      user1Id: u1,
+      user2Id: u2,
+      participantIds: [u1, u2],
+      lastMessage: null,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `dm_threads/${threadId}`);
+  }
+
+  return {
+    id: threadId,
+    peer: targetUser,
+    lastMessage: null,
+    createdAt: Date.now(),
+  };
+}
+
+// --- FRIENDS ---
+export function subscribeFriendships(
+  uid: string,
+  directoryById: Map<string, UserProfile>,
+  onFriends: (friends: FriendRelation[]) => void,
+): Unsubscribe {
+  const path = 'friendships';
+  const q = query(
+    collection(firestoreDb, path),
+    where('participantIds', 'array-contains', uid),
+    limit(100),
+  );
+  return onSnapshot(
+    q,
+    async (snap) => {
+      const missingPeerIds = new Set<string>();
+      const rows = snap.docs.map((d) => ({
+        id: d.id,
+        data: d.data() as Record<string, unknown>,
+      }));
+
+      for (const r of rows) {
+        const reqId = String(r.data.requesterId || '');
+        const addId = String(r.data.addresseeId || '');
+        const peerId = reqId === uid ? addId : reqId;
+        if (peerId && !directoryById.has(peerId)) missingPeerIds.add(peerId);
+      }
+
+      const fetchedPeers = new Map<string, UserProfile>();
+      await Promise.all(
+        [...missingPeerIds].map(async (peerId) => {
+          try {
+            const pSnap = await getDoc(doc(firestoreDb, 'public_profiles', peerId));
+            if (pSnap.exists()) {
+              fetchedPeers.set(
+                peerId,
+                mapPublicProfileDoc(pSnap.data() as Record<string, unknown>, uid),
+              );
+            }
+          } catch {
+            // ignore missing peer
+          }
+        }),
+      );
+
+      const list: FriendRelation[] = [];
+      for (const r of rows) {
+        const d = r.data;
+        const reqId = String(d.requesterId || '');
+        const addId = String(d.addresseeId || '');
+        const isRequester = reqId === uid;
+        const peerId = isRequester ? addId : reqId;
+        const peer = directoryById.get(peerId) || fetchedPeers.get(peerId);
+        if (!peer) continue;
+        const status = d.status === 'accepted' ? 'accepted' : 'pending';
+        list.push({
+          id: String(d.id || r.id),
+          status,
+          direction: status === 'accepted' ? 'accepted' : isRequester ? 'outgoing' : 'incoming',
+          peer,
+          createdAt: toMillis(d.createdAt),
+        });
+      }
+      list.sort((a, b) => b.createdAt - a.createdAt);
+      onFriends(list);
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, path),
+  );
+}
+
+export async function sendFriendRequestInFirestore(
+  myUid: string,
+  input: { username?: string; userId?: string },
+): Promise<void> {
+  let targetUid = input.userId?.trim() || '';
+  if (!targetUid && input.username) {
+    const cleanHandle = input.username.trim().replace(/^@/, '').toLowerCase();
+    if (!cleanHandle) {
+      throw new Error('Arkadaş eklemek için kullanıcı adı girin.');
+    }
+    const uSnap = await getDoc(doc(firestoreDb, 'usernames', cleanHandle)).catch((err) =>
+      handleFirestoreError(err, OperationType.GET, `usernames/${cleanHandle}`),
+    );
+    if (!uSnap.exists()) {
+      throw new Error('Bu kullanıcı adına sahip kimse bulunamadı.');
+    }
+    targetUid = String(uSnap.data()?.uid || '');
+  }
+
+  if (!targetUid) {
+    throw new Error('Bu kullanıcı adına sahip kimse bulunamadı.');
+  }
+  if (targetUid === myUid) {
+    throw new Error('Kendinizi arkadaş olarak ekleyemezsiniz.');
+  }
+
+  const relationId = buildDeterministicPairId('fr', myUid, targetUid);
+  const ref = doc(firestoreDb, 'friendships', relationId);
+  const existingSnap = await getDoc(ref).catch((err) =>
+    handleFirestoreError(err, OperationType.GET, `friendships/${relationId}`),
+  );
+
+  if (existingSnap.exists()) {
+    const d = existingSnap.data() as Record<string, unknown>;
+    if (d.status === 'accepted') {
+      throw new Error('Bu kullanıcıyla zaten arkadaşsınız.');
+    }
+    if (d.requesterId === targetUid && d.addresseeId === myUid) {
+      await acceptFriendInFirestore(relationId);
+      return;
+    }
+    throw new Error('Zaten arkadaşlık isteği gönderildi.');
+  }
+
+  const participantIds = [myUid, targetUid].sort();
+  try {
+    await setDoc(ref, {
+      id: relationId,
+      requesterId: myUid,
+      addresseeId: targetUid,
+      participantIds,
+      status: 'pending',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `friendships/${relationId}`);
+  }
+}
+
+export async function acceptFriendInFirestore(relationId: string): Promise<void> {
+  const ref = doc(firestoreDb, 'friendships', relationId);
+  try {
+    await updateDoc(ref, {
+      status: 'accepted',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `friendships/${relationId}`);
+  }
+}
+
+export async function removeFriendInFirestore(relationId: string): Promise<void> {
+  const ref = doc(firestoreDb, 'friendships', relationId);
+  try {
+    await deleteDoc(ref);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `friendships/${relationId}`);
+  }
+}
+
+// --- TYPING INDICATORS ---
+export function subscribeTypingStatus(
+  target: { mode: 'server' | 'dm'; serverId?: string | null; channelId?: string | null; dmThreadId?: string | null },
+  myUid: string,
+  onTypingUsers: (typingMap: Map<string, string>) => void,
+): Unsubscribe {
+  const coll =
+    target.mode === 'server' && target.serverId
+      ? collection(firestoreDb, 'servers', target.serverId, 'typing')
+      : target.mode === 'dm' && target.dmThreadId
+        ? collection(firestoreDb, 'dm_threads', target.dmThreadId, 'typing')
+        : null;
+
+  if (!coll) return () => {};
+  const path = coll.path;
+
+  return onSnapshot(
+    query(coll, limit(30)),
+    (snap) => {
+      const now = Date.now();
+      const map = new Map<string, string>();
+      for (const d of snap.docs) {
+        const data = d.data() as Record<string, unknown>;
+        if (!data.isTyping || data.userId === myUid) continue;
+        if (target.mode === 'server' && data.channelId !== target.channelId) continue;
+        if (target.mode === 'dm' && data.dmThreadId !== target.dmThreadId) continue;
+        const updatedMs = toMillis(data.updatedAt);
+        if (now - updatedMs > 8000) continue;
+        map.set(String(data.userId), String(data.displayName || 'Üye'));
+      }
+      onTypingUsers(map);
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, path),
+  );
+}
+
+export async function setTypingInFirestore(input: {
+  user: UserProfile;
+  serverId?: string | null;
+  channelId?: string | null;
+  dmThreadId?: string | null;
+  isTyping: boolean;
+}): Promise<void> {
+  const ref =
+    input.serverId && input.channelId
+      ? doc(firestoreDb, 'servers', input.serverId, 'typing', input.user.id)
+      : input.dmThreadId
+        ? doc(firestoreDb, 'dm_threads', input.dmThreadId, 'typing', input.user.id)
+        : null;
+  if (!ref) return;
+  try {
+    await setDoc(ref, {
+      userId: input.user.id,
+      displayName: clampTextField(input.user.displayName, 40, 'Üye'),
+      channelId: input.channelId ?? null,
+      dmThreadId: input.dmThreadId ?? null,
+      isTyping: Boolean(input.isTyping),
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Ignore transient typing indicator write failure
+  }
+}
+
+// --- VOICE ROOMS & WEBRTC SIGNALING ---
+export function subscribeServerVoiceParticipants(
+  serverId: string,
+  onParticipants: (serverId: string, participants: VoiceParticipant[]) => void,
+): Unsubscribe {
+  const path = `servers/${serverId}/voice_participants`;
+  return onSnapshot(
+    query(collection(firestoreDb, 'servers', serverId, 'voice_participants'), limit(50)),
+    (snap) => {
+      const list: VoiceParticipant[] = snap.docs.map((d) => {
+        const data = d.data() as Record<string, unknown>;
+        return {
+          userId: String(data.userId || d.id),
+          username: String(data.username || 'kullanici'),
+          displayName: String(data.displayName || 'Üye'),
+          avatarUrl: typeof data.avatarUrl === 'string' ? data.avatarUrl : null,
+          channelId: String(data.channelId || ''),
+          serverId: String(data.serverId || serverId),
+          muted: Boolean(data.muted),
+          deafened: Boolean(data.deafened),
+          speaking: Boolean(data.speaking),
+          joinedAt: toMillis(data.joinedAt),
+        };
+      });
+      onParticipants(serverId, list);
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, path),
+  );
+}
+
+export async function joinVoiceInFirestore(input: {
+  user: UserProfile;
+  serverId: string;
+  channelId: string;
+  muted: boolean;
+  deafened: boolean;
+}): Promise<void> {
+  const ref = doc(firestoreDb, 'servers', input.serverId, 'voice_participants', input.user.id);
+  try {
+    await setDoc(ref, {
+      userId: input.user.id,
+      username: clampTextField(input.user.username, 32, 'kullanici'),
+      displayName: clampTextField(input.user.displayName, 40, 'Üye'),
+      avatarUrl:
+        typeof input.user.avatarUrl === 'string' && input.user.avatarUrl.length <= 150_000
+          ? input.user.avatarUrl
+          : null,
+      channelId: input.channelId,
+      serverId: input.serverId,
+      muted: Boolean(input.muted),
+      deafened: Boolean(input.deafened),
+      speaking: false,
+      joinedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, ref.path);
+  }
+}
+
+export async function updateVoiceStateInFirestore(input: {
+  userId: string;
+  serverId: string;
+  muted?: boolean;
+  deafened?: boolean;
+  speaking?: boolean;
+}): Promise<void> {
+  const ref = doc(firestoreDb, 'servers', input.serverId, 'voice_participants', input.userId);
+  const patch: Record<string, unknown> = { updatedAt: serverTimestamp() };
+  if (typeof input.muted === 'boolean') patch.muted = input.muted;
+  if (typeof input.deafened === 'boolean') patch.deafened = input.deafened;
+  if (typeof input.speaking === 'boolean') patch.speaking = input.speaking;
+  try {
+    await updateDoc(ref, patch);
+  } catch {
+    // Ignore if already left channel
+  }
+}
+
+export async function leaveVoiceInFirestore(userId: string, serverId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(firestoreDb, 'servers', serverId, 'voice_participants', userId));
+  } catch {
+    // Ignore if already removed
+  }
+}
+
+export async function sendVoiceReactionInFirestore(
+  serverId: string,
+  channelId: string,
+  userId: string,
+  emoji: string,
+): Promise<void> {
+  const reactionId = `vr_${crypto.randomUUID()}`;
+  const ref = doc(firestoreDb, 'servers', serverId, 'voice_reactions', reactionId);
+  try {
+    await setDoc(ref, {
+      id: reactionId,
+      channelId,
+      userId,
+      emoji: clampTextField(emoji, 16, '🔥'),
+      createdAt: serverTimestamp(),
+    });
+    window.setTimeout(() => {
+      deleteDoc(ref).catch(() => {});
+    }, 4500);
+  } catch {
+    // Ignore ephemeral reaction error
+  }
+}
+
+export function subscribeVoiceReactions(
+  serverId: string,
+  channelId: string,
+  onReaction: (reaction: { id: string; userId: string; emoji: string; createdAt: number }) => void,
+): Unsubscribe {
+  const seen = new Set<string>();
+  const path = `servers/${serverId}/voice_reactions`;
+  const q = query(
+    collection(firestoreDb, 'servers', serverId, 'voice_reactions'),
+    where('channelId', '==', channelId),
+    limit(20),
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const now = Date.now();
+      for (const change of snap.docChanges()) {
+        if (change.type !== 'added' || seen.has(change.doc.id)) continue;
+        seen.add(change.doc.id);
+        const d = change.doc.data() as Record<string, unknown>;
+        const createdAt = toMillis(d.createdAt);
+        if (now - createdAt > 8000) continue;
+        onReaction({
+          id: change.doc.id,
+          userId: String(d.userId || ''),
+          emoji: String(d.emoji || '🔥'),
+          createdAt,
+        });
+      }
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, path),
+  );
+}
+
+export async function sendVoiceSignalInFirestore(
+  fromUserId: string,
+  toUserId: string,
+  channelId: string,
+  signal: WebRtcSignalPayload,
+): Promise<void> {
+  const signalId = `sig_${crypto.randomUUID()}`;
+  const ref = doc(firestoreDb, 'voice_signals', signalId);
+  try {
+    await setDoc(ref, {
+      id: signalId,
+      fromUserId,
+      toUserId,
+      channelId,
+      signal,
+      createdAt: serverTimestamp(),
+    });
+  } catch {
+    // Ignore transient signaling race if peer disconnected
+  }
+}
+
+export function subscribeMyVoiceSignals(
+  myUid: string,
+  onSignal: (payload: {
+    fromUserId: string;
+    channelId: string;
+    signal: WebRtcSignalPayload;
+  }) => void,
+): Unsubscribe {
+  const path = 'voice_signals';
+  const q = query(
+    collection(firestoreDb, path),
+    where('toUserId', '==', myUid),
+    limit(50),
+  );
+  const seen = new Set<string>();
+  return onSnapshot(
+    q,
+    (snap) => {
+      for (const change of snap.docChanges()) {
+        if (change.type !== 'added' || seen.has(change.doc.id)) continue;
+        seen.add(change.doc.id);
+        const d = change.doc.data() as Record<string, unknown>;
+        onSignal({
+          fromUserId: String(d.fromUserId || ''),
+          channelId: String(d.channelId || ''),
+          signal: (d.signal || {}) as WebRtcSignalPayload,
+        });
+        deleteDoc(change.doc.ref).catch(() => {});
+      }
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, path),
+  );
+}
+
+// --- PRIVATE FRIENDS-ONLY ACCESS GATE & ADMIN ALLOWLIST ---
+export async function checkUserAccessAllowed(fbUser: FirebaseUser): Promise<boolean> {
+  if (!fbUser.emailVerified || !fbUser.email) {
+    return false;
+  }
+  if (isAdminEmail(fbUser.email, fbUser.emailVerified)) {
+    return true;
+  }
+  const emailKey = normalizeAccessEmail(fbUser.email);
+  const path = `allowed_emails/${emailKey}`;
+  try {
+    const snap = await getDoc(doc(firestoreDb, 'allowed_emails', emailKey));
+    return snap.exists();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function redeemAccessInviteCode(
+  fbUser: FirebaseUser,
+  rawCode: string,
+): Promise<void> {
+  if (!fbUser.emailVerified || !fbUser.email) {
+    throw new Error('E-posta adresiniz doğrulanmadan davet kodu kullanılamaz.');
+  }
+  const code = normalizeAccessInviteCode(rawCode);
+  if (code.length < 6 || code.length > 32) {
+    throw new Error('Geçerli bir davet kodu girin (en az 6 karakter).');
+  }
+
+  const invPath = `access_invites/${code}`;
+  const invRef = doc(firestoreDb, 'access_invites', code);
+  const invSnap = await getDoc(invRef).catch((err) =>
+    handleFirestoreError(err, OperationType.GET, invPath),
+  );
+
+  if (!invSnap.exists()) {
+    throw new Error('Bu davet kodu geçersiz veya bulunamadı.');
+  }
+  const data = invSnap.data() as Record<string, unknown>;
+  if (data.status === 'used') {
+    throw new Error('Bu davet kodu daha önce kullanılmış.');
+  }
+  if (data.status === 'revoked') {
+    throw new Error('Bu davet kodu yönetici tarafından iptal edilmiş.');
+  }
+
+  const emailKey = normalizeAccessEmail(fbUser.email);
+  const label = typeof data.label === 'string' ? data.label.trim() : '';
+  const note = clampTextField(label ? `Davet: ${label}` : `Davet Kodu: ${code}`, 80, '');
+
+  const batch = writeBatch(firestoreDb);
+  batch.set(doc(firestoreDb, 'allowed_emails', emailKey), {
+    email: emailKey,
+    uid: fbUser.uid,
+    note,
+    addedBy: 'invite_code',
+    inviteCode: code,
+    createdAt: serverTimestamp(),
+  });
+  batch.update(invRef, {
+    status: 'used',
+    usedByUid: fbUser.uid,
+    usedAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `allowed_emails/${emailKey}`);
+  }
+}
+
+export function subscribeAllowedFriends(
+  onItems: (items: AllowedFriendEntry[]) => void,
+): Unsubscribe {
+  const path = 'allowed_emails';
+  const q = query(collection(firestoreDb, path), limit(100));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list: AllowedFriendEntry[] = snap.docs.map((d) => {
+        const data = d.data() as Record<string, unknown>;
+        return {
+          email: String(data.email || d.id),
+          uid: typeof data.uid === 'string' ? data.uid : null,
+          note: typeof data.note === 'string' ? data.note : '',
+          addedBy: data.addedBy === 'invite_code' ? 'invite_code' : 'admin',
+          inviteCode: typeof data.inviteCode === 'string' ? data.inviteCode : null,
+          createdAt: toMillis(data.createdAt),
+        };
+      });
+      list.sort((a, b) => b.createdAt - a.createdAt);
+      onItems(list);
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, path),
+  );
+}
+
+export function subscribeAccessInvites(
+  onItems: (items: AccessInviteEntry[]) => void,
+): Unsubscribe {
+  const path = 'access_invites';
+  const q = query(collection(firestoreDb, path), limit(100));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list: AccessInviteEntry[] = snap.docs.map((d) => {
+        const data = d.data() as Record<string, unknown>;
+        const rawStatus = data.status;
+        const status: AccessInviteEntry['status'] =
+          rawStatus === 'used' || rawStatus === 'revoked' ? rawStatus : 'active';
+        return {
+          code: String(data.code || d.id),
+          label: typeof data.label === 'string' ? data.label : '',
+          status,
+          createdBy: String(data.createdBy || ''),
+          usedByUid: typeof data.usedByUid === 'string' ? data.usedByUid : null,
+          createdAt: toMillis(data.createdAt),
+          usedAt: data.usedAt ? toMillis(data.usedAt) : null,
+        };
+      });
+      list.sort((a, b) => b.createdAt - a.createdAt);
+      onItems(list);
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, path),
+  );
+}
+
+export async function addAllowedFriendEmail(rawEmail: string, note = ''): Promise<void> {
+  const emailKey = normalizeAccessEmail(rawEmail);
+  if (!isValidEmailAddress(emailKey)) {
+    throw new Error('Geçerli bir e-posta adresi girin.');
+  }
+  if (emailKey === OWNER_ADMIN_EMAIL) {
+    throw new Error('Yönetici hesabı zaten her zaman yetkilidir.');
+  }
+  const cleanNote = clampTextField(note, 80, '');
+  const path = `allowed_emails/${emailKey}`;
+  try {
+    await setDoc(doc(firestoreDb, 'allowed_emails', emailKey), {
+      email: emailKey,
+      uid: null,
+      note: cleanNote,
+      addedBy: 'admin',
+      inviteCode: null,
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function removeAllowedFriendEmail(rawEmail: string): Promise<void> {
+  const emailKey = normalizeAccessEmail(rawEmail);
+  if (!emailKey || emailKey === OWNER_ADMIN_EMAIL) return;
+  const path = `allowed_emails/${emailKey}`;
+  try {
+    await deleteDoc(doc(firestoreDb, 'allowed_emails', emailKey));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function createAccessInviteCode(
+  adminUid: string,
+  label = '',
+): Promise<AccessInviteEntry> {
+  const code = generateAccessInviteCode('KORA');
+  const cleanLabel = clampTextField(label, 60, '');
+  const path = `access_invites/${code}`;
+  try {
+    await setDoc(doc(firestoreDb, 'access_invites', code), {
+      code,
+      label: cleanLabel,
+      status: 'active',
+      createdBy: adminUid,
+      usedByUid: null,
+      createdAt: serverTimestamp(),
+      usedAt: null,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+  return {
+    code,
+    label: cleanLabel,
+    status: 'active',
+    createdBy: adminUid,
+    usedByUid: null,
+    createdAt: Date.now(),
+    usedAt: null,
+  };
+}
+
+export async function revokeAccessInviteCode(rawCode: string): Promise<void> {
+  const code = normalizeAccessInviteCode(rawCode);
+  if (!code) return;
+  const path = `access_invites/${code}`;
+  try {
+    await updateDoc(doc(firestoreDb, 'access_invites', code), {
+      status: 'revoked',
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteAccessInviteCode(rawCode: string): Promise<void> {
+  const code = normalizeAccessInviteCode(rawCode);
+  if (!code) return;
+  const path = `access_invites/${code}`;
+  try {
+    await deleteDoc(doc(firestoreDb, 'access_invites', code));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+

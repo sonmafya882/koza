@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Kora Sohbet — Sunucu Bağlantısı</title>
+    <style>
+      :root {
+        color-scheme: dark;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+        font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif;
+        background: radial-gradient(circle at top, #1b1812 0%, #0a0b0e 58%);
+        color: #f4f4f5;
+      }
+      .card {
+        width: 100%;
+        max-width: 480px;
+        background: #14161c;
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        border-radius: 20px;
+        padding: 28px;
+        box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        margin-bottom: 18px;
+      }
+      .brand img {
+        width: 48px;
+        height: 48px;
+        border-radius: 14px;
+      }
+      h1 {
+        margin: 0;
+        font-size: 20px;
+        font-weight: 700;
+      }
+      p.sub {
+        margin: 4px 0 0;
+        font-size: 13px;
+        color: #a1a1aa;
+      }
+      label {
+        display: block;
+        font-size: 12px;
+        font-weight: 600;
+        color: #d4d4d8;
+        margin-bottom: 8px;
+      }
+      input {
+        width: 100%;
+        padding: 12px 14px;
+        border-radius: 12px;
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        background: #0b0c10;
+        color: #ffffff;
+        font-size: 14px;
+        outline: none;
+      }
+      input:focus {
+        border-color: #e8a33d;
+      }
+      .presets {
+        display: flex;
+        gap: 8px;
+        margin-top: 10px;
+      }
+      .preset-btn {
+        flex: 1;
+        padding: 8px 10px;
+        border-radius: 10px;
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        background: #1c1f27;
+        color: #e4e4e7;
+        font-size: 12px;
+        cursor: pointer;
+      }
+      .preset-btn:hover {
+        background: #252933;
+      }
+      .submit-btn {
+        margin-top: 18px;
+        width: 100%;
+        padding: 12px 16px;
+        border: none;
+        border-radius: 12px;
+        background: #e8a33d;
+        color: #09090b;
+        font-size: 14px;
+        font-weight: 700;
+        cursor: pointer;
+      }
+      .submit-btn:hover {
+        background: #f5b958;
+      }
+      .error {
+        margin-top: 12px;
+        padding: 10px 12px;
+        border-radius: 10px;
+        background: rgba(239, 68, 68, 0.14);
+        border: 1px solid rgba(239, 68, 68, 0.35);
+        color: #fca5a5;
+        font-size: 12.5px;
+        display: none;
+      }
+      .hint {
+        margin-top: 16px;
+        font-size: 12px;
+        line-height: 1.5;
+        color: #71717a;
+      }
+    </style>
+  </head>
+  <body>
+    <form class="card" id="connect-form">
+      <div class="brand">
+        <img src="build/icon.png" alt="Kora Sohbet" />
+        <div>
+          <h1>Kora Sohbet Masaüstü</h1>
+          <p class="sub">Sunucuya bağlanmak için adresinizi girin</p>
+        </div>
+      </div>
+
+      <label for="server-url">Kora Sunucu Adresi (URL)</label>
+      <input
+        id="server-url"
+        type="url"
+        required
+        placeholder="https://ornek-adres.run.app veya http://localhost:3000"
+      />
+
+      <div class="presets">
+        <button type="button" class="preset-btn" id="btn-live">Canlı Sunucu Adresi</button>
+        <button type="button" class="preset-btn" id="btn-local">Yerel (localhost:3000)</button>
+      </div>
+
+      <div class="error" id="error-box"></div>
+
+      <button type="submit" class="submit-btn">Bağlan ve Başlat</button>
+
+      <p class="hint">
+        Arkadaşınızla aynı odada konuşabilmek için ikiniz de yayınladığınız aynı canlı sunucu adresine
+        bağlanmalısınız. Adresi daha sonra <strong>Ctrl + Shift + U</strong> ile değiştirebilirsiniz.
+      </p>
+    </form>
+
+    <script>
+      const input = document.getElementById('server-url');
+      const errorBox = document.getElementById('error-box');
+      let suggestedUrl = 'https://ais-pre-er6tihhehd5pqcxd7gr2j2-926931190988.europe-west2.run.app';
+
+      const params = new URLSearchParams(window.location.search);
+      const err = params.get('err');
+      if (err) {
+        errorBox.textContent = err;
+        errorBox.style.display = 'block';
+      }
+
+      if (window.koraDesktop) {
+        window.koraDesktop.getConfig().then((cfg) => {
+          if (cfg.suggestedUrl) suggestedUrl = cfg.suggestedUrl;
+          input.value = cfg.serverUrl || suggestedUrl;
+        });
+      }
+
+      document.getElementById('btn-live').addEventListener('click', () => {
+        input.value = suggestedUrl;
+      });
+      document.getElementById('btn-local').addEventListener('click', () => {
+        input.value = 'http://localhost:3000';
+      });
+
+      document.getElementById('connect-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        errorBox.style.display = 'none';
+        if (window.koraDesktop) {
+          await window.koraDesktop.connect(input.value);
+        }
+      });
+    </script>
+  </body>
+</html>

@@ -1,0 +1,1140 @@
+{
+  "entities": {
+    "UserVerificationProfile": {
+      "title": "UserVerificationProfile",
+      "description": "Verified Firebase user profile linked to Kora Sohbet accounts, isolating private email PII to the owning verified user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified email address of the user.",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "emailVerified": {
+          "type": "boolean",
+          "description": "Whether Firebase Auth confirmed the user's email address."
+        },
+        "username": {
+          "type": "string",
+          "description": "Sanitized Kora handle.",
+          "minLength": 3,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9._-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Public display name shown in Kora Sohbet.",
+          "minLength": 2,
+          "maxLength": 40
+        },
+        "provider": {
+          "type": "string",
+          "description": "Authentication provider ID.",
+          "enum": ["password", "google.com"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest profile sync."
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "emailVerified",
+        "username",
+        "displayName",
+        "provider",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PublicProfile": {
+      "title": "PublicProfile",
+      "description": "Non-PII public user profile, avatar, banner, custom status, and online presence.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "username": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9._-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40
+        },
+        "avatarUrl": {
+          "type": "string",
+          "maxLength": 150000
+        },
+        "bio": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "bannerColor": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "bannerUrl": {
+          "type": "string",
+          "maxLength": 200000
+        },
+        "customStatus": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "presenceStatus": {
+          "type": "string",
+          "enum": ["online", "busy", "dnd", "invisible"]
+        },
+        "accentColor": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "online": {
+          "type": "boolean"
+        },
+        "discoverable": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "username",
+        "displayName",
+        "bio",
+        "bannerColor",
+        "customStatus",
+        "presenceStatus",
+        "accentColor",
+        "online",
+        "discoverable",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UsernameLookup": {
+      "title": "UsernameLookup",
+      "description": "O(1) username-to-UID directory entry without PII.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "username": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9._-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "username", "displayName", "createdAt", "updatedAt"]
+    },
+    "UserServerMembership": {
+      "title": "UserServerMembership",
+      "description": "Owner-scoped index of servers a user has joined.",
+      "type": "object",
+      "properties": {
+        "serverId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["owner", "member"]
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["serverId", "userId", "role", "joinedAt"]
+    },
+    "ServerInvite": {
+      "title": "ServerInvite",
+      "description": "Invite code lookup record pointing to a server.",
+      "type": "object",
+      "properties": {
+        "inviteCode": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9_\\-]+$"
+        },
+        "serverId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["inviteCode", "serverId", "ownerId", "createdAt"]
+    },
+    "ServerDoc": {
+      "title": "ServerDoc",
+      "description": "Community server metadata.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 50
+        },
+        "iconText": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4
+        },
+        "iconColor": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "avatarUrl": {
+          "type": "string",
+          "maxLength": 150000
+        },
+        "inviteCode": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "iconText",
+        "iconColor",
+        "inviteCode",
+        "ownerId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ServerMember": {
+      "title": "ServerMember",
+      "description": "Server membership master gate document.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "username": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 32
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40
+        },
+        "avatarUrl": {
+          "type": "string",
+          "maxLength": 150000
+        },
+        "presenceStatus": {
+          "type": "string",
+          "enum": ["online", "busy", "dnd", "invisible"]
+        },
+        "accentColor": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7
+        },
+        "online": {
+          "type": "boolean"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["owner", "member"]
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "username",
+        "displayName",
+        "presenceStatus",
+        "accentColor",
+        "online",
+        "role",
+        "joinedAt",
+        "updatedAt"
+      ]
+    },
+    "ChannelDoc": {
+      "title": "ChannelDoc",
+      "description": "Server channel definition.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "serverId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 36
+        },
+        "topic": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "type": {
+          "type": "string",
+          "enum": ["text", "media", "voice", "announcement", "poll", "forum"]
+        },
+        "position": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "serverId", "name", "topic", "type", "position", "createdAt"]
+    },
+    "ChatMessageDoc": {
+      "title": "ChatMessageDoc",
+      "description": "Message inside a server channel or DM thread.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "channelId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "dmThreadId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "author": {
+          "type": "object"
+        },
+        "content": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "gifUrl": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "invite": {
+          "type": "object"
+        },
+        "replyToId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "replyTo": {
+          "type": "object"
+        },
+        "attachments": {
+          "type": "array"
+        },
+        "reactions": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "editedAt": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "userId", "author", "content", "attachments", "reactions", "createdAt", "updatedAt"]
+    },
+    "PollDoc": {
+      "title": "PollDoc",
+      "description": "Interactive poll inside a poll channel.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "channelId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "question": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 240
+        },
+        "allowMultiple": {
+          "type": "boolean"
+        },
+        "closed": {
+          "type": "boolean"
+        },
+        "author": {
+          "type": "object"
+        },
+        "options": {
+          "type": "array"
+        },
+        "totalVotes": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "channelId",
+        "userId",
+        "question",
+        "allowMultiple",
+        "closed",
+        "author",
+        "options",
+        "totalVotes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ForumPostDoc": {
+      "title": "ForumPostDoc",
+      "description": "Forum topic card inside a forum channel.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "channelId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "author": {
+          "type": "object"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 140
+        },
+        "content": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 4000
+        },
+        "tag": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 32
+        },
+        "pinned": {
+          "type": "boolean"
+        },
+        "likedByUserIds": {
+          "type": "array"
+        },
+        "likeCount": {
+          "type": "number"
+        },
+        "replyCount": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "channelId",
+        "userId",
+        "author",
+        "title",
+        "content",
+        "tag",
+        "pinned",
+        "likedByUserIds",
+        "likeCount",
+        "replyCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ForumReplyDoc": {
+      "title": "ForumReplyDoc",
+      "description": "Reply inside a forum post.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "postId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "author": {
+          "type": "object"
+        },
+        "content": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "postId", "userId", "author", "content", "createdAt"]
+    },
+    "VoiceParticipantDoc": {
+      "title": "VoiceParticipantDoc",
+      "description": "Live participant inside a server voice channel.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "username": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "avatarUrl": {
+          "type": "string",
+          "maxLength": 150000
+        },
+        "channelId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "serverId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "muted": {
+          "type": "boolean"
+        },
+        "deafened": {
+          "type": "boolean"
+        },
+        "speaking": {
+          "type": "boolean"
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "username",
+        "displayName",
+        "channelId",
+        "serverId",
+        "muted",
+        "deafened",
+        "speaking",
+        "joinedAt",
+        "updatedAt"
+      ]
+    },
+    "VoiceReactionDoc": {
+      "title": "VoiceReactionDoc",
+      "description": "Floating reaction inside a voice stage.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "channelId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "emoji": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "channelId", "userId", "emoji", "createdAt"]
+    },
+    "VoiceSignalDoc": {
+      "title": "VoiceSignalDoc",
+      "description": "WebRTC SDP/ICE signaling packet relayed via Firestore.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fromUserId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "toUserId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "channelId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "signal": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "fromUserId", "toUserId", "channelId", "signal", "createdAt"]
+    },
+    "TypingDoc": {
+      "title": "TypingDoc",
+      "description": "Live typing indicator inside a channel or DM.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "channelId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "dmThreadId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "isTyping": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "displayName", "isTyping", "updatedAt"]
+    },
+    "FileBlobDoc": {
+      "title": "FileBlobDoc",
+      "description": "Scoped file payload stored in Firestore under a server or DM thread.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uploaderId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fileName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "mimeType": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "sizeBytes": {
+          "type": "number"
+        },
+        "dataUrl": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 750000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "uploaderId", "fileName", "mimeType", "sizeBytes", "dataUrl", "createdAt"]
+    },
+    "DmThreadDoc": {
+      "title": "DmThreadDoc",
+      "description": "Two-participant direct message conversation.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "user1Id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "user2Id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "participantIds": {
+          "type": "array"
+        },
+        "lastMessage": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "user1Id", "user2Id", "participantIds", "createdAt", "updatedAt"]
+    },
+    "FriendshipDoc": {
+      "title": "FriendshipDoc",
+      "description": "Friend request or accepted friendship between two verified users.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "requesterId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "addresseeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "participantIds": {
+          "type": "array"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "accepted"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "requesterId",
+        "addresseeId",
+        "participantIds",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AllowedEmail": {
+      "title": "AllowedEmail",
+      "description": "Admin-approved friend email allowlist entry gating all Kora Sohbet workspace access.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "addedBy": {
+          "type": "string",
+          "enum": ["admin", "invite_code"]
+        },
+        "inviteCode": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["email", "note", "addedBy", "createdAt"]
+    },
+    "AccessInvite": {
+      "title": "AccessInvite",
+      "description": "Single-use private invite code created by the owner admin for friends (no PII).",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "used", "revoked"]
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "usedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "usedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["code", "label", "status", "createdBy", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/allowed_emails/{emailKey}": {
+      "schema": { "$ref": "#/entities/AllowedEmail" },
+      "description": "Admin-managed allowlist of approved friend email addresses."
+    },
+    "/access_invites/{code}": {
+      "schema": { "$ref": "#/entities/AccessInvite" },
+      "description": "Single-use private access codes issued by the admin."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserVerificationProfile" },
+      "description": "Owner-only verified user profile and private email PII."
+    },
+    "/public_profiles/{userId}": {
+      "schema": { "$ref": "#/entities/PublicProfile" },
+      "description": "Public non-PII user profile, avatar, banner, and online status."
+    },
+    "/usernames/{usernameLower}": {
+      "schema": { "$ref": "#/entities/UsernameLookup" },
+      "description": "O(1) username lookup index for adding friends."
+    },
+    "/user_servers/{userId}/memberships/{serverId}": {
+      "schema": { "$ref": "#/entities/UserServerMembership" },
+      "description": "Owner-scoped index of joined servers."
+    },
+    "/invites/{inviteCode}": {
+      "schema": { "$ref": "#/entities/ServerInvite" },
+      "description": "O(1) server invite code lookup."
+    },
+    "/servers/{serverId}": {
+      "schema": { "$ref": "#/entities/ServerDoc" },
+      "description": "Community server metadata."
+    },
+    "/servers/{serverId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/ServerMember" },
+      "description": "Server membership master gate."
+    },
+    "/servers/{serverId}/channels/{channelId}": {
+      "schema": { "$ref": "#/entities/ChannelDoc" },
+      "description": "Server channels."
+    },
+    "/servers/{serverId}/channels/{channelId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessageDoc" },
+      "description": "Messages inside server channels."
+    },
+    "/servers/{serverId}/channels/{channelId}/polls/{pollId}": {
+      "schema": { "$ref": "#/entities/PollDoc" },
+      "description": "Polls inside poll channels."
+    },
+    "/servers/{serverId}/channels/{channelId}/forum_posts/{postId}": {
+      "schema": { "$ref": "#/entities/ForumPostDoc" },
+      "description": "Forum topics inside forum channels."
+    },
+    "/servers/{serverId}/channels/{channelId}/forum_posts/{postId}/replies/{replyId}": {
+      "schema": { "$ref": "#/entities/ForumReplyDoc" },
+      "description": "Replies on a forum topic."
+    },
+    "/servers/{serverId}/voice_participants/{participantId}": {
+      "schema": { "$ref": "#/entities/VoiceParticipantDoc" },
+      "description": "Active participants in server voice rooms."
+    },
+    "/servers/{serverId}/voice_reactions/{reactionId}": {
+      "schema": { "$ref": "#/entities/VoiceReactionDoc" },
+      "description": "Floating emoji reactions in voice stage."
+    },
+    "/servers/{serverId}/typing/{typingId}": {
+      "schema": { "$ref": "#/entities/TypingDoc" },
+      "description": "Live typing indicator in server channels."
+    },
+    "/servers/{serverId}/file_blobs/{blobId}": {
+      "schema": { "$ref": "#/entities/FileBlobDoc" },
+      "description": "Scoped attachments uploaded to a server."
+    },
+    "/dm_threads/{threadId}": {
+      "schema": { "$ref": "#/entities/DmThreadDoc" },
+      "description": "Direct message threads."
+    },
+    "/dm_threads/{threadId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessageDoc" },
+      "description": "Direct messages."
+    },
+    "/dm_threads/{threadId}/typing/{typingId}": {
+      "schema": { "$ref": "#/entities/TypingDoc" },
+      "description": "Typing indicators in DM threads."
+    },
+    "/dm_threads/{threadId}/file_blobs/{blobId}": {
+      "schema": { "$ref": "#/entities/FileBlobDoc" },
+      "description": "Scoped attachments uploaded in a DM thread."
+    },
+    "/friendships/{relationId}": {
+      "schema": { "$ref": "#/entities/FriendshipDoc" },
+      "description": "Friend requests and accepted friendships."
+    },
+    "/voice_signals/{signalId}": {
+      "schema": { "$ref": "#/entities/VoiceSignalDoc" },
+      "description": "Ephemeral WebRTC SDP and ICE signaling packets."
+    }
+  }
+}

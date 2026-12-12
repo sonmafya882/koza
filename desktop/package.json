@@ -1,0 +1,16 @@
+{
+  "name": "kora-sohbet-desktop",
+  "version": "1.0.0",
+  "description": "Kora Sohbet Masaüstü Uygulaması",
+  "author": "Kora Sohbet",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "dist:win": "node build-win.mjs"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "electron": "^35.1.5",
+    "electron-builder": "^26.0.12"
+  }
+}

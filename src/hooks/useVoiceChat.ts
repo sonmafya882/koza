@@ -1,0 +1,1079 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type {
+  Channel,
+  VoiceParticipant,
+  VoiceSettings,
+  WebRtcSignalPayload,
+} from '../types/chat';
+import {
+  clampVoiceVolume,
+  DEFAULT_VOICE_SETTINGS,
+  shouldInitiateWebRtcPeer,
+} from '../utils/chatLogic';
+
+export interface ActiveVoiceChannelInfo {
+  id: string;
+  name: string;
+  serverId: string;
+  serverName: string;
+}
+
+export type VoiceConnectionState = 'idle' | 'connecting' | 'connected' | 'reconnecting';
+export type VoiceTransportMode = 'idle' | 'p2p' | 'relay';
+
+interface PeerNegotiationState {
+  polite: boolean;
+  makingOffer: boolean;
+  ignoreOffer: boolean;
+  canNegotiate: boolean;
+}
+
+interface UseVoiceChatOptions {
+  currentUserId: string | null;
+  wsConnected: boolean;
+  relaySupported?: boolean;
+  voiceParticipantsByChannel: Record<string, VoiceParticipant[]>;
+  sendVoiceJoin: (channelId: string, state: { muted: boolean; deafened: boolean }) => void;
+  sendVoiceLeave: () => void;
+  sendVoiceState: (state: { muted?: boolean; deafened?: boolean; speaking?: boolean }) => void;
+  sendVoiceSignal: (toUserId: string, channelId: string, signal: WebRtcSignalPayload) => void;
+  sendVoiceAudio?: (channelId: string, sampleRate: number, pcm: string) => void;
+}
+
+const VOICE_SETTINGS_STORAGE_KEY = 'kora_voice_settings';
+const RELAY_TARGET_SAMPLE_RATE = 16000;
+
+const RTC_CONFIG: RTCConfiguration = {
+  iceServers: [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun.cloudflare.com:3478' },
+  ],
+};
+
+function downsampleFloat32ToInt16Base64(
+  input: Float32Array,
+  inSampleRate: number,
+  outSampleRate: number,
+): string {
+  const ratio = inSampleRate / outSampleRate;
+  const outLength = Math.max(1, Math.floor(input.length / ratio));
+  const int16 = new Int16Array(outLength);
+  for (let i = 0; i < outLength; i++) {
+    const start = Math.floor(i * ratio);
+    const end = Math.min(input.length, Math.floor((i + 1) * ratio));
+    let sum = 0;
+    let count = 0;
+    for (let j = start; j < end; j++) {
+      sum += input[j];
+      count += 1;
+    }
+    const sample = count > 0 ? sum / count : input[start] || 0;
+    const clamped = Math.max(-1, Math.min(1, sample));
+    int16[i] = clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff;
+  }
+  const bytes = new Uint8Array(int16.buffer);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return window.btoa(binary);
+}
+
+function decodeBase64Int16ToFloat32(base64: string): Float32Array {
+  const binary = window.atob(base64);
+  const byteLen = binary.length - (binary.length % 2);
+  const bytes = new Uint8Array(byteLen);
+  for (let i = 0; i < byteLen; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  const int16 = new Int16Array(bytes.buffer);
+  const float32 = new Float32Array(int16.length);
+  for (let i = 0; i < int16.length; i++) {
+    float32[i] = int16[i] / 0x8000;
+  }
+  return float32;
+}
+
+function loadSavedVoiceSettings(): VoiceSettings {
+  try {
+    const raw = window.localStorage.getItem(VOICE_SETTINGS_STORAGE_KEY);
+    if (!raw) return DEFAULT_VOICE_SETTINGS;
+    const parsed = JSON.parse(raw) as Partial<VoiceSettings>;
+    return {
+      inputDeviceId:
+        typeof parsed.inputDeviceId === 'string' && parsed.inputDeviceId
+          ? parsed.inputDeviceId
+          : 'default',
+      outputDeviceId:
+        typeof parsed.outputDeviceId === 'string' && parsed.outputDeviceId
+          ? parsed.outputDeviceId
+          : 'default',
+      inputVolume: clampVoiceVolume(parsed.inputVolume ?? DEFAULT_VOICE_SETTINGS.inputVolume, 200),
+      outputVolume: clampVoiceVolume(parsed.outputVolume ?? DEFAULT_VOICE_SETTINGS.outputVolume, 100),
+      echoCancellation:
+        typeof parsed.echoCancellation === 'boolean'
+          ? parsed.echoCancellation
+          : DEFAULT_VOICE_SETTINGS.echoCancellation,
+      noiseSuppression:
+        typeof parsed.noiseSuppression === 'boolean'
+          ? parsed.noiseSuppression
+          : DEFAULT_VOICE_SETTINGS.noiseSuppression,
+      autoGainControl:
+        typeof parsed.autoGainControl === 'boolean'
+          ? parsed.autoGainControl
+          : DEFAULT_VOICE_SETTINGS.autoGainControl,
+      vadSensitivity:
+        typeof parsed.vadSensitivity === 'number' &&
+        Number.isFinite(parsed.vadSensitivity) &&
+        parsed.vadSensitivity >= 0.005 &&
+        parsed.vadSensitivity <= 0.08
+          ? parsed.vadSensitivity
+          : DEFAULT_VOICE_SETTINGS.vadSensitivity,
+      inputMode: parsed.inputMode === 'ptt' ? 'ptt' : 'vad',
+      pttKey:
+        typeof parsed.pttKey === 'string' && parsed.pttKey
+          ? parsed.pttKey
+          : DEFAULT_VOICE_SETTINGS.pttKey,
+    };
+  } catch {
+    return DEFAULT_VOICE_SETTINGS;
+  }
+}
+
+async function applySinkId(audioEl: HTMLAudioElement, outputDeviceId: string) {
+  const sinkCapable = audioEl as HTMLAudioElement & {
+    setSinkId?: (deviceId: string) => Promise<void>;
+  };
+  if (typeof sinkCapable.setSinkId === 'function') {
+    try {
+      await sinkCapable.setSinkId(outputDeviceId || 'default');
+    } catch {
+      // Ignore unsupported sink error
+    }
+  }
+}
+
+export function useVoiceChat({
+  currentUserId,
+  wsConnected,
+  relaySupported = false,
+  voiceParticipantsByChannel,
+  sendVoiceJoin,
+  sendVoiceLeave,
+  sendVoiceState,
+  sendVoiceSignal,
+  sendVoiceAudio,
+}: UseVoiceChatOptions) {
+  const [activeVoiceChannel, setActiveVoiceChannel] = useState<ActiveVoiceChannelInfo | null>(null);
+  const [muted, setMuted] = useState(false);
+  const [deafened, setDeafened] = useState(false);
+  const [listenOnly, setListenOnly] = useState(false);
+  const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
+  const [audioPlaybackBlocked, setAudioPlaybackBlocked] = useState(false);
+  const [voiceConnectionState, setVoiceConnectionState] = useState<VoiceConnectionState>('idle');
+  const [voiceTransportMode, setVoiceTransportMode] = useState<VoiceTransportMode>('idle');
+  const [voiceSettings, setVoiceSettings] = useState<VoiceSettings>(loadSavedVoiceSettings);
+  const [pttActive, setPttActiveState] = useState(false);
+
+  const activeChannelRef = useRef<ActiveVoiceChannelInfo | null>(null);
+  activeChannelRef.current = activeVoiceChannel;
+
+  const mutedRef = useRef(muted);
+  mutedRef.current = muted;
+  const deafenedRef = useRef(deafened);
+  deafenedRef.current = deafened;
+  const pttActiveRef = useRef(pttActive);
+  pttActiveRef.current = pttActive;
+  const wsConnectedRef = useRef(wsConnected);
+  wsConnectedRef.current = wsConnected;
+  const relaySupportedRef = useRef(relaySupported);
+  relaySupportedRef.current = relaySupported;
+  const voiceSettingsRef = useRef(voiceSettings);
+  voiceSettingsRef.current = voiceSettings;
+
+  const rawStreamRef = useRef<MediaStream | null>(null);
+  const localStreamRef = useRef<MediaStream | null>(null);
+  const gainNodeRef = useRef<GainNode | null>(null);
+  const scriptNodeRef = useRef<ScriptProcessorNode | null>(null);
+  const peersRef = useRef<Map<string, RTCPeerConnection>>(new Map());
+  const peerStateRef = useRef<Map<string, PeerNegotiationState>>(new Map());
+  const audioElsRef = useRef<Map<string, HTMLAudioElement>>(new Map());
+  const pendingIceRef = useRef<Map<string, RTCIceCandidateInit[]>>(new Map());
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const playbackCtxRef = useRef<AudioContext | null>(null);
+  const playbackGainRef = useRef<GainNode | null>(null);
+  const nextPlayTimeByPeerRef = useRef<Map<string, number>>(new Map());
+  const vadTimerRef = useRef<number | null>(null);
+  const lastSpeakingRef = useRef(false);
+  const relayFallbackRef = useRef(false);
+  const relayFallbackTimerRef = useRef<number | null>(null);
+
+  const isPeerP2pConnected = useCallback((pc: RTCPeerConnection | undefined) => {
+    if (!pc) return false;
+    return (
+      pc.connectionState === 'connected' ||
+      pc.iceConnectionState === 'connected' ||
+      pc.iceConnectionState === 'completed'
+    );
+  }, []);
+
+  const recomputeConnectionState = useCallback(() => {
+    if (!activeChannelRef.current) {
+      if (relayFallbackTimerRef.current !== null) {
+        window.clearTimeout(relayFallbackTimerRef.current);
+        relayFallbackTimerRef.current = null;
+      }
+      relayFallbackRef.current = false;
+      setVoiceConnectionState('idle');
+      setVoiceTransportMode('idle');
+      return;
+    }
+    const pcs = [...peersRef.current.values()];
+    if (pcs.length === 0) {
+      if (relayFallbackTimerRef.current !== null) {
+        window.clearTimeout(relayFallbackTimerRef.current);
+        relayFallbackTimerRef.current = null;
+      }
+      relayFallbackRef.current = false;
+      setVoiceConnectionState('connected');
+      setVoiceTransportMode('p2p');
+      return;
+    }
+
+    const p2pConnected = pcs.some((pc) => isPeerP2pConnected(pc));
+    if (p2pConnected) {
+      if (relayFallbackTimerRef.current !== null) {
+        window.clearTimeout(relayFallbackTimerRef.current);
+        relayFallbackTimerRef.current = null;
+      }
+      relayFallbackRef.current = false;
+      setVoiceConnectionState('connected');
+      setVoiceTransportMode('p2p');
+      return;
+    }
+
+    if (relayFallbackRef.current && relaySupportedRef.current && wsConnectedRef.current) {
+      setVoiceConnectionState('connected');
+      setVoiceTransportMode('relay');
+      return;
+    }
+
+    if (relaySupportedRef.current && relayFallbackTimerRef.current === null) {
+      relayFallbackTimerRef.current = window.setTimeout(() => {
+        relayFallbackTimerRef.current = null;
+        const stillHasUnconnectedPeers =
+          peersRef.current.size > 0 &&
+          ![...peersRef.current.values()].some((pc) => isPeerP2pConnected(pc));
+        if (
+          stillHasUnconnectedPeers &&
+          activeChannelRef.current &&
+          relaySupportedRef.current &&
+          wsConnectedRef.current
+        ) {
+          relayFallbackRef.current = true;
+          setVoiceConnectionState('connected');
+          setVoiceTransportMode('relay');
+        }
+      }, 1500);
+    }
+
+    const isFailed = pcs.some(
+      (pc) =>
+        pc.connectionState === 'failed' ||
+        pc.connectionState === 'disconnected' ||
+        pc.iceConnectionState === 'failed' ||
+        pc.iceConnectionState === 'disconnected',
+    );
+    setVoiceConnectionState(isFailed ? 'reconnecting' : 'connecting');
+  }, [isPeerP2pConnected]);
+
+  const closePeer = useCallback(
+    (peerUserId: string) => {
+      const pc = peersRef.current.get(peerUserId);
+      if (pc) {
+        pc.onicecandidate = null;
+        pc.ontrack = null;
+        pc.onconnectionstatechange = null;
+        pc.oniceconnectionstatechange = null;
+        pc.onnegotiationneeded = null;
+        pc.close();
+        peersRef.current.delete(peerUserId);
+      }
+      peerStateRef.current.delete(peerUserId);
+      nextPlayTimeByPeerRef.current.delete(peerUserId);
+      const audioEl = audioElsRef.current.get(peerUserId);
+      if (audioEl) {
+        audioEl.pause();
+        audioEl.srcObject = null;
+        audioEl.remove();
+        audioElsRef.current.delete(peerUserId);
+      }
+      pendingIceRef.current.delete(peerUserId);
+      recomputeConnectionState();
+    },
+    [recomputeConnectionState],
+  );
+
+  const stopLocalAudio = useCallback(() => {
+    if (vadTimerRef.current !== null) {
+      window.clearInterval(vadTimerRef.current);
+      vadTimerRef.current = null;
+    }
+    if (scriptNodeRef.current) {
+      scriptNodeRef.current.onaudioprocess = null;
+      try {
+        scriptNodeRef.current.disconnect();
+      } catch {
+        // Ignore disconnect error
+      }
+      scriptNodeRef.current = null;
+    }
+    gainNodeRef.current = null;
+    if (audioCtxRef.current) {
+      audioCtxRef.current.close().catch(() => {});
+      audioCtxRef.current = null;
+    }
+    if (localStreamRef.current) {
+      for (const track of localStreamRef.current.getTracks()) {
+        track.stop();
+      }
+      localStreamRef.current = null;
+    }
+    if (rawStreamRef.current) {
+      for (const track of rawStreamRef.current.getTracks()) {
+        track.stop();
+      }
+      rawStreamRef.current = null;
+    }
+    lastSpeakingRef.current = false;
+  }, []);
+
+  const stopPlaybackContext = useCallback(() => {
+    nextPlayTimeByPeerRef.current.clear();
+    playbackGainRef.current = null;
+    if (playbackCtxRef.current) {
+      playbackCtxRef.current.close().catch(() => {});
+      playbackCtxRef.current = null;
+    }
+  }, []);
+
+  const cleanupAllPeers = useCallback(() => {
+    for (const peerId of [...peersRef.current.keys()]) {
+      closePeer(peerId);
+    }
+  }, [closePeer]);
+
+  const leaveVoiceChannel = useCallback(() => {
+    cleanupAllPeers();
+    stopLocalAudio();
+    stopPlaybackContext();
+    if (activeChannelRef.current) {
+      sendVoiceLeave();
+    }
+    setActiveVoiceChannel(null);
+    setListenOnly(false);
+    setVoiceNotice(null);
+    setAudioPlaybackBlocked(false);
+    setVoiceConnectionState('idle');
+    setVoiceTransportMode('idle');
+  }, [cleanupAllPeers, sendVoiceLeave, stopLocalAudio, stopPlaybackContext]);
+
+  const ensurePlaybackContext = useCallback((): AudioContext | null => {
+    if (playbackCtxRef.current) {
+      if (playbackCtxRef.current.state === 'suspended') {
+        playbackCtxRef.current.resume().catch(() => {});
+      }
+      return playbackCtxRef.current;
+    }
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return null;
+    try {
+      const ctx = new AudioCtx();
+      const gain = ctx.createGain();
+      gain.gain.value = deafenedRef.current
+        ? 0
+        : clampVoiceVolume(voiceSettingsRef.current.outputVolume, 100) / 100;
+      gain.connect(ctx.destination);
+      playbackCtxRef.current = ctx;
+      playbackGainRef.current = gain;
+      if (ctx.state === 'suspended') {
+        ctx.resume().catch(() => {});
+      }
+      return ctx;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const captureProcessedAudio = useCallback(
+    async (settings: VoiceSettings): Promise<MediaStream> => {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        throw new Error('Tarayıcı mikrofon erişimini desteklemiyor.');
+      }
+
+      const audioConstraints: MediaTrackConstraints = {
+        echoCancellation: settings.echoCancellation,
+        noiseSuppression: settings.noiseSuppression,
+        autoGainControl: settings.autoGainControl,
+      };
+      if (settings.inputDeviceId && settings.inputDeviceId !== 'default') {
+        audioConstraints.deviceId = { exact: settings.inputDeviceId };
+      }
+
+      let rawStream: MediaStream;
+      try {
+        rawStream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints });
+      } catch {
+        rawStream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: settings.echoCancellation,
+            noiseSuppression: settings.noiseSuppression,
+            autoGainControl: settings.autoGainControl,
+          },
+        });
+      }
+
+      stopLocalAudio();
+      rawStreamRef.current = rawStream;
+
+      const enabled =
+        !mutedRef.current &&
+        !deafenedRef.current &&
+        (settings.inputMode !== 'ptt' || pttActiveRef.current);
+      for (const t of rawStream.getAudioTracks()) {
+        t.enabled = enabled;
+      }
+
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+
+      if (!AudioCtx) {
+        localStreamRef.current = rawStream;
+        return rawStream;
+      }
+
+      try {
+        const ctx = new AudioCtx();
+        if (ctx.state === 'suspended') {
+          await ctx.resume().catch(() => {});
+        }
+        audioCtxRef.current = ctx;
+        const source = ctx.createMediaStreamSource(rawStream);
+        const gainNode = ctx.createGain();
+        gainNode.gain.value = clampVoiceVolume(settings.inputVolume, 200) / 100;
+        gainNodeRef.current = gainNode;
+
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 512;
+
+        source.connect(gainNode);
+        gainNode.connect(analyser);
+
+        // Attach optional WS PCM16 relay tap (runs only when relaySupported is true and relay fallback is active)
+        if (relaySupportedRef.current && sendVoiceAudio && typeof ctx.createScriptProcessor === 'function') {
+          const scriptNode = ctx.createScriptProcessor(2048, 1, 1);
+          const silentSink = ctx.createGain();
+          silentSink.gain.value = 0;
+          scriptNode.onaudioprocess = (ev) => {
+            const pttBlocked =
+              voiceSettingsRef.current.inputMode === 'ptt' && !pttActiveRef.current;
+            if (
+              !activeChannelRef.current ||
+              mutedRef.current ||
+              deafenedRef.current ||
+              pttBlocked ||
+              !relayFallbackRef.current ||
+              peersRef.current.size === 0
+            ) {
+              return;
+            }
+            const samples = ev.inputBuffer.getChannelData(0);
+            let sumSq = 0;
+            for (let i = 0; i < samples.length; i += 4) {
+              sumSq += samples[i] * samples[i];
+            }
+            const rms = Math.sqrt(sumSq / Math.max(1, samples.length / 4));
+            if (rms < 0.002 && !lastSpeakingRef.current) return;
+            const pcmB64 = downsampleFloat32ToInt16Base64(
+              samples,
+              ctx.sampleRate,
+              RELAY_TARGET_SAMPLE_RATE,
+            );
+            sendVoiceAudio(activeChannelRef.current.id, RELAY_TARGET_SAMPLE_RATE, pcmB64);
+          };
+          gainNode.connect(scriptNode);
+          scriptNode.connect(silentSink);
+          silentSink.connect(ctx.destination);
+          scriptNodeRef.current = scriptNode;
+        }
+
+        let outboundStream = rawStream;
+        if (
+          settings.inputVolume !== 100 &&
+          ctx.state === 'running' &&
+          typeof ctx.createMediaStreamDestination === 'function'
+        ) {
+          const dest = ctx.createMediaStreamDestination();
+          gainNode.connect(dest);
+          if (dest.stream.getAudioTracks().length > 0) {
+            outboundStream = dest.stream;
+            for (const t of outboundStream.getAudioTracks()) {
+              t.enabled = enabled;
+            }
+          }
+        }
+        localStreamRef.current = outboundStream;
+
+        const data = new Uint8Array(analyser.fftSize);
+        let quietTicks = 0;
+
+        vadTimerRef.current = window.setInterval(() => {
+          if (!activeChannelRef.current) return;
+          if (ctx.state === 'suspended') {
+            ctx.resume().catch(() => {});
+          }
+          const pttBlocked =
+            voiceSettingsRef.current.inputMode === 'ptt' && !pttActiveRef.current;
+          if (mutedRef.current || deafenedRef.current || pttBlocked) {
+            if (lastSpeakingRef.current) {
+              lastSpeakingRef.current = false;
+              sendVoiceState({ speaking: false });
+            }
+            return;
+          }
+
+          analyser.getByteTimeDomainData(data);
+          let sumSq = 0;
+          for (let i = 0; i < data.length; i++) {
+            const norm = (data[i] - 128) / 128;
+            sumSq += norm * norm;
+          }
+          const rms = Math.sqrt(sumSq / data.length);
+          const threshold = voiceSettingsRef.current.vadSensitivity || 0.022;
+          const loud = rms > threshold;
+
+          if (loud) {
+            quietTicks = 0;
+            if (!lastSpeakingRef.current) {
+              lastSpeakingRef.current = true;
+              sendVoiceState({ speaking: true });
+            }
+          } else if (lastSpeakingRef.current) {
+            quietTicks += 1;
+            if (quietTicks >= 3) {
+              lastSpeakingRef.current = false;
+              sendVoiceState({ speaking: false });
+            }
+          }
+        }, 100);
+
+        return outboundStream;
+      } catch {
+        localStreamRef.current = rawStream;
+        return rawStream;
+      }
+    },
+    [sendVoiceAudio, sendVoiceState, stopLocalAudio],
+  );
+
+  const unlockAudioPlayback = useCallback(async () => {
+    if (audioCtxRef.current && audioCtxRef.current.state === 'suspended') {
+      await audioCtxRef.current.resume().catch(() => {});
+    }
+    if (playbackCtxRef.current && playbackCtxRef.current.state === 'suspended') {
+      await playbackCtxRef.current.resume().catch(() => {});
+    }
+    let blocked = false;
+    for (const audioEl of audioElsRef.current.values()) {
+      audioEl.muted = deafenedRef.current;
+      audioEl.volume = clampVoiceVolume(voiceSettingsRef.current.outputVolume, 100) / 100;
+      try {
+        await audioEl.play();
+      } catch {
+        blocked = true;
+      }
+    }
+    if (playbackCtxRef.current?.state === 'suspended') {
+      blocked = true;
+    }
+    setAudioPlaybackBlocked(blocked);
+  }, []);
+
+  const ensurePeerConnection = useCallback(
+    (peerUserId: string, channelId: string, initiateOffer: boolean): RTCPeerConnection => {
+      const existing = peersRef.current.get(peerUserId);
+      if (existing) return existing;
+
+      const pc = new RTCPeerConnection(RTC_CONFIG);
+      peersRef.current.set(peerUserId, pc);
+      const polite = currentUserId ? currentUserId.localeCompare(peerUserId) > 0 : true;
+      const st: PeerNegotiationState = {
+        polite,
+        makingOffer: false,
+        ignoreOffer: false,
+        canNegotiate: initiateOffer,
+      };
+      peerStateRef.current.set(peerUserId, st);
+
+      pc.onicecandidate = (event) => {
+        if (event.candidate) {
+          sendVoiceSignal(peerUserId, channelId, { candidate: event.candidate.toJSON() });
+        }
+      };
+
+      pc.oniceconnectionstatechange = () => {
+        if (pc.iceConnectionState === 'failed' && typeof pc.restartIce === 'function') {
+          pc.restartIce();
+        }
+        recomputeConnectionState();
+      };
+
+      pc.onconnectionstatechange = () => {
+        recomputeConnectionState();
+      };
+
+      pc.ontrack = (event) => {
+        const remoteStream = event.streams[0] || new MediaStream([event.track]);
+        let audioEl = audioElsRef.current.get(peerUserId);
+        if (!audioEl) {
+          audioEl = document.createElement('audio');
+          audioEl.autoplay = true;
+          audioEl.setAttribute('playsinline', 'true');
+          audioEl.style.display = 'none';
+          document.body.appendChild(audioEl);
+          audioElsRef.current.set(peerUserId, audioEl);
+        }
+        audioEl.srcObject = remoteStream;
+        audioEl.muted = deafenedRef.current;
+        audioEl.volume = clampVoiceVolume(voiceSettingsRef.current.outputVolume, 100) / 100;
+        void applySinkId(audioEl, voiceSettingsRef.current.outputDeviceId);
+        audioEl
+          .play()
+          .then(() => setAudioPlaybackBlocked(false))
+          .catch(() => setAudioPlaybackBlocked(true));
+        recomputeConnectionState();
+      };
+
+      pc.onnegotiationneeded = async () => {
+        if (!st.canNegotiate || st.makingOffer) return;
+        try {
+          st.makingOffer = true;
+          const offer = await pc.createOffer();
+          if (pc.signalingState !== 'stable') return;
+          await pc.setLocalDescription(offer);
+          if (pc.localDescription) {
+            sendVoiceSignal(peerUserId, channelId, { sdp: pc.localDescription.toJSON() });
+          }
+        } catch {
+          // Ignore transient negotiation conflict
+        } finally {
+          st.makingOffer = false;
+        }
+      };
+
+      const stream = localStreamRef.current;
+      if (stream && stream.getAudioTracks().length > 0) {
+        for (const track of stream.getAudioTracks()) {
+          pc.addTrack(track, stream);
+        }
+      } else {
+        pc.addTransceiver('audio', { direction: 'recvonly' });
+      }
+
+      recomputeConnectionState();
+      return pc;
+    },
+    [currentUserId, recomputeConnectionState, sendVoiceSignal],
+  );
+
+  const joinVoiceChannel = useCallback(
+    async (channel: Channel, serverName: string) => {
+      if (channel.type !== 'voice') return;
+      if (activeChannelRef.current?.id === channel.id) return;
+
+      cleanupAllPeers();
+      setVoiceNotice(null);
+      setAudioPlaybackBlocked(false);
+      setVoiceConnectionState('connecting');
+      setVoiceTransportMode('idle');
+      ensurePlaybackContext();
+
+      let initialMuted = mutedRef.current;
+      let isListenOnly = false;
+
+      if (!localStreamRef.current) {
+        try {
+          await captureProcessedAudio(voiceSettingsRef.current);
+        } catch {
+          isListenOnly = true;
+          initialMuted = true;
+          setMuted(true);
+          setVoiceNotice('Mikrofon izni verilmedi veya cihaz yok — dinleme modunda katıldınız.');
+        }
+      } else if (audioCtxRef.current?.state === 'suspended') {
+        await audioCtxRef.current.resume().catch(() => {});
+      }
+
+      setListenOnly(isListenOnly);
+      setActiveVoiceChannel({
+        id: channel.id,
+        name: channel.name,
+        serverId: channel.serverId,
+        serverName,
+      });
+      sendVoiceJoin(channel.id, { muted: initialMuted, deafened: deafenedRef.current });
+      recomputeConnectionState();
+    },
+    [captureProcessedAudio, cleanupAllPeers, ensurePlaybackContext, recomputeConnectionState, sendVoiceJoin],
+  );
+
+  const retryMicrophone = useCallback(async () => {
+    if (!activeChannelRef.current) return;
+    setVoiceNotice(null);
+    try {
+      const nextStream = await captureProcessedAudio(voiceSettingsRef.current);
+      const nextTrack = nextStream.getAudioTracks()[0] ?? null;
+      if (nextTrack) {
+        nextTrack.enabled = !deafenedRef.current;
+      }
+      setListenOnly(false);
+      setMuted(false);
+      mutedRef.current = false;
+
+      for (const [peerId, pc] of peersRef.current.entries()) {
+        const st = peerStateRef.current.get(peerId);
+        if (st) st.canNegotiate = true;
+        const audioSender = pc
+          .getSenders()
+          .find((s) => s.track?.kind === 'audio' || s.track === null);
+        if (audioSender && nextTrack) {
+          await audioSender.replaceTrack(nextTrack).catch(() => {});
+        } else if (nextTrack) {
+          pc.addTrack(nextTrack, nextStream);
+        }
+        const transceivers = pc.getTransceivers?.() ?? [];
+        for (const t of transceivers) {
+          if (t.receiver.track?.kind === 'audio' && t.direction === 'recvonly') {
+            t.direction = 'sendrecv';
+          }
+        }
+      }
+
+      sendVoiceState({ muted: false, speaking: false });
+      await unlockAudioPlayback();
+    } catch {
+      setVoiceNotice('Mikrofon bağlantısı kurulamadı. Tarayıcı izinlerini kontrol edin.');
+    }
+  }, [captureProcessedAudio, sendVoiceState, unlockAudioPlayback]);
+
+  const updateVoiceSettings = useCallback(
+    async (partial: Partial<VoiceSettings>) => {
+      const prev = voiceSettingsRef.current;
+      const next: VoiceSettings = {
+        ...prev,
+        ...partial,
+        inputVolume: clampVoiceVolume(partial.inputVolume ?? prev.inputVolume, 200),
+        outputVolume: clampVoiceVolume(partial.outputVolume ?? prev.outputVolume, 100),
+      };
+      setVoiceSettings(next);
+      voiceSettingsRef.current = next;
+      try {
+        window.localStorage.setItem(VOICE_SETTINGS_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage error
+      }
+
+      if (gainNodeRef.current) {
+        gainNodeRef.current.gain.value = next.inputVolume / 100;
+      }
+      if (playbackGainRef.current && !deafenedRef.current) {
+        playbackGainRef.current.gain.value = next.outputVolume / 100;
+      }
+
+      for (const audioEl of audioElsRef.current.values()) {
+        audioEl.volume = next.outputVolume / 100;
+        if (partial.outputDeviceId !== undefined) {
+          void applySinkId(audioEl, next.outputDeviceId);
+        }
+      }
+
+      const captureChanged =
+        partial.inputDeviceId !== undefined ||
+        partial.inputVolume !== undefined ||
+        partial.echoCancellation !== undefined ||
+        partial.noiseSuppression !== undefined ||
+        partial.autoGainControl !== undefined;
+
+      if (captureChanged && activeChannelRef.current && !listenOnly) {
+        try {
+          const nextStream = await captureProcessedAudio(next);
+          const nextTrack = nextStream.getAudioTracks()[0] ?? null;
+          if (nextTrack) {
+            for (const pc of peersRef.current.values()) {
+              const audioSender = pc.getSenders().find((s) => s.track?.kind === 'audio');
+              if (audioSender) {
+                await audioSender.replaceTrack(nextTrack).catch(() => {});
+              }
+            }
+          }
+        } catch {
+          setVoiceNotice('Yeni mikrofon ayarı uygulanamadı, mevcut cihaz korunuyor.');
+        }
+      }
+    },
+    [captureProcessedAudio, listenOnly],
+  );
+
+  const syncLocalTrackEnabled = useCallback(() => {
+    const enabled =
+      !mutedRef.current &&
+      !deafenedRef.current &&
+      (voiceSettingsRef.current.inputMode !== 'ptt' || pttActiveRef.current);
+    if (localStreamRef.current) {
+      for (const track of localStreamRef.current.getAudioTracks()) {
+        track.enabled = enabled;
+      }
+    }
+    if (rawStreamRef.current) {
+      for (const track of rawStreamRef.current.getAudioTracks()) {
+        track.enabled = enabled;
+      }
+    }
+  }, []);
+
+  const setPttActive = useCallback(
+    (active: boolean) => {
+      if (pttActiveRef.current === active) return;
+      pttActiveRef.current = active;
+      setPttActiveState(active);
+      syncLocalTrackEnabled();
+      if (!active && lastSpeakingRef.current && activeChannelRef.current) {
+        lastSpeakingRef.current = false;
+        sendVoiceState({ speaking: false });
+      }
+    },
+    [sendVoiceState, syncLocalTrackEnabled],
+  );
+
+  const toggleMute = useCallback(() => {
+    if (listenOnly) {
+      void retryMicrophone();
+      return;
+    }
+    const nextMuted = !mutedRef.current;
+    setMuted(nextMuted);
+    mutedRef.current = nextMuted;
+    syncLocalTrackEnabled();
+    if (activeChannelRef.current) {
+      sendVoiceState({ muted: nextMuted, speaking: false });
+    }
+  }, [listenOnly, retryMicrophone, sendVoiceState, syncLocalTrackEnabled]);
+
+  const toggleDeafen = useCallback(() => {
+    const nextDeafened = !deafenedRef.current;
+    setDeafened(nextDeafened);
+    deafenedRef.current = nextDeafened;
+    if (playbackGainRef.current) {
+      playbackGainRef.current.gain.value = nextDeafened
+        ? 0
+        : clampVoiceVolume(voiceSettingsRef.current.outputVolume, 100) / 100;
+    }
+    for (const audioEl of audioElsRef.current.values()) {
+      audioEl.muted = nextDeafened;
+    }
+    syncLocalTrackEnabled();
+    if (activeChannelRef.current) {
+      sendVoiceState({ deafened: nextDeafened, speaking: false });
+    }
+  }, [sendVoiceState, syncLocalTrackEnabled]);
+
+  const handleVoiceSignal = useCallback(
+    async (payload: { fromUserId: string; channelId: string; signal: WebRtcSignalPayload }) => {
+      if (!activeChannelRef.current || activeChannelRef.current.id !== payload.channelId) return;
+      if (typeof RTCPeerConnection === 'undefined') return;
+
+      const pc = ensurePeerConnection(payload.fromUserId, payload.channelId, false);
+      const st = peerStateRef.current.get(payload.fromUserId) ?? {
+        polite: true,
+        makingOffer: false,
+        ignoreOffer: false,
+        canNegotiate: false,
+      };
+      const { sdp, candidate } = payload.signal;
+
+      try {
+        if (sdp) {
+          const offerCollision =
+            sdp.type === 'offer' && (st.makingOffer || pc.signalingState !== 'stable');
+          st.ignoreOffer = !st.polite && offerCollision;
+          if (st.ignoreOffer) {
+            return;
+          }
+
+          await pc.setRemoteDescription(new RTCSessionDescription(sdp));
+          const queued = pendingIceRef.current.get(payload.fromUserId) ?? [];
+          pendingIceRef.current.delete(payload.fromUserId);
+          for (const c of queued) {
+            await pc.addIceCandidate(new RTCIceCandidate(c)).catch(() => {});
+          }
+
+          if (sdp.type === 'offer') {
+            const answer = await pc.createAnswer();
+            await pc.setLocalDescription(answer);
+            st.canNegotiate = true;
+            if (pc.localDescription) {
+              sendVoiceSignal(payload.fromUserId, payload.channelId, {
+                sdp: pc.localDescription.toJSON(),
+              });
+            }
+          } else {
+            st.canNegotiate = true;
+          }
+        } else if (candidate) {
+          if (st.ignoreOffer) return;
+          if (pc.remoteDescription) {
+            await pc.addIceCandidate(new RTCIceCandidate(candidate)).catch(() => {});
+          } else {
+            const arr = pendingIceRef.current.get(payload.fromUserId) ?? [];
+            arr.push(candidate);
+            pendingIceRef.current.set(payload.fromUserId, arr);
+          }
+        }
+      } catch {
+        // Ignore transient WebRTC negotiation error
+      }
+    },
+    [ensurePeerConnection, sendVoiceSignal],
+  );
+
+  const handleVoiceAudio = useCallback(
+    (payload: { fromUserId: string; channelId: string; sampleRate: number; pcm: string }) => {
+      if (!activeChannelRef.current || activeChannelRef.current.id !== payload.channelId) return;
+      if (deafenedRef.current) return;
+
+      const peerPc = peersRef.current.get(payload.fromUserId);
+      if (isPeerP2pConnected(peerPc)) return;
+
+      relayFallbackRef.current = true;
+      setVoiceConnectionState('connected');
+      setVoiceTransportMode('relay');
+
+      const ctx = ensurePlaybackContext();
+      if (!ctx || !playbackGainRef.current) return;
+      if (ctx.state === 'suspended') {
+        setAudioPlaybackBlocked(true);
+      }
+
+      try {
+        const samples = decodeBase64Int16ToFloat32(payload.pcm);
+        if (samples.length === 0) return;
+        const rate = Math.min(48000, Math.max(8000, payload.sampleRate || RELAY_TARGET_SAMPLE_RATE));
+        const buffer = ctx.createBuffer(1, samples.length, rate);
+        buffer.getChannelData(0).set(samples);
+
+        const src = ctx.createBufferSource();
+        src.buffer = buffer;
+        src.connect(playbackGainRef.current);
+
+        const now = ctx.currentTime;
+        const prevEnd = nextPlayTimeByPeerRef.current.get(payload.fromUserId) ?? now;
+        const startAt = prevEnd < now || prevEnd - now > 0.4 ? now + 0.02 : prevEnd;
+        src.start(startAt);
+        nextPlayTimeByPeerRef.current.set(payload.fromUserId, startAt + buffer.duration);
+      } catch {
+        // Ignore malformed audio chunk
+      }
+    },
+    [ensurePlaybackContext, isPeerP2pConnected],
+  );
+
+  // Reconcile WebRTC peer connections with authoritative server room participants
+  useEffect(() => {
+    if (!activeVoiceChannel || !currentUserId || typeof RTCPeerConnection === 'undefined') {
+      return;
+    }
+    const participants = voiceParticipantsByChannel[activeVoiceChannel.id] ?? [];
+    const activePeerIds = new Set(
+      participants.filter((p) => p.userId !== currentUserId).map((p) => p.userId),
+    );
+
+    for (const existingPeerId of [...peersRef.current.keys()]) {
+      if (!activePeerIds.has(existingPeerId)) {
+        closePeer(existingPeerId);
+      }
+    }
+
+    for (const peerId of activePeerIds) {
+      if (!peersRef.current.has(peerId)) {
+        const shouldInitiate = shouldInitiateWebRtcPeer(currentUserId, peerId);
+        ensurePeerConnection(peerId, activeVoiceChannel.id, shouldInitiate);
+      }
+    }
+    recomputeConnectionState();
+  }, [
+    activeVoiceChannel,
+    closePeer,
+    currentUserId,
+    ensurePeerConnection,
+    recomputeConnectionState,
+    voiceParticipantsByChannel,
+  ]);
+
+  // Re-announce voice room membership when WebSocket reconnects
+  useEffect(() => {
+    if (wsConnected && activeChannelRef.current) {
+      sendVoiceJoin(activeChannelRef.current.id, {
+        muted: mutedRef.current,
+        deafened: deafenedRef.current,
+      });
+    }
+  }, [sendVoiceJoin, wsConnected]);
+
+  // Cleanup when logging out or unmounting
+  useEffect(() => {
+    if (!currentUserId && activeChannelRef.current) {
+      cleanupAllPeers();
+      stopLocalAudio();
+      stopPlaybackContext();
+      setActiveVoiceChannel(null);
+      setVoiceConnectionState('idle');
+      setVoiceTransportMode('idle');
+    }
+  }, [cleanupAllPeers, currentUserId, stopLocalAudio, stopPlaybackContext]);
+
+  useEffect(() => {
+    return () => {
+      cleanupAllPeers();
+      stopLocalAudio();
+      stopPlaybackContext();
+    };
+  }, [cleanupAllPeers, stopLocalAudio, stopPlaybackContext]);
+
+  return {
+    activeVoiceChannel,
+    muted,
+    deafened,
+    listenOnly,
+    voiceNotice,
+    audioPlaybackBlocked,
+    voiceConnectionState,
+    voiceTransportMode,
+    voiceSettings,
+    pttActive,
+    setPttActive,
+    dismissVoiceNotice: () => setVoiceNotice(null),
+    unlockAudioPlayback,
+    retryMicrophone,
+    updateVoiceSettings,
+    joinVoiceChannel,
+    leaveVoiceChannel,
+    toggleMute,
+    toggleDeafen,
+    handleVoiceSignal,
+    handleVoiceAudio,
+  };
+}
