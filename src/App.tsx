@@ -38,6 +38,8 @@ import { ChannelModal, ServerModal } from './components/Modals';
 import { OfflineIndicator } from './components/PWAInstallButton';
 import { PollChannelView } from './components/PollChannelView';
 import { ProfileCardModal } from './components/ProfileCardModal';
+import { QuickProfileTopDrawer } from './components/QuickProfileTopDrawer';
+import { ServerRolesModal } from './components/ServerRolesModal';
 import { SettingsModal, type SettingsTabId } from './components/SettingsModal';
 import { VoiceStageView, type VoiceFloatingReaction } from './components/VoiceStageView';
 import { auth, firestoreDb } from './firebase';
@@ -65,6 +67,8 @@ import {
   classifyAttachmentKind,
   DEFAULT_APP_PREFS,
   groupVoiceParticipantsByChannel,
+  isAdminEmail,
+  mergeServerCoMembers,
   normalizeInviteCode,
   shouldOpenPullDrawer,
   SIDEBAR_DEFAULT_WIDTH,
@@ -72,13 +76,13 @@ import {
 } from './utils/chatLogic';
 import {
   acceptFriendInFirestore,
-  checkUserAccessAllowed,
   deleteMessageInFirestore,
   editMessageInFirestore,
   ensureUserWorkspaceBootstrap,
   joinServerByInviteCode,
   joinVoiceInFirestore,
   leaveVoiceInFirestore,
+  lookupUserByUsernameInFirestore,
   mapPublicProfileDoc,
   removeFriendInFirestore,
   sendFriendRequestInFirestore,
@@ -96,7 +100,7 @@ import {
   subscribeForumReplies,
   subscribeFriendships,
   subscribeMyVoiceSignals,
-  subscribePublicDirectory,
+  subscribeSelfPublicProfile,
   subscribeServerMembers,
   subscribeServerVoiceParticipants,
   subscribeTypingStatus,
@@ -163,9 +167,8 @@ export default function App() {
   const [blockedAccess, setBlockedAccess] = useState<BlockedAccessInfo | null>(null);
   const [servers, setServers] = useState<ServerSummary[]>([]);
   const [rawDmThreads, setRawDmThreads] = useState<DmThread[]>([]);
-  const [directoryUsers, setDirectoryUsers] = useState<UserProfile[]>([]);
+  const [membersByServerMap, setMembersByServerMap] = useState<Record<string, UserProfile[]>>({});
   const [rawFriends, setRawFriends] = useState<FriendRelation[]>([]);
-  const [onlineUserIds, setOnlineUserIds] = useState<Set<string>>(new Set());
   const [browserOnline, setBrowserOnline] = useState<boolean>(
     typeof navigator !== 'undefined' ? navigator.onLine : true,
   );
@@ -230,7 +233,6 @@ export default function App() {
   const [activeForumPostId, setActiveForumPostId] = useState<string | null>(null);
   const [forumLoading, setForumLoading] = useState(false);
 
-  const [rawServerMembers, setRawServerMembers] = useState<UserProfile[]>([]);
   const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
   const [stagedUploads, setStagedUploads] = useState<StagedUpload[]>([]);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
@@ -248,6 +250,8 @@ export default function App() {
   const [channelModalDefaultType, setChannelModalDefaultType] = useState<ChannelType>('text');
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTabId>('profile');
+  const [quickProfileOpen, setQuickProfileOpen] = useState(false);
+  const [rolesModalOpen, setRolesModalOpen] = useState(false);
   const [inviteModalOpen, setInviteModalOpen] = useState(false);
   const [friendsModalOpen, setFriendsModalOpen] = useState(false);
   const [profileCardUser, setProfileCardUser] = useState<UserProfile | null>(null);
@@ -293,10 +297,39 @@ export default function App() {
     dmThreadId: activeDmThreadId,
   };
 
-  const directoryById = useMemo(
-    () => new Map(directoryUsers.map((u) => [u.id, u])),
-    [directoryUsers],
+  const coMembers = useMemo(
+    () => (currentUser ? mergeServerCoMembers(currentUser.id, membersByServerMap) : []),
+    [currentUser?.id, membersByServerMap],
   );
+
+  const rawServerMembers = useMemo(
+    () => (activeServerId ? (membersByServerMap[activeServerId] ?? []) : []),
+    [membersByServerMap, activeServerId],
+  );
+
+  const onlineUserIds = useMemo(() => {
+    const ids = new Set<string>();
+    if (currentUser && browserOnline && currentUser.presenceStatus !== 'invisible') {
+      ids.add(currentUser.id);
+    }
+    for (const u of coMembers) {
+      if (u.online && u.presenceStatus !== 'invisible') ids.add(u.id);
+    }
+    for (const f of rawFriends) {
+      if (f.peer.online && f.peer.presenceStatus !== 'invisible') ids.add(f.peer.id);
+    }
+    for (const d of rawDmThreads) {
+      if (d.peer.online && d.peer.presenceStatus !== 'invisible') ids.add(d.peer.id);
+    }
+    return ids;
+  }, [currentUser, browserOnline, coMembers, rawFriends, rawDmThreads]);
+
+  const directoryById = useMemo(() => {
+    const map = new Map<string, UserProfile>();
+    if (currentUser) map.set(currentUser.id, currentUser);
+    for (const u of coMembers) map.set(u.id, u);
+    return map;
+  }, [currentUser, coMembers]);
   const directoryByIdRef = useRef<Map<string, UserProfile>>(directoryById);
   directoryByIdRef.current = directoryById;
 
@@ -336,10 +369,20 @@ export default function App() {
         const fresh = directoryById.get(m.id);
         return {
           ...(fresh ?? m),
+          roleIds: m.roleIds ?? [],
           online: onlineUserIds.has(m.id),
         };
       }),
     [rawServerMembers, directoryById, onlineUserIds],
+  );
+
+  const coMembersWithPresence = useMemo(
+    () =>
+      coMembers.map((u) => ({
+        ...u,
+        online: onlineUserIds.has(u.id),
+      })),
+    [coMembers, onlineUserIds],
   );
 
   const messages = useMemo(() => {
@@ -432,23 +475,6 @@ export default function App() {
         if (cancelled) return;
         const freshUser = auth.currentUser ?? fbUser;
 
-        // Require verified email before entering workspace (keep unverified session active for AuthScreen resend/check)
-        if (!freshUser.emailVerified) {
-          setBlockedAccess(null);
-          setCurrentUser(null);
-          setAuthChecked(true);
-          return;
-        }
-
-        const allowed = await checkUserAccessAllowed(freshUser);
-        if (cancelled) return;
-        if (!allowed) {
-          setBlockedAccess({ email: freshUser.email || '' });
-          setCurrentUser(null);
-          setAuthChecked(true);
-          return;
-        }
-
         setBlockedAccess(null);
         if (currentUserRef.current?.id === freshUser.uid) {
           setAuthChecked(true);
@@ -484,7 +510,11 @@ export default function App() {
     if (!currentUser) return;
     const uid = currentUser.id;
     const onPageHide = () => {
-      void setUserOnlineStatus(uid, false);
+      void setUserOnlineStatus(
+        uid,
+        false,
+        serversRef.current.map((s) => s.id),
+      );
       const activeVoice = activeVoiceChannelRef.current;
       if (activeVoice) {
         void leaveVoiceInFirestore(uid, activeVoice.serverId);
@@ -503,10 +533,8 @@ export default function App() {
     if (!currentUser) {
       setServers([]);
       setRawDmThreads([]);
-      setDirectoryUsers([]);
+      setMembersByServerMap({});
       setRawFriends([]);
-      setOnlineUserIds(new Set());
-      setRawServerMembers([]);
       setVoiceParticipantsByChannel({});
       voiceParticipantsByServerRef.current.clear();
       return;
@@ -514,10 +542,7 @@ export default function App() {
 
     const uid = currentUser.id;
 
-    const unsubDirectory = subscribePublicDirectory(uid, (users, onlineIds) => {
-      setDirectoryUsers(users);
-      setOnlineUserIds(onlineIds);
-      const selfProfile = users.find((u) => u.id === uid);
+    const unsubSelfProfile = subscribeSelfPublicProfile(uid, (selfProfile) => {
       if (selfProfile) {
         setCurrentUser((prev) =>
           prev
@@ -566,7 +591,7 @@ export default function App() {
     });
 
     return () => {
-      unsubDirectory();
+      unsubSelfProfile();
       unsubServers();
       unsubDms();
       unsubFriends();
@@ -606,18 +631,7 @@ export default function App() {
     }
   }, [activeMode, activeServer, activeChannel]);
 
-  // Subscribe to active server members
-  useEffect(() => {
-    if (!currentUser || activeMode !== 'server' || !activeServerId) {
-      setRawServerMembers([]);
-      return;
-    }
-    return subscribeServerMembers(activeServerId, (members) => {
-      setRawServerMembers(members);
-    });
-  }, [currentUser?.id, activeMode, activeServerId]);
-
-  // Subscribe to voice participants across all joined servers
+  // Subscribe to members and voice participants across all joined servers (co-members only, never global users)
   const joinedServerIdsKey = useMemo(
     () => servers.map((s) => s.id).sort().join(','),
     [servers],
@@ -625,6 +639,7 @@ export default function App() {
 
   useEffect(() => {
     if (!currentUser || !joinedServerIdsKey) {
+      setMembersByServerMap({});
       voiceParticipantsByServerRef.current.clear();
       setVoiceParticipantsByChannel({});
       return;
@@ -632,13 +647,34 @@ export default function App() {
 
     const ids = joinedServerIdsKey.split(',').filter(Boolean);
     const idSet = new Set(ids);
+
+    void setUserOnlineStatus(
+      currentUser.id,
+      currentUser.presenceStatus !== 'invisible',
+      ids,
+    );
+
+    setMembersByServerMap((prev) => {
+      const next: Record<string, UserProfile[]> = {};
+      for (const k of Object.keys(prev)) {
+        if (idSet.has(k)) next[k] = prev[k];
+      }
+      return next;
+    });
+
     for (const existingSrvId of [...voiceParticipantsByServerRef.current.keys()]) {
       if (!idSet.has(existingSrvId)) {
         voiceParticipantsByServerRef.current.delete(existingSrvId);
       }
     }
 
-    const unsubs = ids.map((srvId) =>
+    const memberUnsubs = ids.map((srvId) =>
+      subscribeServerMembers(srvId, (members) => {
+        setMembersByServerMap((prev) => ({ ...prev, [srvId]: members }));
+      }),
+    );
+
+    const voiceUnsubs = ids.map((srvId) =>
       subscribeServerVoiceParticipants(srvId, (serverId, list) => {
         voiceParticipantsByServerRef.current.set(serverId, list);
         const all: VoiceParticipant[] = [];
@@ -650,7 +686,8 @@ export default function App() {
     );
 
     return () => {
-      for (const unsub of unsubs) unsub();
+      for (const unsub of memberUnsubs) unsub();
+      for (const unsub of voiceUnsubs) unsub();
     };
   }, [currentUser?.id, joinedServerIdsKey]);
 
@@ -1197,6 +1234,18 @@ export default function App() {
     closeOnMobileViewport();
   };
 
+  const handleStartDmByUsername = async (rawUsername: string) => {
+    if (!currentUser) return;
+    const found = await lookupUserByUsernameInFirestore(rawUsername, currentUser.id);
+    if (!found) {
+      throw new Error('Bu kullanıcı adına sahip bir hesap bulunamadı.');
+    }
+    if (found.id === currentUser.id) {
+      throw new Error('Kendinizle direkt mesaj başlatamazsınız.');
+    }
+    await handleStartDmWithUser(found.id);
+  };
+
   const handleLoadForumReplies = useCallback((postId: string) => {
     setActiveForumPostId(postId);
   }, []);
@@ -1208,7 +1257,7 @@ export default function App() {
     }
     const found =
       serverMembers.find((u) => u.id === userId) ||
-      directoryUsers.find((u) => u.id === userId) ||
+      coMembers.find((u) => u.id === userId) ||
       friends.find((f) => f.peer.id === userId)?.peer ||
       dmThreads.find((d) => d.peer.id === userId)?.peer;
 
@@ -1494,12 +1543,17 @@ export default function App() {
       await leaveVoiceInFirestore(uid, activeVoice.serverId).catch(() => {});
     }
     if (uid) {
-      await setUserOnlineStatus(uid, false).catch(() => {});
+      await setUserOnlineStatus(
+        uid,
+        false,
+        serversRef.current.map((s) => s.id),
+      ).catch(() => {});
     }
     await signOut(auth).catch(() => {});
     setCurrentUser(null);
     setServers([]);
     setRawDmThreads([]);
+    setMembersByServerMap({});
     setRawFriends([]);
     setRawMessages([]);
     setActiveServerId(null);
@@ -1572,6 +1626,14 @@ export default function App() {
 
   const effectiveVoiceStageOpen = Boolean(activeVoiceChannel && voiceStageOpen);
 
+  const canManageActiveServerRoles = Boolean(
+    activeServer &&
+      currentUser &&
+      (activeServer.ownerId === currentUser.id ||
+        (activeServer.id === 'srv_kora_topluluk' &&
+          isAdminEmail(currentUser.email, Boolean(currentUser.emailVerified)))),
+  );
+
   return (
     <div
       className={`h-screen w-full ${rootSurfaceClass} text-zinc-100 flex overflow-hidden relative`}
@@ -1637,10 +1699,7 @@ export default function App() {
               activeDmThreadId={activeDmThreadId}
               dmThreads={dmThreads}
               friends={friends}
-              directoryUsers={directoryUsers.map((u) => ({
-                ...u,
-                online: onlineUserIds.has(u.id),
-              }))}
+              directoryUsers={coMembersWithPresence}
               voiceParticipantsByChannel={voiceParticipantsByChannel}
               activeVoiceChannel={activeVoiceChannel}
               voiceMuted={voiceMuted}
@@ -1661,10 +1720,13 @@ export default function App() {
               onToggleVoiceDeafen={toggleVoiceDeafen}
               onSelectDmThread={handleSelectDmThread}
               onStartDmWithUser={(uid) => void handleStartDmWithUser(uid)}
+              onStartDmByUsername={handleStartDmByUsername}
               onOpenCreateChannel={(defaultType = 'text') => {
                 setChannelModalDefaultType(defaultType);
                 setChannelModalOpen(true);
               }}
+              onOpenRolesModal={() => setRolesModalOpen(true)}
+              onOpenQuickProfile={() => setQuickProfileOpen(true)}
               onOpenSettingsModal={openSettingsModal}
             />
           </div>
@@ -1687,10 +1749,7 @@ export default function App() {
               activeDmThreadId={activeDmThreadId}
               dmThreads={dmThreads}
               friends={friends}
-              directoryUsers={directoryUsers.map((u) => ({
-                ...u,
-                online: onlineUserIds.has(u.id),
-              }))}
+              directoryUsers={coMembersWithPresence}
               voiceParticipantsByChannel={voiceParticipantsByChannel}
               activeVoiceChannel={activeVoiceChannel}
               voiceMuted={voiceMuted}
@@ -1714,10 +1773,13 @@ export default function App() {
               onToggleVoiceDeafen={toggleVoiceDeafen}
               onSelectDmThread={handleSelectDmThread}
               onStartDmWithUser={(uid) => void handleStartDmWithUser(uid)}
+              onStartDmByUsername={handleStartDmByUsername}
               onOpenCreateChannel={(defaultType = 'text') => {
                 setChannelModalDefaultType(defaultType);
                 setChannelModalOpen(true);
               }}
+              onOpenRolesModal={() => setRolesModalOpen(true)}
+              onOpenQuickProfile={() => setQuickProfileOpen(true)}
               onOpenSettingsModal={openSettingsModal}
             />
           </div>
@@ -1923,15 +1985,12 @@ export default function App() {
               )
             }
             onOpenProfile={handleOpenProfileById}
-            directoryUsers={[currentUser, ...directoryUsers]}
+            directoryUsers={[currentUser, ...coMembersWithPresence]}
           />
         ) : activeMode === 'dm' && dmSubView === 'friends' ? (
           <FriendsView
             friends={friends}
-            directoryUsers={directoryUsers.map((u) => ({
-              ...u,
-              online: onlineUserIds.has(u.id),
-            }))}
+            directoryUsers={coMembersWithPresence}
             currentUserId={currentUser.id}
             activeServer={activeServer}
             onSendFriendRequest={handleSendFriendRequest}
@@ -2089,6 +2148,9 @@ export default function App() {
         <MemberSidebar
           activeMode={activeMode}
           members={serverMembers}
+          serverRoles={activeServer?.roles ?? []}
+          canManageRoles={canManageActiveServerRoles}
+          onOpenRolesModal={() => setRolesModalOpen(true)}
           currentUserId={currentUser.id}
           dmThread={activeDmThread}
           messages={messages}
@@ -2111,6 +2173,9 @@ export default function App() {
           <MemberSidebar
             activeMode={activeMode}
             members={serverMembers}
+            serverRoles={activeServer?.roles ?? []}
+            canManageRoles={canManageActiveServerRoles}
+            onOpenRolesModal={() => setRolesModalOpen(true)}
             currentUserId={currentUser.id}
             dmThread={activeDmThread}
             messages={messages}
@@ -2181,6 +2246,24 @@ export default function App() {
         }}
       />
 
+      <QuickProfileTopDrawer
+        open={quickProfileOpen}
+        user={currentUser}
+        joinedServerIds={servers.map((s) => s.id)}
+        onClose={() => setQuickProfileOpen(false)}
+        onUserUpdated={(updated) => setCurrentUser(updated)}
+        onOpenFullSettings={() => openSettingsModal('profile')}
+        onLogout={handleLogout}
+      />
+
+      <ServerRolesModal
+        open={rolesModalOpen}
+        server={activeServer}
+        members={serverMembers}
+        currentUser={currentUser}
+        onClose={() => setRolesModalOpen(false)}
+      />
+
       <SettingsModal
         open={settingsModalOpen}
         initialTab={settingsInitialTab}
@@ -2210,10 +2293,7 @@ export default function App() {
       <FriendsModal
         open={friendsModalOpen}
         friends={friends}
-        directoryUsers={directoryUsers.map((u) => ({
-          ...u,
-          online: onlineUserIds.has(u.id),
-        }))}
+        directoryUsers={coMembersWithPresence}
         currentUserId={currentUser.id}
         activeServer={activeServer}
         onClose={() => setFriendsModalOpen(false)}
@@ -2227,6 +2307,7 @@ export default function App() {
 
       <ProfileCardModal
         profile={profileCardUser}
+        serverRoles={activeMode === 'server' ? (activeServer?.roles ?? []) : []}
         currentUserId={currentUser.id}
         friends={friends}
         onClose={() => setProfileCardUser(null)}

@@ -108,7 +108,7 @@ export async function syncVerifiedUserProfileDoc(params: {
       await setDoc(userRef, {
         uid: params.uid,
         email: params.email,
-        emailVerified: true,
+        emailVerified: Boolean(auth.currentUser?.emailVerified),
         username: params.username,
         displayName: params.displayName,
         provider: params.provider,
@@ -123,7 +123,7 @@ export async function syncVerifiedUserProfileDoc(params: {
       await updateDoc(userRef, {
         username: params.username,
         displayName: params.displayName,
-        emailVerified: true,
+        emailVerified: Boolean(auth.currentUser?.emailVerified),
         provider: params.provider,
         updatedAt: serverTimestamp(),
       });

@@ -7,13 +7,15 @@ import {
   readFileToDataUrl,
 } from './blobCache';
 import {
+  BLOB_CHUNK_CHAR_SIZE,
   classifyAttachmentKind,
+  formatFileSize,
   inferMimeTypeFromFileName,
+  INLINE_BLOB_MAX_CHARS,
+  MAX_CHUNKED_UPLOAD_BYTES,
   sanitizeFileName,
+  splitStringIntoChunks,
 } from './chatLogic';
-
-const MAX_DATA_URL_CHARS = 740_000;
-const MAX_RAW_NON_IMAGE_BYTES = 520 * 1024; // ~500 KB (base64 fits cleanly inside 1 MB Firestore doc)
 
 export interface UploadProgressInfo {
   uploadedBytes: number;
@@ -53,65 +55,133 @@ export async function uploadFileInChunks(
   if (signal?.aborted) {
     throw new DOMException('Yükleme iptal edildi', 'AbortError');
   }
+  if (file.size > MAX_CHUNKED_UPLOAD_BYTES) {
+    throw new Error(
+      `Dosya boyutu çok büyük (${formatFileSize(file.size)}). Maksimum bulut yükleme sınırı ${formatFileSize(MAX_CHUNKED_UPLOAD_BYTES)} değeridir.`,
+    );
+  }
 
   const startedAt = performance.now();
   const safeName = sanitizeFileName(file.name || 'dosya');
   const resolvedMime = inferMimeTypeFromFileName(file.type || 'application/octet-stream', safeName);
   const kind = classifyAttachmentKind(resolvedMime, safeName);
+  const isAnimatedGif =
+    resolvedMime.toLowerCase() === 'image/gif' || safeName.toLowerCase().endsWith('.gif');
 
   onProgress({
-    uploadedBytes: Math.round(file.size * 0.15),
+    uploadedBytes: Math.round(file.size * 0.08),
     totalBytes: file.size,
-    progress: 15,
+    progress: 8,
     speedBytesPerSec: file.size,
   });
 
   let dataUrl: string;
-  if (kind === 'image') {
-    dataUrl = await compressImageToDataUrl(file, 1280, MAX_DATA_URL_CHARS);
+  if (kind === 'image' && !isAnimatedGif && file.size <= 2_500_000) {
+    dataUrl = await compressImageToDataUrl(file, 1440, INLINE_BLOB_MAX_CHARS);
   } else {
-    if (file.size > MAX_RAW_NON_IMAGE_BYTES) {
-      throw new Error(
-        'Sunucusuz Firebase modunda ses, video ve belgeler 500 KB ile sınırlıdır (görseller otomatik sıkıştırılır).',
-      );
-    }
     dataUrl = await readFileToDataUrl(file);
   }
 
-  if (dataUrl.length > MAX_DATA_URL_CHARS) {
-    throw new Error('Dosya boyutu bulut sınırı olan 740 KB değerini aşıyor.');
-  }
   if (signal?.aborted) {
     throw new DOMException('Yükleme iptal edildi', 'AbortError');
   }
-
-  onProgress({
-    uploadedBytes: Math.round(file.size * 0.65),
-    totalBytes: file.size,
-    progress: 65,
-    speedBytesPerSec: file.size,
-  });
 
   const blobId = `att_${crypto.randomUUID()}`;
   const collectionRoot = scope.type === 'server' ? 'servers' : 'dm_threads';
   const docPath = `${collectionRoot}/${scope.id}/file_blobs/${blobId}`;
   const koraUri = `kora-blob://${scope.type}/${scope.id}/${blobId}`;
 
-  try {
-    await setDoc(doc(firestoreDb, collectionRoot, scope.id, 'file_blobs', blobId), {
-      id: blobId,
-      uploaderId: scope.uploaderId,
-      fileName: safeName.slice(0, 180),
-      mimeType: resolvedMime.slice(0, 120),
-      sizeBytes: Math.min(750_000, dataUrl.length),
-      dataUrl,
-      createdAt: serverTimestamp(),
+  if (dataUrl.length <= INLINE_BLOB_MAX_CHARS) {
+    onProgress({
+      uploadedBytes: Math.round(file.size * 0.65),
+      totalBytes: file.size,
+      progress: 65,
+      speedBytesPerSec: file.size,
     });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, docPath);
-  }
+    try {
+      await setDoc(doc(firestoreDb, collectionRoot, scope.id, 'file_blobs', blobId), {
+        id: blobId,
+        uploaderId: scope.uploaderId,
+        fileName: safeName.slice(0, 180),
+        mimeType: resolvedMime.slice(0, 120),
+        sizeBytes: file.size,
+        totalSizeBytes: file.size,
+        chunkCount: 0,
+        dataUrl,
+        createdAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, docPath);
+    }
+    cacheResolvedBlobUrl(koraUri, dataUrl);
+  } else {
+    const chunks = splitStringIntoChunks(dataUrl, BLOB_CHUNK_CHAR_SIZE);
+    const totalChunks = chunks.length;
+    const CONCURRENCY = 4;
 
-  cacheResolvedBlobUrl(koraUri, dataUrl);
+    for (let i = 0; i < totalChunks; i += CONCURRENCY) {
+      if (signal?.aborted) {
+        throw new DOMException('Yükleme iptal edildi', 'AbortError');
+      }
+      const slice = chunks.slice(i, i + CONCURRENCY);
+      await Promise.all(
+        slice.map(async (chunkData, offset) => {
+          const chunkIndex = i + offset;
+          const chunkId = `chk_${String(chunkIndex).padStart(4, '0')}`;
+          const chunkPath = `${docPath}/chunks/${chunkId}`;
+          try {
+            await setDoc(
+              doc(firestoreDb, collectionRoot, scope.id, 'file_blobs', blobId, 'chunks', chunkId),
+              {
+                id: chunkId,
+                blobId,
+                uploaderId: scope.uploaderId,
+                chunkIndex,
+                data: chunkData,
+                createdAt: serverTimestamp(),
+              },
+            );
+          } catch (error) {
+            handleFirestoreError(error, OperationType.CREATE, chunkPath);
+          }
+        }),
+      );
+
+      const completed = Math.min(totalChunks, i + slice.length);
+      const ratio = completed / totalChunks;
+      const progress = Math.min(92, Math.max(15, Math.round(15 + ratio * 77)));
+      const elapsed = Math.max(0.05, (performance.now() - startedAt) / 1000);
+      const uploadedBytes = Math.round(file.size * ratio);
+      onProgress({
+        uploadedBytes,
+        totalBytes: file.size,
+        progress,
+        speedBytesPerSec: uploadedBytes / elapsed,
+      });
+    }
+
+    if (signal?.aborted) {
+      throw new DOMException('Yükleme iptal edildi', 'AbortError');
+    }
+
+    try {
+      await setDoc(doc(firestoreDb, collectionRoot, scope.id, 'file_blobs', blobId), {
+        id: blobId,
+        uploaderId: scope.uploaderId,
+        fileName: safeName.slice(0, 180),
+        mimeType: resolvedMime.slice(0, 120),
+        sizeBytes: file.size,
+        totalSizeBytes: file.size,
+        chunkCount: totalChunks,
+        dataUrl: '',
+        createdAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, docPath);
+    }
+
+    cacheResolvedBlobUrl(koraUri, URL.createObjectURL(file));
+  }
 
   const elapsedSec = Math.max(0.05, (performance.now() - startedAt) / 1000);
   onProgress({
@@ -132,3 +202,4 @@ export async function uploadFileInChunks(
     createdAt: Date.now(),
   };
 }
+

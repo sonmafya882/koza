@@ -1,25 +1,17 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
-  Download,
-  Film,
-  KeyRound,
-  Lock,
-  MailCheck,
   MessageSquareText,
-  RefreshCw,
-  ShieldCheck,
-  UploadCloud,
-  Users,
+  Sparkles,
 } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   createUserWithEmailAndPassword,
-  sendEmailVerification,
+  sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
-  signOut,
   updateProfile,
   type User as FirebaseUser,
 } from 'firebase/auth';
@@ -28,16 +20,9 @@ import type { UserProfile } from '../types/chat';
 import {
   deriveUsernameFromEmail,
   isValidEmailAddress,
-  normalizeAccessInviteCode,
   validateEmailAuthInput,
 } from '../utils/chatLogic';
-import {
-  checkUserAccessAllowed,
-  ensureUserWorkspaceBootstrap,
-  redeemAccessInviteCode,
-} from '../utils/firebaseData';
-import { downloadWindowsInstaller } from '../utils/installer';
-import { PWAInstallButton } from './PWAInstallButton';
+import { ensureUserWorkspaceBootstrap, setPendingRegistrationHint } from '../utils/firebaseData';
 
 export interface BlockedAccessInfo {
   email: string;
@@ -49,13 +34,6 @@ interface AuthScreenProps {
   blockedAccess?: BlockedAccessInfo | null;
   onAccessCleared?: () => void;
   onAuthenticated: (user: UserProfile) => void;
-}
-
-interface PendingVerificationState {
-  email: string;
-  username: string;
-  displayName: string;
-  initialEmailSent: boolean;
 }
 
 function mapFirebaseAuthError(err: unknown): { message: string; needsProviderEnable?: boolean } {
@@ -94,53 +72,25 @@ function mapFirebaseAuthError(err: unknown): { message: string; needsProviderEna
   }
 }
 
-export function AuthScreen({
-  blockedAccess = null,
-  onAccessCleared,
-  onAuthenticated,
-}: AuthScreenProps) {
-  const [mode, setMode] = useState<'login' | 'register'>('register');
+export function AuthScreen({ onAccessCleared, onAuthenticated }: AuthScreenProps) {
+  const autoStartRequested =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('autostart') === '1';
+
+  const [stage, setStage] = useState<'welcome' | 'auth' | 'forgot'>(
+    autoStartRequested ? 'auth' : 'welcome',
+  );
+  const [mode, setMode] = useState<'login' | 'register'>('login');
   const [identifierOrEmail, setIdentifierOrEmail] = useState('');
+  const [resetEmail, setResetEmail] = useState('');
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
 
-  const [pendingVerification, setPendingVerification] =
-    useState<PendingVerificationState | null>(null);
-  const [localBlockedAccess, setLocalBlockedAccess] = useState<BlockedAccessInfo | null>(null);
-  const [inviteCodeInput, setInviteCodeInput] = useState('');
-  const [resendCooldown, setResendCooldown] = useState(0);
   const [infoNotice, setInfoNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [showConsoleHelp, setShowConsoleHelp] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [downloadingExe, setDownloadingExe] = useState(false);
-  const [downloadExeError, setDownloadExeError] = useState<string | null>(null);
-
-  const activeBlocked = localBlockedAccess ?? blockedAccess ?? null;
-
-  const handleDownloadExe = async () => {
-    if (downloadingExe) return;
-    setDownloadingExe(true);
-    setDownloadExeError(null);
-    try {
-      await downloadWindowsInstaller();
-    } catch (err) {
-      setDownloadExeError(
-        err instanceof Error ? err.message : 'Windows kurulum dosyası indirilemedi.',
-      );
-    } finally {
-      setDownloadingExe(false);
-    }
-  };
-
-  useEffect(() => {
-    if (resendCooldown <= 0) return;
-    const timer = window.setInterval(() => {
-      setResendCooldown((prev) => (prev > 1 ? prev - 1 : 0));
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [resendCooldown]);
 
   const completeFirebaseSession = async (
     fbUser: FirebaseUser,
@@ -148,18 +98,6 @@ export function AuthScreen({
     preferredDisplayName?: string,
   ): Promise<boolean> => {
     await fbUser.getIdToken(true);
-    const allowed = await checkUserAccessAllowed(fbUser);
-    if (!allowed) {
-      setPendingVerification(null);
-      setLocalBlockedAccess({
-        email: fbUser.email || '',
-        username: preferredUsername,
-        displayName: preferredDisplayName,
-      });
-      return false;
-    }
-
-    setLocalBlockedAccess(null);
     onAccessCleared?.();
     const email = fbUser.email || '';
     const resolvedUsername = deriveUsernameFromEmail(email, preferredUsername);
@@ -205,108 +143,29 @@ export function AuthScreen({
 
     setLoading(true);
     try {
+      auth.languageCode = 'tr';
       if (mode === 'register') {
-        auth.languageCode = 'tr';
         const email = identifierOrEmail.trim();
         const trimmedUsername = username.trim().toLowerCase();
         const trimmedDisplayName = displayName.trim();
 
-        const cred = await createUserWithEmailAndPassword(auth, email, password);
-        await updateProfile(cred.user, { displayName: trimmedDisplayName });
-        await sendEmailVerification(cred.user);
-
-        setPendingVerification({
+        setPendingRegistrationHint({
           email,
           username: trimmedUsername,
           displayName: trimmedDisplayName,
-          initialEmailSent: true,
         });
-        setResendCooldown(60);
-        setInfoNotice(`${email} adresine doğrulama bağlantısı gönderildi.`);
+        const cred = await createUserWithEmailAndPassword(auth, email, password);
+        await updateProfile(cred.user, { displayName: trimmedDisplayName });
+        await completeFirebaseSession(cred.user, trimmedUsername, trimmedDisplayName);
       } else {
         const email = identifierOrEmail.trim();
-        auth.languageCode = 'tr';
         const cred = await signInWithEmailAndPassword(auth, email, password);
-        await cred.user.reload();
-        const current = auth.currentUser ?? cred.user;
-
-        if (!current.emailVerified) {
-          setPendingVerification({
-            email: current.email || email,
-            username: deriveUsernameFromEmail(current.email || email),
-            displayName: current.displayName || deriveUsernameFromEmail(email),
-            initialEmailSent: false,
-          });
-          setInfoNotice(
-            'Bu e-posta adresi henüz doğrulanmamış. Gelen kutunuzu kontrol edin veya yeni bir bağlantı isteyin.',
-          );
-          return;
-        }
-
-        await completeFirebaseSession(current);
+        await completeFirebaseSession(auth.currentUser ?? cred.user);
       }
     } catch (err) {
       const mapped = mapFirebaseAuthError(err);
       setError(mapped.message);
       setShowConsoleHelp(Boolean(mapped.needsProviderEnable));
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleCheckVerified = async () => {
-    if (!pendingVerification) return;
-    setError(null);
-    setInfoNotice(null);
-    setLoading(true);
-    try {
-      const current = auth.currentUser;
-      if (!current) {
-        setPendingVerification(null);
-        setError('Oturum süresi doldu. Lütfen tekrar giriş yapın.');
-        return;
-      }
-      await current.reload();
-      const reloaded = auth.currentUser ?? current;
-      if (!reloaded.emailVerified) {
-        setError(
-          'E-posta henüz doğrulanmamış görünüyor. E-postanızdaki doğrulama bağlantısına tıkladıktan sonra tekrar deneyin.',
-        );
-        return;
-      }
-      await completeFirebaseSession(
-        reloaded,
-        pendingVerification.username,
-        pendingVerification.displayName,
-      );
-    } catch (err) {
-      const mapped = mapFirebaseAuthError(err);
-      setError(mapped.message);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleResendVerification = async () => {
-    if (!pendingVerification || resendCooldown > 0) return;
-    setError(null);
-    setInfoNotice(null);
-    setLoading(true);
-    try {
-      const current = auth.currentUser;
-      if (!current) {
-        setPendingVerification(null);
-        setError('Oturum süresi doldu. Lütfen tekrar giriş yapın.');
-        return;
-      }
-      auth.languageCode = 'tr';
-      await sendEmailVerification(current);
-      setResendCooldown(60);
-      setPendingVerification((prev) => (prev ? { ...prev, initialEmailSent: true } : prev));
-      setInfoNotice(`Yeni doğrulama e-postası ${pendingVerification.email} adresine gönderildi.`);
-    } catch (err) {
-      const mapped = mapFirebaseAuthError(err);
-      setError(mapped.message);
     } finally {
       setLoading(false);
     }
@@ -319,10 +178,6 @@ export function AuthScreen({
     setLoading(true);
     try {
       const cred = await signInWithPopup(auth, googleProvider);
-      if (!cred.user.emailVerified) {
-        setError('Google hesabınızın e-posta doğrulaması eksik görünüyor.');
-        return;
-      }
       await completeFirebaseSession(cred.user);
     } catch (err) {
       const mapped = mapFirebaseAuthError(err);
@@ -332,182 +187,152 @@ export function AuthScreen({
     }
   };
 
-  const handleRedeemInvite = async (e: FormEvent) => {
+  const handlePasswordReset = async (e: FormEvent) => {
     e.preventDefault();
-    if (!activeBlocked) return;
     setError(null);
     setInfoNotice(null);
-    const current = auth.currentUser;
-    if (!current) {
-      setLocalBlockedAccess(null);
-      onAccessCleared?.();
-      setError('Oturum süresi doldu. Lütfen tekrar giriş yapın.');
-      return;
-    }
-    const cleanCode = normalizeAccessInviteCode(inviteCodeInput);
-    if (cleanCode.length < 6) {
-      setError('Lütfen yöneticinin paylaştığı geçerli davet kodunu girin.');
+    const email = resetEmail.trim();
+    if (!isValidEmailAddress(email)) {
+      setError('Lütfen geçerli bir e-posta adresi girin.');
       return;
     }
 
     setLoading(true);
     try {
-      await redeemAccessInviteCode(current, cleanCode);
-      setInviteCodeInput('');
-      await completeFirebaseSession(
-        current,
-        activeBlocked.username,
-        activeBlocked.displayName,
+      auth.languageCode = 'tr';
+      await sendPasswordResetEmail(auth, email);
+      setInfoNotice(
+        `${email} adresine şifre sıfırlama bağlantısı gönderildi. Gelen kutunuzu ve spam klasörünü kontrol edin.`,
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Davet kodu doğrulanamadı.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleRecheckAccess = async () => {
-    if (!activeBlocked) return;
-    setError(null);
-    setInfoNotice(null);
-    const current = auth.currentUser;
-    if (!current) {
-      setLocalBlockedAccess(null);
-      onAccessCleared?.();
-      setError('Oturum süresi doldu. Lütfen tekrar giriş yapın.');
-      return;
-    }
-    setLoading(true);
-    try {
-      const ok = await completeFirebaseSession(
-        current,
-        activeBlocked.username,
-        activeBlocked.displayName,
-      );
-      if (!ok) {
-        setError(
-          'E-postanız henüz yöneticinin izin listesinde görünmüyor. Yöneticiden eklemesini isteyin veya davet kodu kullanın.',
-        );
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code)
+          : '';
+      if (code === 'auth/user-not-found') {
+        setError('Bu e-posta adresiyle kayıtlı bir hesap bulunamadı.');
+      } else {
+        const mapped = mapFirebaseAuthError(err);
+        setError(mapped.message);
       }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erişim kontrolü yapılamadı.');
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div className="min-h-screen w-full bg-[#0C0D10] text-zinc-100 flex items-center justify-center p-4 sm:p-8">
-      <div className="w-full max-w-5xl grid grid-cols-1 lg:grid-cols-12 rounded-3xl border border-white/10 bg-[#14161B] overflow-hidden shadow-2xl">
-        {/* Left brand showcase */}
-        <div className="lg:col-span-6 p-8 sm:p-10 bg-[#111317] border-b lg:border-b-0 lg:border-r border-white/10 flex flex-col justify-between gap-8">
-          <div className="space-y-7">
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <img
-                  src="/src/assets/images/server_community_emblem_1796558130787.jpg"
-                  alt="Kora amblemi"
-                  referrerPolicy="no-referrer"
-                  className="w-11 h-11 rounded-2xl object-cover border border-[#E8A33D]/35"
-                />
-                <div>
-                  <h1 className="font-display text-xl font-bold tracking-tight text-white">Kora</h1>
-                  <p className="text-xs text-zinc-400">Ses Odaları · Direkt Mesajlar · Medya Akışı</p>
-                </div>
-              </div>
-              <PWAInstallButton />
-            </div>
+    <div className="relative min-h-screen w-full overflow-hidden bg-[#070A12] text-zinc-100 flex items-center justify-center p-4 sm:p-8">
+      {/* Vibrant colorful atmospheric animated backdrop */}
+      <div aria-hidden="true" className="pointer-events-none fixed inset-0 overflow-hidden">
+        <motion.div
+          animate={{ scale: [1, 1.08, 1], x: [0, 18, 0], y: [0, -14, 0] }}
+          transition={{ duration: 12, repeat: Infinity, ease: 'easeInOut' }}
+          className="absolute -top-32 -left-24 h-[34rem] w-[34rem] rounded-full bg-gradient-to-br from-amber-500/35 via-orange-500/20 to-rose-500/25 blur-3xl"
+        />
+        <motion.div
+          animate={{ scale: [1, 1.1, 1], x: [0, -20, 0], y: [0, 16, 0] }}
+          transition={{ duration: 14, repeat: Infinity, ease: 'easeInOut' }}
+          className="absolute -top-24 -right-24 h-[32rem] w-[32rem] rounded-full bg-gradient-to-bl from-violet-500/35 via-fuchsia-500/20 to-indigo-600/25 blur-3xl"
+        />
+        <motion.div
+          animate={{ scale: [1, 1.07, 1], y: [0, -18, 0] }}
+          transition={{ duration: 10, repeat: Infinity, ease: 'easeInOut' }}
+          className="absolute -bottom-32 left-1/4 h-[32rem] w-[32rem] rounded-full bg-gradient-to-tr from-emerald-500/30 via-teal-400/20 to-cyan-500/25 blur-3xl"
+        />
+        <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_40%,rgba(56,189,248,0.12),transparent_60%)]" />
+      </div>
 
-            <div className="space-y-3">
-              <h2 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-white leading-tight [text-wrap:balance]">
-                Ekipler ve topluluklar için özgün iletişim stüdyosu.
-              </h2>
-              <p className="text-sm sm:text-base text-zinc-300 leading-relaxed max-w-md">
-                Boyut sınırı olmadan dosya ve video paylaşın, canlı ses odalarında buluşun ve tüm
-                medyayı tek akışta inceleyin.
-              </p>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 pt-6 border-t border-white/10">
-            <div className="flex items-start gap-3">
-              <UploadCloud className="w-5 h-5 text-[#E8A33D] shrink-0 mt-0.5" />
-              <div>
-                <p className="text-sm font-medium text-white">Sınırsız Dosya</p>
-                <p className="text-xs text-zinc-400 mt-0.5">
-                  Parçalı akış ile her boyutta arşiv ve belge yükleyin.
-                </p>
-              </div>
-            </div>
-            <div className="flex items-start gap-3">
-              <Film className="w-5 h-5 text-[#E8A33D] shrink-0 mt-0.5" />
-              <div>
-                <p className="text-sm font-medium text-white">Akıcı Medya</p>
-                <p className="text-xs text-zinc-400 mt-0.5">
-                  Anında sarılabilen video oynatıcısı ve galeri görünümü.
-                </p>
-              </div>
-            </div>
-            <div className="flex items-start gap-3">
-              <ShieldCheck className="w-5 h-5 text-[#2EC486] shrink-0 mt-0.5" />
-              <div>
-                <p className="text-sm font-medium text-white">Özel Davetli Erişim</p>
-                <p className="text-xs text-zinc-400 mt-0.5">
-                  Yalnızca yöneticinin onayladığı arkadaşlar ve davet kodlu üyeler girebilir.
-                </p>
-              </div>
-            </div>
-            <div className="flex items-start gap-3">
-              <Users className="w-5 h-5 text-[#E8A33D] shrink-0 mt-0.5" />
-              <div>
-                <p className="text-sm font-medium text-white">Ses ve Odalar</p>
-                <p className="text-xs text-zinc-400 mt-0.5">
-                  Özel sunucular kurun, canlı ses odalarına katılın.
-                </p>
-              </div>
-            </div>
-          </div>
+      <motion.div
+        initial={{ opacity: 0, y: 18, scale: 0.98 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        transition={{ duration: 0.35, ease: 'easeOut' }}
+        className="relative z-10 w-full max-w-md rounded-3xl border border-white/15 bg-[#10141F]/80 backdrop-blur-2xl p-7 sm:p-9 shadow-[0_32px_90px_-16px_rgba(0,0,0,0.8)]"
+      >
+        <div className="flex items-center justify-center gap-3 mb-7">
+          <motion.img
+            whileHover={{ rotate: -4, scale: 1.05 }}
+            src="/src/assets/images/server_community_emblem_1796558130787.jpg"
+            alt="Kora amblemi"
+            referrerPolicy="no-referrer"
+            className="w-11 h-11 rounded-2xl object-cover border border-[#E8A33D]/45 shadow-lg shadow-[#E8A33D]/15"
+          />
+          <h1 className="font-display text-2xl font-bold tracking-tight text-white">Kora</h1>
         </div>
 
-        {/* Right auth form, verification screen, or invite-only gate */}
-        <div className="lg:col-span-6 p-8 sm:p-10 flex flex-col justify-center bg-[#17191F]">
-          {activeBlocked ? (
-            <div className="space-y-5" data-testid="invite-only-gate">
-              <div className="w-12 h-12 rounded-2xl bg-[#E8A33D]/15 border border-[#E8A33D]/35 flex items-center justify-center">
-                <Lock className="w-6 h-6 text-[#E8A33D]" />
-              </div>
-
+        <AnimatePresence mode="wait">
+          {stage === 'welcome' ? (
+            <motion.div
+              key="welcome"
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -8 }}
+              transition={{ duration: 0.2 }}
+              className="pt-1"
+              data-testid="auth-welcome"
+            >
+              <motion.button
+                type="button"
+                whileHover={{ scale: 1.02, y: -1 }}
+                whileTap={{ scale: 0.97 }}
+                onClick={() => {
+                  setError(null);
+                  setInfoNotice(null);
+                  setMode('login');
+                  setStage('auth');
+                }}
+                className="w-full py-3.5 px-6 rounded-2xl bg-gradient-to-r from-[#E8A33D] via-[#F4BA58] to-[#E98A3A] hover:brightness-105 text-sm font-bold text-[#0C0D10] flex items-center justify-center gap-2 shadow-lg shadow-[#E8A33D]/25 transition-all whitespace-nowrap cursor-pointer"
+              >
+                <Sparkles className="w-4 h-4" />
+                <span>Başla</span>
+                <ArrowRight className="w-4 h-4" />
+              </motion.button>
+            </motion.div>
+          ) : stage === 'forgot' ? (
+            <motion.div
+              key="forgot"
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -8 }}
+              transition={{ duration: 0.2 }}
+              className="space-y-5"
+              data-testid="forgot-password-panel"
+            >
               <div className="space-y-2">
-                <h2 className="font-display text-2xl font-bold text-white">
-                  Özel Erişim Gerekli
-                </h2>
-                <p className="text-sm text-zinc-300 leading-relaxed">
-                  Bu Kora Sohbet alanı yalnızca yöneticinin onayladığı arkadaşlar için açıktır.{' '}
-                  <span className="font-semibold text-white">{activeBlocked.email}</span> adresi şu
-                  anda izin listesinde görünmüyor.
+                <h2 className="font-display text-2xl font-bold text-white">Şifremi Unuttum</h2>
+                <p className="text-sm text-zinc-400 leading-relaxed">
+                  Hesabınıza bağlı e-posta adresini girin, şifre sıfırlama bağlantısı gönderelim.
                 </p>
               </div>
 
-              <form onSubmit={handleRedeemInvite} className="space-y-3">
+              <form onSubmit={handlePasswordReset} noValidate className="space-y-4">
                 <div>
                   <label
-                    htmlFor="access-invite-code"
+                    htmlFor="reset-email"
                     className="block text-xs font-medium text-zinc-300 mb-1.5"
                   >
-                    Özel Davet Kodunuz Varsa Girin
+                    E-posta Adresi
                   </label>
-                  <div className="relative">
-                    <KeyRound className="w-4 h-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    <input
-                      id="access-invite-code"
-                      type="text"
-                      value={inviteCodeInput}
-                      onChange={(e) => setInviteCodeInput(e.target.value.toUpperCase())}
-                      placeholder="Örn: KORA-8X9M2P4Q"
-                      className="w-full pl-10 pr-3.5 py-2.5 rounded-xl bg-[#0C0D10] border border-white/10 text-sm font-mono text-white placeholder:text-zinc-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E8A33D]"
-                    />
-                  </div>
+                  <input
+                    id="reset-email"
+                    name="resetEmail"
+                    type="email"
+                    autoComplete="email"
+                    value={resetEmail}
+                    onChange={(e) => setResetEmail(e.target.value)}
+                    placeholder="ornek@gmail.com"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#0C0D10] border border-white/10 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E8A33D]"
+                  />
                 </div>
+
+                {infoNotice && (
+                  <div
+                    role="status"
+                    className="px-3.5 py-2.5 rounded-xl bg-[#2EC486]/15 border border-[#2EC486]/30 text-xs text-emerald-200 flex items-start gap-2"
+                  >
+                    <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-[#2EC486]" />
+                    <span>{infoNotice}</span>
+                  </div>
+                )}
 
                 {error && (
                   <div
@@ -518,153 +343,95 @@ export function AuthScreen({
                   </div>
                 )}
 
-                <button
+                <motion.button
                   type="submit"
                   disabled={loading}
-                  className="w-full py-2.5 px-4 rounded-xl bg-[#E8A33D] hover:bg-[#F2B452] disabled:opacity-60 text-sm font-semibold text-[#0C0D10] flex items-center justify-center gap-2 transition-colors"
+                  whileHover={{ scale: 1.01 }}
+                  whileTap={{ scale: 0.97 }}
+                  className="w-full py-2.5 px-4 rounded-xl bg-[#E8A33D] hover:bg-[#F2B452] disabled:opacity-60 text-sm font-semibold text-[#0C0D10] flex items-center justify-center gap-2 transition-colors whitespace-nowrap cursor-pointer"
                 >
-                  <span>{loading ? 'Doğrulanıyor...' : 'Davet Kodunu Onayla ve Gir'}</span>
+                  <span>{loading ? 'Gönderiliyor...' : 'Sıfırlama Bağlantısı Gönder'}</span>
                   <ArrowRight className="w-4 h-4" />
-                </button>
+                </motion.button>
               </form>
 
-              <div className="space-y-2 pt-1">
-                <button
-                  type="button"
-                  onClick={() => void handleRecheckAccess()}
-                  disabled={loading}
-                  className="w-full py-2.5 px-4 rounded-xl bg-[#20232B] hover:bg-[#292D37] disabled:opacity-55 border border-white/10 text-sm font-medium text-zinc-200 flex items-center justify-center gap-2 transition-colors"
-                >
-                  <RefreshCw className="w-4 h-4" />
-                  <span>İznimi Yeniden Kontrol Et</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await signOut(auth).catch(() => {});
-                    setLocalBlockedAccess(null);
-                    onAccessCleared?.();
-                    setError(null);
-                    setInfoNotice(null);
-                  }}
-                  disabled={loading}
-                  className="w-full py-2 px-3 rounded-xl text-xs text-zinc-400 hover:text-zinc-200 flex items-center justify-center gap-1.5 transition-colors"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                  <span>Farklı bir hesapla giriş yap</span>
-                </button>
-              </div>
-            </div>
-          ) : pendingVerification ? (
-            <div className="space-y-5" data-testid="email-verification-pending">
-              <div className="w-12 h-12 rounded-2xl bg-[#E8A33D]/15 border border-[#E8A33D]/35 flex items-center justify-center">
-                <MailCheck className="w-6 h-6 text-[#E8A33D]" />
-              </div>
-
-              <div className="space-y-2">
-                <h2 className="font-display text-2xl font-bold text-white">
-                  E-postanızı Doğrulayın
-                </h2>
-                <p className="text-sm text-zinc-300 leading-relaxed">
-                  <span className="font-semibold text-white">{pendingVerification.email}</span>{' '}
-                  adresine doğrulama bağlantısı gönderildi. Gelen kutunuzu (ve gerekirse Spam
-                  klasörünü) kontrol edip bağlantıya tıkladıktan sonra devam edin.
-                </p>
-              </div>
-
-              {infoNotice && (
-                <div className="px-3.5 py-2.5 rounded-xl bg-[#2EC486]/15 border border-[#2EC486]/30 text-xs text-emerald-200 flex items-start gap-2">
-                  <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-[#2EC486]" />
-                  <span>{infoNotice}</span>
-                </div>
-              )}
-
-              {error && (
-                <div
-                  role="alert"
-                  className="px-3.5 py-2.5 rounded-xl bg-rose-500/15 border border-rose-500/30 text-xs text-rose-200"
-                >
-                  {error}
-                </div>
-              )}
-
-              <div className="space-y-2.5 pt-1">
-                <button
-                  type="button"
-                  onClick={handleCheckVerified}
-                  disabled={loading}
-                  className="w-full py-2.5 px-4 rounded-xl bg-[#E8A33D] hover:bg-[#F2B452] disabled:opacity-60 text-sm font-semibold text-[#0C0D10] flex items-center justify-center gap-2 transition-colors"
-                >
-                  <span>{loading ? 'Kontrol ediliyor...' : 'Doğruladım, Devam Et'}</span>
-                  <ArrowRight className="w-4 h-4" />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleResendVerification}
-                  disabled={loading || resendCooldown > 0}
-                  className="w-full py-2.5 px-4 rounded-xl bg-[#20232B] hover:bg-[#292D37] disabled:opacity-55 border border-white/10 text-sm font-medium text-zinc-200 flex items-center justify-center gap-2 transition-colors"
-                >
-                  <RefreshCw className="w-4 h-4" />
-                  <span>
-                    {resendCooldown > 0
-                      ? `Tekrar Gönder (${resendCooldown}s)`
-                      : pendingVerification.initialEmailSent
-                        ? 'Doğrulama E-postasını Tekrar Gönder'
-                        : 'Doğrulama E-postası Gönder'}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await signOut(auth).catch(() => {});
-                    setPendingVerification(null);
-                    setError(null);
-                    setInfoNotice(null);
-                  }}
-                  disabled={loading}
-                  className="w-full py-2 px-3 rounded-xl text-xs text-zinc-400 hover:text-zinc-200 flex items-center justify-center gap-1.5 transition-colors"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                  <span>Farklı bir hesapla giriş yap</span>
-                </button>
-              </div>
-            </div>
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.97 }}
+                onClick={() => {
+                  setError(null);
+                  setInfoNotice(null);
+                  setMode('login');
+                  setStage('auth');
+                }}
+                className="w-full py-2 px-3 rounded-xl text-xs text-zinc-400 hover:text-zinc-200 flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Giriş Yap ekranına dön</span>
+              </motion.button>
+            </motion.div>
           ) : (
-            <>
-              <div className="flex items-center gap-1 p-1 bg-[#0C0D10] rounded-xl border border-white/10 mb-6">
-                <button
+            <motion.div
+              key="auth"
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -8 }}
+              transition={{ duration: 0.2 }}
+              className="space-y-5"
+              data-testid="auth-form-panel"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <motion.button
                   type="button"
+                  whileTap={{ scale: 0.96 }}
                   onClick={() => {
-                    setMode('register');
                     setError(null);
+                    setInfoNotice(null);
                     setShowConsoleHelp(false);
+                    setStage('welcome');
                   }}
-                  className={`flex-1 py-2 px-3 text-sm font-semibold rounded-lg transition-colors whitespace-nowrap ${
-                    mode === 'register'
-                      ? 'bg-[#E8A33D] text-[#0C0D10]'
-                      : 'text-zinc-400 hover:text-zinc-200'
-                  }`}
+                  className="text-xs text-zinc-400 hover:text-zinc-200 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
                 >
-                  Hesap Oluştur
-                </button>
-                <button
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Geri</span>
+                </motion.button>
+              </div>
+
+              <div className="flex items-center gap-1 p-1 bg-[#0C0D10] rounded-xl border border-white/10">
+                <motion.button
                   type="button"
+                  whileTap={{ scale: 0.97 }}
                   onClick={() => {
                     setMode('login');
                     setError(null);
+                    setInfoNotice(null);
                     setShowConsoleHelp(false);
                   }}
-                  className={`flex-1 py-2 px-3 text-sm font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                  className={`flex-1 py-2 px-3 text-sm font-semibold rounded-lg transition-all whitespace-nowrap cursor-pointer ${
                     mode === 'login'
-                      ? 'bg-[#E8A33D] text-[#0C0D10]'
+                      ? 'bg-[#E8A33D] text-[#0C0D10] shadow-sm'
                       : 'text-zinc-400 hover:text-zinc-200'
                   }`}
                 >
                   Giriş Yap
-                </button>
+                </motion.button>
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.97 }}
+                  onClick={() => {
+                    setMode('register');
+                    setError(null);
+                    setInfoNotice(null);
+                    setShowConsoleHelp(false);
+                  }}
+                  className={`flex-1 py-2 px-3 text-sm font-semibold rounded-lg transition-all whitespace-nowrap cursor-pointer ${
+                    mode === 'register'
+                      ? 'bg-[#E8A33D] text-[#0C0D10] shadow-sm'
+                      : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  Hesap Oluştur
+                </motion.button>
               </div>
 
               <form onSubmit={handleSubmit} noValidate className="space-y-3.5">
@@ -685,7 +452,11 @@ export function AuthScreen({
                 </div>
 
                 {mode === 'register' && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <motion.div
+                    initial={{ opacity: 0, height: 0 }}
+                    animate={{ opacity: 1, height: 'auto' }}
+                    className="grid grid-cols-1 sm:grid-cols-2 gap-3"
+                  >
                     <div>
                       <label
                         htmlFor="auth-username"
@@ -722,13 +493,30 @@ export function AuthScreen({
                         className="w-full px-3.5 py-2.5 rounded-xl bg-[#0C0D10] border border-white/10 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E8A33D]"
                       />
                     </div>
-                  </div>
+                  </motion.div>
                 )}
 
                 <div>
-                  <label htmlFor="auth-password" className="block text-xs font-medium text-zinc-300 mb-1.5">
-                    Şifre
-                  </label>
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <label htmlFor="auth-password" className="block text-xs font-medium text-zinc-300">
+                      Şifre
+                    </label>
+                    {mode === 'login' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setError(null);
+                          setInfoNotice(null);
+                          setShowConsoleHelp(false);
+                          setResetEmail(identifierOrEmail.trim());
+                          setStage('forgot');
+                        }}
+                        className="text-xs font-medium text-[#E8A33D] hover:text-[#F2B452] transition-colors whitespace-nowrap active:scale-[0.97]"
+                      >
+                        Şifremi Unuttum
+                      </button>
+                    )}
+                  </div>
                   <input
                     id="auth-password"
                     name="password"
@@ -756,61 +544,41 @@ export function AuthScreen({
                   </div>
                 )}
 
-                <button
+                <motion.button
                   type="submit"
                   disabled={loading}
-                  className="w-full py-2.5 px-4 rounded-xl bg-[#E8A33D] hover:bg-[#F2B452] disabled:opacity-60 text-sm font-semibold text-[#0C0D10] flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
+                  whileHover={{ scale: 1.015, y: -1 }}
+                  whileTap={{ scale: 0.97 }}
+                  className="w-full py-2.5 px-4 rounded-xl bg-[#E8A33D] hover:bg-[#F2B452] disabled:opacity-60 text-sm font-semibold text-[#0C0D10] flex items-center justify-center gap-2 transition-colors whitespace-nowrap shadow-md shadow-[#E8A33D]/20 cursor-pointer"
                 >
                   <span>
                     {loading
                       ? 'İşleniyor...'
-                      : mode === 'register'
-                        ? 'Kayıt Ol ve Doğrulama Gönder'
-                        : 'Giriş Yap'}
+                      : mode === 'login'
+                        ? 'Giriş Yap'
+                        : 'Hesap Oluştur'}
                   </span>
                   <ArrowRight className="w-4 h-4" />
-                </button>
+                </motion.button>
               </form>
 
-              <div className="mt-5 pt-5 border-t border-white/10 space-y-2.5">
-                <button
+              <div className="pt-4 border-t border-white/10">
+                <motion.button
                   type="button"
                   onClick={handleGoogleSignIn}
                   disabled={loading}
-                  className="w-full py-2.5 px-4 rounded-xl bg-white text-zinc-900 hover:bg-zinc-100 disabled:opacity-60 text-sm font-semibold flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
+                  whileHover={{ scale: 1.01, y: -1 }}
+                  whileTap={{ scale: 0.97 }}
+                  className="w-full py-2.5 px-4 rounded-xl bg-white text-zinc-900 hover:bg-zinc-100 disabled:opacity-60 text-sm font-semibold flex items-center justify-center gap-2 transition-colors whitespace-nowrap cursor-pointer"
                 >
                   <MessageSquareText className="w-4 h-4 text-[#C67C18]" />
-                  <span>Google ile Devam Et (Anında Doğrulama)</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleDownloadExe}
-                  disabled={downloadingExe}
-                  className="w-full py-2.5 px-4 rounded-xl bg-[#20232B] hover:bg-[#292D37] disabled:opacity-60 border border-white/10 text-sm font-medium text-zinc-100 flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
-                >
-                  <Download className="w-4 h-4 text-[#E8A33D]" />
-                  <span>
-                    {downloadingExe
-                      ? 'Kurulum Dosyası İndiriliyor...'
-                      : 'Windows Kurulum Sihirbazı (.exe İndir · 244 KB)'}
-                  </span>
-                </button>
-
-                {downloadExeError && (
-                  <p role="alert" className="text-[11px] text-rose-300 text-center">
-                    {downloadExeError}
-                  </p>
-                )}
-
-                <p className="text-[11px] text-zinc-400 text-center">
-                  Tüm mesajlar, sunucular ve profiller bulut üzerinde gerçek zamanlı olarak saklanır.
-                </p>
+                  <span>Google ile Devam Et</span>
+                </motion.button>
               </div>
-            </>
+            </motion.div>
           )}
-        </div>
-      </div>
+        </AnimatePresence>
+      </motion.div>
     </div>
   );
 }

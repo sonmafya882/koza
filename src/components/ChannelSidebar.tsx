@@ -18,9 +18,11 @@ import {
   Search,
   Settings,
   Share2,
+  Shield,
   UserPlus,
   Users,
 } from 'lucide-react';
+import { motion } from 'motion/react';
 import type { ActiveVoiceChannelInfo } from '../hooks/useVoiceChat';
 import type {
   Channel,
@@ -72,7 +74,10 @@ interface ChannelSidebarProps {
   onToggleVoiceDeafen: () => void;
   onSelectDmThread: (dmThreadId: string) => void;
   onStartDmWithUser: (userId: string) => void;
+  onStartDmByUsername?: (username: string) => Promise<void> | void;
   onOpenCreateChannel: (defaultType?: ChannelType) => void;
+  onOpenRolesModal?: () => void;
+  onOpenQuickProfile?: () => void;
   onOpenSettingsModal: (tab?: SettingsTabId) => void;
 }
 
@@ -112,10 +117,15 @@ export function ChannelSidebar({
   onToggleVoiceDeafen,
   onSelectDmThread,
   onStartDmWithUser,
+  onStartDmByUsername,
   onOpenCreateChannel,
+  onOpenRolesModal,
+  onOpenQuickProfile,
   onOpenSettingsModal,
 }: ChannelSidebarProps) {
   const [userFilter, setUserFilter] = useState('');
+  const [lookupBusy, setLookupBusy] = useState(false);
+  const [lookupError, setLookupError] = useState<string | null>(null);
   const [communityCatOpen, setCommunityCatOpen] = useState(true);
   const [textCatOpen, setTextCatOpen] = useState(true);
   const [mediaCatOpen, setMediaCatOpen] = useState(true);
@@ -184,7 +194,7 @@ export function ChannelSidebar({
         key={ch.id}
         type="button"
         onClick={() => onSelectChannel(ch)}
-        className={`group relative w-full px-2.5 py-2 rounded-xl flex items-center gap-2.5 text-sm transition-colors text-left ${
+        className={`group relative w-full px-2.5 py-2 rounded-xl flex items-center gap-2.5 text-sm transition-all duration-150 active:scale-[0.98] text-left ${
           active
             ? 'bg-[#E8A33D]/14 text-[#F8D082] font-semibold'
             : 'text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-100'
@@ -294,16 +304,34 @@ export function ChannelSidebar({
           <h2 className="font-display text-sm font-bold text-white truncate flex-1">
             {activeServer.name}
           </h2>
-          <button
-            type="button"
-            onClick={onOpenInviteModal}
-            aria-label="Sunucuya davet et"
-            title={`Davet Et (${activeServer.inviteCode})`}
-            className="px-2.5 py-1 rounded-lg bg-[#E8A33D]/15 hover:bg-[#E8A33D]/25 border border-[#E8A33D]/35 text-[11px] font-semibold text-[#F8D082] flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
-          >
-            <Share2 className="w-3 h-3" />
-            <span>Davet Et</span>
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {onOpenRolesModal && (
+              <motion.button
+                type="button"
+                whileHover={{ scale: 1.03 }}
+                whileTap={{ scale: 0.95 }}
+                onClick={onOpenRolesModal}
+                aria-label="Sunucu rolleri"
+                title="Roller ve Yetkiler"
+                className="px-2 py-1 rounded-lg bg-[#1C2029] hover:bg-[#252A36] border border-white/10 text-[11px] font-semibold text-zinc-200 flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Shield className="w-3 h-3 text-[#2EC486]" />
+                <span>Roller</span>
+              </motion.button>
+            )}
+            <motion.button
+              type="button"
+              whileHover={{ scale: 1.03 }}
+              whileTap={{ scale: 0.95 }}
+              onClick={onOpenInviteModal}
+              aria-label="Sunucuya davet et"
+              title={`Davet Et (${activeServer.inviteCode})`}
+              className="px-2.5 py-1 rounded-lg bg-[#E8A33D]/15 hover:bg-[#E8A33D]/25 border border-[#E8A33D]/35 text-[11px] font-semibold text-[#F8D082] flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Share2 className="w-3 h-3" />
+              <span>Davet Et</span>
+            </motion.button>
+          </div>
         </div>
       ) : (
         <div className="px-3.5 py-2.5 border-b border-white/[0.07] flex items-center justify-between gap-2 shrink-0 bg-[#13151A]">
@@ -615,12 +643,43 @@ export function ChannelSidebar({
 
             <div>
               <div className="px-1.5 mb-1.5 text-xs font-medium text-zinc-400">
-                Tüm Kullanıcılar
+                Sunucu Üyeleri
               </div>
               {otherUsers.length === 0 ? (
-                <p className="px-2 text-xs text-zinc-500">
-                  Henüz başka kullanıcı görünmüyor.
-                </p>
+                <div className="px-2 space-y-2">
+                  <p className="text-xs text-zinc-500">
+                    {userFilter.trim()
+                      ? 'Sunucu üyelerinde eşleşme bulunamadı.'
+                      : 'Ortak sunucularda henüz başka üye yok.'}
+                  </p>
+                  {onStartDmByUsername && userFilter.trim().replace(/^@/, '').length >= 3 && (
+                    <button
+                      type="button"
+                      disabled={lookupBusy}
+                      onClick={async () => {
+                        const handle = userFilter.trim().replace(/^@/, '');
+                        setLookupError(null);
+                        setLookupBusy(true);
+                        try {
+                          await onStartDmByUsername(handle);
+                          setUserFilter('');
+                        } catch (err) {
+                          setLookupError(
+                            err instanceof Error ? err.message : 'Kullanıcı bulunamadı.',
+                          );
+                        } finally {
+                          setLookupBusy(false);
+                        }
+                      }}
+                      className="w-full px-2.5 py-1.5 rounded-xl bg-[#1D212A] hover:bg-[#272C38] border border-white/10 text-[11px] font-semibold text-[#F8D082] transition-all active:scale-[0.97]"
+                    >
+                      {lookupBusy
+                        ? 'Aranıyor...'
+                        : `@${userFilter.trim().replace(/^@/, '')} ile sohbet başlat`}
+                    </button>
+                  )}
+                  {lookupError && <p className="text-[11px] text-rose-400">{lookupError}</p>}
+                </div>
               ) : (
                 <div className="space-y-0.5">
                   {otherUsers.map((u) => (
@@ -628,7 +687,7 @@ export function ChannelSidebar({
                       key={u.id}
                       type="button"
                       onClick={() => onStartDmWithUser(u.id)}
-                      className="w-full px-2.5 py-1.5 rounded-xl flex items-center gap-2.5 text-left text-zinc-300 hover:bg-white/[0.04] hover:text-white transition-colors"
+                      className="w-full px-2.5 py-1.5 rounded-xl flex items-center gap-2.5 text-left text-zinc-300 hover:bg-white/[0.04] hover:text-white transition-all active:scale-[0.98]"
                     >
                       <Avatar
                         name={u.displayName}
@@ -726,13 +785,18 @@ export function ChannelSidebar({
         </div>
       )}
 
-      {/* Bottom current user strip — Logout intentionally inside Settings */}
+      {/* Bottom current user strip — opens top quick profile drawer; Gear opens full-screen settings */}
       <div className="p-2.5 bg-[#101216] border-t border-white/[0.07] flex items-center justify-between gap-2 shrink-0">
-        <button
+        <motion.button
           type="button"
-          onClick={() => onOpenSettingsModal('profile')}
-          aria-label="Profil ayarlarını aç"
-          className="flex items-center gap-2.5 min-w-0 flex-1 p-1 rounded-xl hover:bg-white/[0.05] text-left transition-colors"
+          whileHover={{ scale: 1.01 }}
+          whileTap={{ scale: 0.97 }}
+          onClick={() =>
+            onOpenQuickProfile ? onOpenQuickProfile() : onOpenSettingsModal('profile')
+          }
+          aria-label="Hızlı profil ayarlarını aç"
+          data-testid="sidebar-profile-trigger"
+          className="flex items-center gap-2.5 min-w-0 flex-1 p-1 rounded-xl hover:bg-white/[0.06] text-left transition-colors cursor-pointer"
         >
           <Avatar
             name={currentUser.displayName}
@@ -750,29 +814,33 @@ export function ChannelSidebar({
               {currentUser.customStatus ? currentUser.customStatus : `@${currentUser.username}`}
             </div>
           </div>
-        </button>
+        </motion.button>
 
         <div className="flex items-center gap-1 shrink-0">
-          {isAdminEmail(currentUser.email, Boolean(currentUser.emailVerified ?? true)) && (
-            <button
+          {isAdminEmail(currentUser.email, Boolean(currentUser.emailVerified)) && (
+            <motion.button
               type="button"
+              whileTap={{ scale: 0.92 }}
               onClick={() => onOpenSettingsModal('access')}
               aria-label="Özel Erişim Yönetimi"
               title="Özel Erişim / Arkadaş İzinleri"
-              className="p-2 rounded-lg text-[#2EC486] hover:text-[#7CE5B5] hover:bg-[#2EC486]/15 transition-colors"
+              className="p-2 rounded-lg text-[#2EC486] hover:text-[#7CE5B5] hover:bg-[#2EC486]/15 transition-colors cursor-pointer"
             >
               <Lock className="w-4 h-4" />
-            </button>
+            </motion.button>
           )}
-          <button
+          <motion.button
             type="button"
+            whileHover={{ rotate: 24 }}
+            whileTap={{ scale: 0.92 }}
             onClick={() => onOpenSettingsModal('profile')}
             aria-label="Ayarlar"
-            title="Ayarlar"
-            className="p-2 rounded-lg text-zinc-400 hover:text-white hover:bg-white/[0.07] transition-colors"
+            title="Tam Ekran Ayarlar"
+            data-testid="sidebar-settings-trigger"
+            className="p-2 rounded-lg text-zinc-400 hover:text-white hover:bg-white/[0.07] transition-colors cursor-pointer"
           >
             <Settings className="w-4 h-4" />
-          </button>
+          </motion.button>
         </div>
       </div>
 

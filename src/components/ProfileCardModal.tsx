@@ -1,10 +1,13 @@
 import { Check, MessageSquare, Settings, UserCheck, UserPlus, X } from 'lucide-react';
-import type { FriendRelation, UserProfile } from '../types/chat';
+import { motion } from 'motion/react';
+import type { FriendRelation, ServerRole, UserProfile } from '../types/chat';
 import { useResolvedFileUrl } from '../utils/blobCache';
+import { resolveMemberRoles } from '../utils/chatLogic';
 import { Avatar } from './Avatar';
 
 interface ProfileCardModalProps {
   profile: UserProfile | null;
+  serverRoles?: ServerRole[];
   currentUserId: string;
   friends: FriendRelation[];
   onClose: () => void;
@@ -23,6 +26,7 @@ const PRESENCE_LABEL: Record<string, string> = {
 
 export function ProfileCardModal({
   profile,
+  serverRoles = [],
   currentUserId,
   friends,
   onClose,
@@ -37,6 +41,7 @@ export function ProfileCardModal({
 
   const isSelf = profile.id === currentUserId;
   const relation = friends.find((f) => f.peer.id === profile.id) ?? null;
+  const memberRoles = resolveMemberRoles(profile.roleIds, serverRoles);
 
   const bannerColor = profile.bannerColor || '#1F2430';
   const accentColor = profile.accentColor || '#E8A33D';
@@ -55,7 +60,12 @@ export function ProfileCardModal({
       }}
       className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
     >
-      <div className="w-full max-w-md rounded-2xl bg-[#15171C] border border-white/12 overflow-hidden shadow-2xl">
+      <motion.div
+        initial={{ opacity: 0, scale: 0.95, y: 8 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        transition={{ duration: 0.18 }}
+        className="w-full max-w-md rounded-2xl bg-[#15171C] border border-white/12 overflow-hidden shadow-2xl"
+      >
         {/* Banner */}
         <div
           className="h-28 relative"
@@ -117,33 +127,53 @@ export function ProfileCardModal({
             </p>
           </div>
 
+          {memberRoles.length > 0 && (
+            <div className="mt-3 flex flex-wrap items-center gap-1.5">
+              {memberRoles.map((role) => (
+                <span
+                  key={role.id}
+                  className="px-2 py-0.5 rounded-md bg-[#0E1014] border text-[11px] font-semibold inline-flex items-center gap-1.5"
+                  style={{ borderColor: `${role.color}55`, color: role.color }}
+                >
+                  <span
+                    className="w-2 h-2 rounded-full shrink-0"
+                    style={{ backgroundColor: role.color }}
+                  />
+                  <span>{role.name}</span>
+                </span>
+              ))}
+            </div>
+          )}
+
           {/* Actions */}
           <div className="mt-4 flex flex-wrap items-center gap-2">
             {isSelf ? (
-              <button
+              <motion.button
                 type="button"
+                whileTap={{ scale: 0.96 }}
                 onClick={() => {
                   onClose();
                   onEditOwnProfile();
                 }}
-                className="flex-1 py-2.5 px-4 rounded-xl bg-[#E8A33D] hover:bg-[#F2B452] text-[#0C0D10] text-xs font-bold flex items-center justify-center gap-2 transition-colors"
+                className="flex-1 py-2.5 px-4 rounded-xl bg-[#E8A33D] hover:bg-[#F2B452] text-[#0C0D10] text-xs font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer"
               >
                 <Settings className="w-4 h-4" />
                 <span>Profili Düzenle</span>
-              </button>
+              </motion.button>
             ) : (
               <>
-                <button
+                <motion.button
                   type="button"
+                  whileTap={{ scale: 0.96 }}
                   onClick={() => {
                     onClose();
                     onStartDm(profile.id);
                   }}
-                  className="flex-1 py-2.5 px-4 rounded-xl bg-[#E8A33D] hover:bg-[#F2B452] text-[#0C0D10] text-xs font-bold flex items-center justify-center gap-2 transition-colors"
+                  className="flex-1 py-2.5 px-4 rounded-xl bg-[#E8A33D] hover:bg-[#F2B452] text-[#0C0D10] text-xs font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer"
                 >
                   <MessageSquare className="w-4 h-4" />
                   <span>Mesaj Gönder</span>
-                </button>
+                </motion.button>
 
                 {relation?.status === 'accepted' ? (
                   <div className="px-3.5 py-2.5 rounded-xl bg-[#2EC486]/15 border border-[#2EC486]/30 text-[#7CE5B5] text-xs font-semibold flex items-center gap-1.5">
@@ -151,33 +181,35 @@ export function ProfileCardModal({
                     <span>Arkadaşsınız</span>
                   </div>
                 ) : relation?.direction === 'incoming' ? (
-                  <button
+                  <motion.button
                     type="button"
+                    whileTap={{ scale: 0.96 }}
                     onClick={() => void onAcceptFriend(relation.id)}
-                    className="px-3.5 py-2.5 rounded-xl bg-[#2EC486] hover:bg-[#38D493] text-[#08120E] text-xs font-bold flex items-center gap-1.5 transition-colors"
+                    className="px-3.5 py-2.5 rounded-xl bg-[#2EC486] hover:bg-[#38D493] text-[#08120E] text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
                   >
                     <Check className="w-4 h-4" />
                     <span>İsteği Kabul Et</span>
-                  </button>
+                  </motion.button>
                 ) : relation?.direction === 'outgoing' ? (
                   <div className="px-3.5 py-2.5 rounded-xl bg-[#1D2028] border border-white/10 text-zinc-300 text-xs font-medium">
                     İstek Gönderildi
                   </div>
                 ) : (
-                  <button
+                  <motion.button
                     type="button"
+                    whileTap={{ scale: 0.96 }}
                     onClick={() => void onSendFriendRequest(profile.id)}
-                    className="px-3.5 py-2.5 rounded-xl bg-[#1D2028] hover:bg-[#272B36] border border-white/10 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors"
+                    className="px-3.5 py-2.5 rounded-xl bg-[#1D2028] hover:bg-[#272B36] border border-white/10 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
                   >
                     <UserPlus className="w-4 h-4 text-[#2EC486]" />
                     <span>Arkadaş Ekle</span>
-                  </button>
+                  </motion.button>
                 )}
               </>
             )}
           </div>
         </div>
-      </div>
+      </motion.div>
     </div>
   );
 }

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Check, Copy, Link2, Send, Users, X } from 'lucide-react';
+import { motion } from 'motion/react';
 import type { DmThread, FriendRelation, ServerSummary } from '../types/chat';
 import { Avatar } from './Avatar';
 
@@ -114,7 +115,12 @@ export function InviteModal({
       aria-label={`${server.name} Sunucusuna Davet Et`}
       className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
     >
-      <div className="w-full max-w-md rounded-2xl bg-[#15171C] border border-white/10 p-5 shadow-2xl space-y-5">
+      <motion.div
+        initial={{ opacity: 0, scale: 0.96, y: 8 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        transition={{ duration: 0.18 }}
+        className="w-full max-w-md rounded-2xl bg-[#15171C] border border-white/10 p-5 shadow-2xl space-y-5"
+      >
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <div
@@ -284,7 +290,7 @@ export function InviteModal({
 
           {error && <p className="text-xs text-rose-400">{error}</p>}
         </div>
-      </div>
+      </motion.div>
     </div>
   );
 }

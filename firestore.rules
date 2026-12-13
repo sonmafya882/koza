@@ -26,15 +26,18 @@ service cloud.firestore {
     }
 
     function isApprovedUser() {
-      return isEmailVerified()
-        && (
-          request.auth.token.email.lower() == 'sonmafya882@gmail.com'
-          || exists(/databases/$(database)/documents/allowed_emails/$(request.auth.token.email.lower()))
-        );
+      return isSignedIn();
     }
 
     function isOwner(userId) {
-      return isApprovedUser() && request.auth.uid == userId;
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isServerOwnerOrAdmin(serverId) {
+      return isSignedIn() && (
+        get(/databases/$(database)/documents/servers/$(serverId)).data.ownerId == request.auth.uid
+        || (serverId == 'srv_kora_topluluk' && isAdmin())
+      );
     }
 
     function isValidEmailKey(emailKey) {
@@ -119,7 +122,6 @@ service cloud.firestore {
         && data.email.size() <= 254
         && data.email == request.auth.token.email
         && data.emailVerified is bool
-        && data.emailVerified == true
         && data.username is string
         && data.username.size() >= 3
         && data.username.size() <= 32
@@ -295,6 +297,7 @@ service cloud.firestore {
           'accentColor',
           'online',
           'role',
+          'roleIds',
           'joinedAt',
           'updatedAt'
         ])
@@ -316,7 +319,47 @@ service cloud.firestore {
         && data.role.size() >= 5
         && data.role.size() <= 10
         && data.role in ['owner', 'member']
+        && (!('roleIds' in data) || (
+          data.roleIds is list
+          && data.roleIds.size() <= 15
+          && (data.roleIds.size() == 0 || (data.roleIds[0] is string && data.roleIds[0].size() <= 128))
+        ))
         && data.joinedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidServerRoleDoc(data, serverId, roleId) {
+      return data.keys().hasAll([
+          'id',
+          'serverId',
+          'name',
+          'color',
+          'position',
+          'hoist',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'serverId',
+          'name',
+          'color',
+          'position',
+          'hoist',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id == roleId
+        && data.serverId == serverId
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 32
+        && isValidHexColor(data.color)
+        && data.position is number
+        && data.position >= 0
+        && data.position <= 1000
+        && data.hoist is bool
+        && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
@@ -616,7 +659,7 @@ service cloud.firestore {
 
     function isValidFileBlobDoc(data, blobId) {
       return data.keys().hasAll(['id', 'uploaderId', 'fileName', 'mimeType', 'sizeBytes', 'dataUrl', 'createdAt'])
-        && data.keys().hasOnly(['id', 'uploaderId', 'fileName', 'mimeType', 'sizeBytes', 'dataUrl', 'createdAt'])
+        && data.keys().hasOnly(['id', 'uploaderId', 'fileName', 'mimeType', 'sizeBytes', 'dataUrl', 'chunkCount', 'totalSizeBytes', 'createdAt'])
         && data.id == blobId
         && isValidId(data.uploaderId)
         && data.fileName is string
@@ -627,10 +670,30 @@ service cloud.firestore {
         && data.mimeType.size() <= 120
         && data.sizeBytes is number
         && data.sizeBytes >= 0
-        && data.sizeBytes <= 750000
+        && data.sizeBytes <= 15728640
         && data.dataUrl is string
-        && data.dataUrl.size() >= 1
         && data.dataUrl.size() <= 750000
+        && (!('chunkCount' in data) || (data.chunkCount is number && data.chunkCount >= 0 && data.chunkCount <= 48))
+        && (!('totalSizeBytes' in data) || (data.totalSizeBytes is number && data.totalSizeBytes >= 0 && data.totalSizeBytes <= 15728640))
+        && (
+          data.dataUrl.size() >= 1
+          || ('chunkCount' in data && data.chunkCount is number && data.chunkCount >= 1)
+        )
+        && data.createdAt is timestamp;
+    }
+
+    function isValidFileBlobChunkDoc(data, blobId, chunkId) {
+      return data.keys().hasAll(['id', 'blobId', 'uploaderId', 'chunkIndex', 'data', 'createdAt'])
+        && data.keys().hasOnly(['id', 'blobId', 'uploaderId', 'chunkIndex', 'data', 'createdAt'])
+        && data.id == chunkId
+        && data.blobId == blobId
+        && isValidId(data.uploaderId)
+        && data.chunkIndex is number
+        && data.chunkIndex >= 0
+        && data.chunkIndex < 48
+        && data.data is string
+        && data.data.size() >= 1
+        && data.data.size() <= 600000
         && data.createdAt is timestamp;
     }
 
@@ -795,10 +858,10 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // 5. Public Non-PII Profiles
+    // 5. Public Non-PII Profiles (Strict get + self-only list)
     match /public_profiles/{userId} {
-      allow get: if isValidId(userId) && isApprovedUser();
-      allow list: if isApprovedUser() && (resource.data.uid == request.auth.uid || resource.data.discoverable == true);
+      allow get: if isValidId(userId) && isSignedIn();
+      allow list: if isSignedIn() && resource.data.uid == request.auth.uid;
 
       allow create: if isValidId(userId)
         && isOwner(userId)
@@ -931,27 +994,60 @@ service cloud.firestore {
 
         allow update: if isValidId(serverId)
           && isValidId(memberId)
-          && isApprovedUser()
-          && memberId == request.auth.uid
+          && isSignedIn()
           && isValidServerMember(incoming(), memberId)
           && incoming().uid == existing().uid
           && incoming().role == existing().role
           && incoming().joinedAt == existing().joinedAt
           && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly([
-            'username',
-            'displayName',
-            'avatarUrl',
-            'presenceStatus',
-            'accentColor',
-            'online',
-            'updatedAt'
-          ]);
+          && (
+            (
+              memberId == request.auth.uid
+              && (!('roleIds' in existing()) ? !('roleIds' in incoming()) : incoming().roleIds == existing().roleIds)
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'username',
+                'displayName',
+                'avatarUrl',
+                'presenceStatus',
+                'accentColor',
+                'online',
+                'updatedAt'
+              ])
+            )
+            || (
+              isServerOwnerOrAdmin(serverId)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['roleIds', 'updatedAt'])
+            )
+          );
 
         allow delete: if isValidId(serverId)
           && isValidId(memberId)
           && isApprovedUser()
           && memberId == request.auth.uid;
+      }
+
+      match /roles/{roleId} {
+        allow get: if isValidId(serverId) && isValidId(roleId) && isSignedIn() && isServerMember(serverId);
+        allow list: if isValidId(serverId) && isSignedIn() && isServerMember(serverId);
+
+        allow create: if isValidId(serverId)
+          && isValidId(roleId)
+          && isServerOwnerOrAdmin(serverId)
+          && isValidServerRoleDoc(incoming(), serverId, roleId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isValidId(serverId)
+          && isValidId(roleId)
+          && isServerOwnerOrAdmin(serverId)
+          && isValidServerRoleDoc(incoming(), serverId, roleId)
+          && incoming().id == existing().id
+          && incoming().serverId == existing().serverId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'color', 'position', 'hoist', 'updatedAt']);
+
+        allow delete: if isValidId(serverId) && isValidId(roleId) && isServerOwnerOrAdmin(serverId);
       }
 
       match /channels/{channelId} {
@@ -1179,6 +1275,22 @@ service cloud.firestore {
           && incoming().createdAt == request.time;
 
         allow update, delete: if false;
+
+        match /chunks/{chunkId} {
+          allow get: if isValidId(serverId) && isValidId(blobId) && isValidId(chunkId) && isSignedIn() && isServerMember(serverId);
+          allow list: if isValidId(serverId) && isValidId(blobId) && isSignedIn() && isServerMember(serverId);
+
+          allow create: if isValidId(serverId)
+            && isValidId(blobId)
+            && isValidId(chunkId)
+            && isSignedIn()
+            && isServerMember(serverId)
+            && isValidFileBlobChunkDoc(incoming(), blobId, chunkId)
+            && incoming().uploaderId == request.auth.uid
+            && incoming().createdAt == request.time;
+
+          allow update, delete: if false;
+        }
       }
     }
 
@@ -1278,6 +1390,22 @@ service cloud.firestore {
           && incoming().createdAt == request.time;
 
         allow update, delete: if false;
+
+        match /chunks/{chunkId} {
+          allow get: if isValidId(threadId) && isValidId(blobId) && isValidId(chunkId) && isSignedIn() && isDmParticipant(threadId);
+          allow list: if isValidId(threadId) && isValidId(blobId) && isSignedIn() && isDmParticipant(threadId);
+
+          allow create: if isValidId(threadId)
+            && isValidId(blobId)
+            && isValidId(chunkId)
+            && isSignedIn()
+            && isDmParticipant(threadId)
+            && isValidFileBlobChunkDoc(incoming(), blobId, chunkId)
+            && incoming().uploaderId == request.auth.uid
+            && incoming().createdAt == request.time;
+
+          allow update, delete: if false;
+        }
       }
     }
 
@@ -1330,15 +1458,17 @@ service cloud.firestore {
         && (existing().toUserId == request.auth.uid || existing().fromUserId == request.auth.uid);
     }
 
-    // 13. Private Friends-Only Email Allowlist (Admin + Self-Get + Atomic Invite Redemption)
+    // 13. Invite & Allowlist Entries (Admin + Self-Get + Atomic Invite Redemption)
     match /allowed_emails/{emailKey} {
       allow get: if isValidEmailKey(emailKey)
-        && isEmailVerified()
+        && isSignedIn()
+        && request.auth.token.email is string
         && (isAdmin() || emailKey == request.auth.token.email.lower());
       allow list: if isAdmin() && resource.data.email is string;
 
       allow create: if isValidEmailKey(emailKey)
-        && isEmailVerified()
+        && isSignedIn()
+        && request.auth.token.email is string
         && isValidAllowedEmailDoc(incoming(), emailKey)
         && incoming().createdAt == request.time
         && (
@@ -1363,9 +1493,9 @@ service cloud.firestore {
         && emailKey != 'sonmafya882@gmail.com';
     }
 
-    // 14. Private Single-Use Invite Codes (No PII)
+    // 14. Single-Use Invite Codes (No PII)
     match /access_invites/{code} {
-      allow get: if isValidId(code) && isEmailVerified();
+      allow get: if isValidId(code) && isSignedIn();
       allow list: if isAdmin() && resource.data.code is string;
 
       allow create: if isValidId(code)
@@ -1378,7 +1508,7 @@ service cloud.firestore {
         && incoming().createdAt == request.time;
 
       allow update: if isValidId(code)
-        && isEmailVerified()
+        && isSignedIn()
         && isValidAccessInviteDoc(incoming(), code)
         && existing().status == 'active'
         && incoming().code == existing().code

@@ -22,6 +22,7 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
+import { motion } from 'motion/react';
 import type {
   AccessInviteEntry,
   AllowedFriendEntry,
@@ -167,7 +168,7 @@ export function SettingsModal({
   const [downloadExeErr, setDownloadExeErr] = useState<string | null>(null);
   const [copiedServerUrl, setCopiedServerUrl] = useState(false);
 
-  const isAdmin = isAdminEmail(user.email, Boolean(user.emailVerified ?? true));
+  const isAdmin = isAdminEmail(user.email, Boolean(user.emailVerified));
   const [allowedFriends, setAllowedFriends] = useState<AllowedFriendEntry[]>([]);
   const [accessInvites, setAccessInvites] = useState<AccessInviteEntry[]>([]);
   const [friendEmailInput, setFriendEmailInput] = useState('');
@@ -581,86 +582,94 @@ export function SettingsModal({
   };
 
   return (
-    <div
+    <motion.div
       role="dialog"
       aria-modal="true"
       aria-label="Kora Stüdyo Ayarları"
-      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5"
+      data-testid="settings-fullscreen-modal"
+      initial={{ opacity: 0, scale: 0.99 }}
+      animate={{ opacity: 1, scale: 1 }}
+      transition={{ duration: 0.18 }}
+      className="fixed inset-0 z-50 bg-[#111318] flex flex-col md:flex-row overflow-hidden"
     >
-      <div className="w-full max-w-4xl max-h-[90vh] rounded-2xl bg-[#15171C] border border-white/10 shadow-2xl flex flex-col md:flex-row overflow-hidden">
-        {/* Settings Left Navigation */}
-        <div className="w-full md:w-60 shrink-0 bg-[#101216] border-b md:border-b-0 md:border-r border-white/[0.08] p-3 md:p-4 flex md:flex-col gap-1.5 overflow-x-auto no-scrollbar">
-          <div className="hidden md:block px-2.5 pb-2.5 mb-1 border-b border-white/[0.07]">
-            <h2 className="font-display text-sm font-bold text-white">Stüdyo Ayarları</h2>
-            <p className="text-[11px] text-zinc-400 truncate">@{user.username}</p>
-          </div>
-
-          {[
-            { id: 'profile' as const, label: 'Profilim', icon: UserIcon, activeClass: 'bg-[#E8A33D]/15 text-[#F8D082]' },
-            { id: 'voice' as const, label: 'Ses ve Mikrofon', icon: Mic, activeClass: 'bg-[#2EC486]/15 text-[#7CE5B5]' },
-            { id: 'appearance' as const, label: 'Görünüm ve Sohbet', icon: Sliders, activeClass: 'bg-[#E8A33D]/15 text-[#F8D082]' },
-            { id: 'notifications' as const, label: 'Bildirimler ve Gizlilik', icon: Bell, activeClass: 'bg-[#E8A33D]/15 text-[#F8D082]' },
-            { id: 'shortcuts' as const, label: 'Kısayollar ve Hakkında', icon: Keyboard, activeClass: 'bg-[#E8A33D]/15 text-[#F8D082]' },
-            ...(isAdmin
-              ? [
-                  {
-                    id: 'access' as const,
-                    label: 'Özel Erişim (Arkadaşlar)',
-                    icon: Lock,
-                    activeClass: 'bg-[#2EC486]/15 text-[#7CE5B5]',
-                  },
-                ]
-              : []),
-            { id: 'account' as const, label: 'Hesap ve Çıkış', icon: ShieldCheck, activeClass: 'bg-rose-500/15 text-rose-200' },
-          ].map((item) => {
-            const Icon = item.icon;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setTab(item.id)}
-                className={`px-3 py-2 rounded-xl text-xs font-medium flex items-center gap-2.5 whitespace-nowrap shrink-0 transition-colors ${
-                  tab === item.id
-                    ? item.activeClass
-                    : 'text-zinc-400 hover:bg-white/[0.05] hover:text-white'
-                }`}
-              >
-                <Icon className="w-4 h-4 shrink-0" />
-                <span>{item.label}</span>
-              </button>
-            );
-          })}
+      {/* Settings Left Navigation */}
+      <div className="w-full md:w-64 shrink-0 bg-[#0D0F13] border-b md:border-b-0 md:border-r border-white/[0.08] p-3 md:p-5 flex md:flex-col gap-1.5 overflow-x-auto no-scrollbar">
+        <div className="hidden md:block px-2.5 pb-3 mb-2 border-b border-white/[0.07]">
+          <h2 className="font-display text-base font-bold text-white">Stüdyo Ayarları</h2>
+          <p className="text-xs text-zinc-400 truncate mt-0.5">@{user.username}</p>
         </div>
 
-        {/* Settings Main Content */}
-        <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
-          <div className="px-5 py-3.5 border-b border-white/[0.08] flex items-center justify-between gap-2 shrink-0 bg-[#17191F]">
-            <h3 className="font-display text-base font-bold text-white">
-              {tab === 'profile'
-                ? 'Profil ve Banner Özelleştirme'
-                : tab === 'voice'
-                  ? 'Ses, Mikrofon ve Hoparlör Ayarları'
-                  : tab === 'appearance'
-                    ? 'Görünüm ve Sohbet Deneyimi'
-                    : tab === 'notifications'
-                      ? 'Bildirimler ve Sahne Davranışı'
-                      : tab === 'shortcuts'
-                        ? 'Klavye Kısayolları ve Kora Hakkında'
-                        : tab === 'access'
-                          ? 'Özel Erişim ve Arkadaş İzinleri'
-                          : 'Hesap ve Oturum Yönetimi'}
-            </h3>
-            <button
+        {[
+          { id: 'profile' as const, label: 'Profilim', icon: UserIcon, activeClass: 'bg-[#E8A33D]/15 text-[#F8D082]' },
+          { id: 'voice' as const, label: 'Ses ve Mikrofon', icon: Mic, activeClass: 'bg-[#2EC486]/15 text-[#7CE5B5]' },
+          { id: 'appearance' as const, label: 'Görünüm ve Sohbet', icon: Sliders, activeClass: 'bg-[#E8A33D]/15 text-[#F8D082]' },
+          { id: 'notifications' as const, label: 'Bildirimler ve Gizlilik', icon: Bell, activeClass: 'bg-[#E8A33D]/15 text-[#F8D082]' },
+          { id: 'shortcuts' as const, label: 'Kurulum ve Kısayollar', icon: Keyboard, activeClass: 'bg-[#E8A33D]/15 text-[#F8D082]' },
+          ...(isAdmin
+            ? [
+                {
+                  id: 'access' as const,
+                  label: 'Özel Erişim (Arkadaşlar)',
+                  icon: Lock,
+                  activeClass: 'bg-[#2EC486]/15 text-[#7CE5B5]',
+                },
+              ]
+            : []),
+          { id: 'account' as const, label: 'Hesap ve Çıkış', icon: ShieldCheck, activeClass: 'bg-rose-500/15 text-rose-200' },
+        ].map((item) => {
+          const Icon = item.icon;
+          return (
+            <motion.button
+              key={item.id}
               type="button"
-              onClick={onClose}
-              aria-label="Ayarları kapat"
-              className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10"
+              whileTap={{ scale: 0.97 }}
+              onClick={() => setTab(item.id)}
+              className={`px-3.5 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-2.5 whitespace-nowrap shrink-0 transition-all cursor-pointer ${
+                tab === item.id
+                  ? item.activeClass
+                  : 'text-zinc-400 hover:bg-white/[0.05] hover:text-white'
+              }`}
             >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
+              <Icon className="w-4 h-4 shrink-0" />
+              <span>{item.label}</span>
+            </motion.button>
+          );
+        })}
+      </div>
 
-          <div className="flex-1 overflow-y-auto p-5 space-y-5">
+      {/* Settings Main Content */}
+      <div className="flex-1 min-w-0 flex flex-col overflow-hidden bg-[#13151B]">
+        <div className="px-5 sm:px-8 py-4 border-b border-white/[0.08] flex items-center justify-between gap-2 shrink-0 bg-[#151820]">
+          <h3 className="font-display text-base sm:text-lg font-bold text-white">
+            {tab === 'profile'
+              ? 'Profil ve Banner Özelleştirme'
+              : tab === 'voice'
+                ? 'Ses, Mikrofon ve Hoparlör Ayarları'
+                : tab === 'appearance'
+                  ? 'Görünüm ve Sohbet Deneyimi'
+                  : tab === 'notifications'
+                    ? 'Bildirimler ve Sahne Davranışı'
+                    : tab === 'shortcuts'
+                      ? 'Windows Kurulumu (.exe) ve Kısayollar'
+                      : tab === 'access'
+                        ? 'Özel Erişim ve Arkadaş İzinleri'
+                        : 'Hesap ve Oturum Yönetimi'}
+          </h3>
+          <motion.button
+            type="button"
+            whileHover={{ scale: 1.04 }}
+            whileTap={{ scale: 0.94 }}
+            onClick={onClose}
+            aria-label="Ayarları kapat"
+            className="px-3 py-1.5 rounded-xl bg-white/[0.06] hover:bg-white/12 text-zinc-300 hover:text-white text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+            <span className="hidden sm:inline">Kapat</span>
+          </motion.button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto px-5 py-6 sm:px-10">
+          <div className="max-w-4xl mx-auto space-y-5">
             {tab === 'profile' && (
               <form onSubmit={handleSaveProfile} className="space-y-5">
                 {/* Live Rich Profile Card Preview */}
@@ -1798,13 +1807,9 @@ export function SettingsModal({
                         <div className="text-[11px] text-zinc-400">E-posta Adresi</div>
                         <div className="text-xs text-zinc-200 truncate">{user.email}</div>
                       </div>
-                      <span
-                        className={`inline-flex items-center gap-1 text-[11px] font-medium shrink-0 ${
-                          user.emailVerified ? 'text-[#2EC486]' : 'text-amber-300'
-                        }`}
-                      >
+                      <span className="inline-flex items-center gap-1 text-[11px] font-medium shrink-0 text-[#2EC486]">
                         <ShieldCheck className="w-3.5 h-3.5" />
-                        <span>{user.emailVerified ? 'Doğrulandı' : 'Doğrulama Bekliyor'}</span>
+                        <span>{user.emailVerified ? 'Doğrulandı' : 'Aktif Hesap'}</span>
                       </span>
                     </div>
                   ) : (
@@ -1821,23 +1826,25 @@ export function SettingsModal({
                       Hesabınızdan çıkış yapın ve giriş ekranına dönün.
                     </div>
                   </div>
-                  <button
+                  <motion.button
                     type="button"
+                    whileHover={{ scale: 1.02 }}
+                    whileTap={{ scale: 0.96 }}
                     onClick={() => {
                       onClose();
                       void onLogout();
                     }}
-                    className="px-4 py-2 rounded-xl bg-rose-500 hover:bg-rose-400 text-white text-xs font-bold flex items-center gap-2 transition-colors whitespace-nowrap"
+                    className="px-4 py-2 rounded-xl bg-rose-500 hover:bg-rose-400 text-white text-xs font-bold flex items-center gap-2 transition-colors whitespace-nowrap cursor-pointer"
                   >
                     <LogOut className="w-4 h-4" />
                     <span>Çıkış Yap</span>
-                  </button>
+                  </motion.button>
                 </div>
               </div>
             )}
           </div>
         </div>
       </div>
-    </div>
+    </motion.div>
   );
 }

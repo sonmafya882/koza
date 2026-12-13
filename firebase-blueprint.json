@@ -342,6 +342,10 @@
           "type": "string",
           "enum": ["owner", "member"]
         },
+        "roleIds": {
+          "type": "array",
+          "description": "Assigned custom role IDs for this member inside the server."
+        },
         "joinedAt": {
           "type": "string",
           "format": "date-time"
@@ -362,6 +366,51 @@
         "joinedAt",
         "updatedAt"
       ]
+    },
+    "ServerRoleDoc": {
+      "title": "ServerRoleDoc",
+      "description": "Custom colored role inside a server.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "serverId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "color": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "position": {
+          "type": "number"
+        },
+        "hoist": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "serverId", "name", "color", "position", "hoist", "createdAt", "updatedAt"]
     },
     "ChannelDoc": {
       "title": "ChannelDoc",
@@ -857,9 +906,15 @@
         "sizeBytes": {
           "type": "number"
         },
+        "totalSizeBytes": {
+          "type": "number"
+        },
+        "chunkCount": {
+          "type": "number"
+        },
         "dataUrl": {
           "type": "string",
-          "minLength": 1,
+          "minLength": 0,
           "maxLength": 750000
         },
         "createdAt": {
@@ -868,6 +923,44 @@
         }
       },
       "required": ["id", "uploaderId", "fileName", "mimeType", "sizeBytes", "dataUrl", "createdAt"]
+    },
+    "FileBlobChunkDoc": {
+      "title": "FileBlobChunkDoc",
+      "description": "Ordered base64 chunk of a multi-part file blob stored in Firestore.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "blobId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uploaderId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "chunkIndex": {
+          "type": "number"
+        },
+        "data": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 600000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "blobId", "uploaderId", "chunkIndex", "data", "createdAt"]
     },
     "DmThreadDoc": {
       "title": "DmThreadDoc",
@@ -1076,6 +1169,10 @@
       "schema": { "$ref": "#/entities/ServerMember" },
       "description": "Server membership master gate."
     },
+    "/servers/{serverId}/roles/{roleId}": {
+      "schema": { "$ref": "#/entities/ServerRoleDoc" },
+      "description": "Custom roles inside a server."
+    },
     "/servers/{serverId}/channels/{channelId}": {
       "schema": { "$ref": "#/entities/ChannelDoc" },
       "description": "Server channels."
@@ -1112,6 +1209,10 @@
       "schema": { "$ref": "#/entities/FileBlobDoc" },
       "description": "Scoped attachments uploaded to a server."
     },
+    "/servers/{serverId}/file_blobs/{blobId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/FileBlobChunkDoc" },
+      "description": "Chunked payload parts for large server attachments."
+    },
     "/dm_threads/{threadId}": {
       "schema": { "$ref": "#/entities/DmThreadDoc" },
       "description": "Direct message threads."
@@ -1127,6 +1228,10 @@
     "/dm_threads/{threadId}/file_blobs/{blobId}": {
       "schema": { "$ref": "#/entities/FileBlobDoc" },
       "description": "Scoped attachments uploaded in a DM thread."
+    },
+    "/dm_threads/{threadId}/file_blobs/{blobId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/FileBlobChunkDoc" },
+      "description": "Chunked payload parts for large DM attachments."
     },
     "/friendships/{relationId}": {
       "schema": { "$ref": "#/entities/FriendshipDoc" },

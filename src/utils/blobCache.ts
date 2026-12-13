@@ -1,13 +1,24 @@
 import { useEffect, useState } from 'react';
-import { doc, getDoc } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, orderBy, query } from 'firebase/firestore';
 import { firestoreDb, handleFirestoreError, OperationType } from '../firebase';
-import { parseKoraBlobUri } from './chatLogic';
+import { joinChunkStrings, parseKoraBlobUri } from './chatLogic';
 
 const blobUrlCache = new Map<string, string>();
 const inFlightRequests = new Map<string, Promise<string>>();
 
-export function cacheResolvedBlobUrl(koraUri: string, dataUrl: string): void {
-  blobUrlCache.set(koraUri, dataUrl);
+export function cacheResolvedBlobUrl(koraUri: string, resolvedUrl: string): void {
+  blobUrlCache.set(koraUri, resolvedUrl);
+}
+
+async function dataUrlToOptimizedSrc(dataUrl: string): Promise<string> {
+  if (!dataUrl || dataUrl.length <= 120_000) return dataUrl;
+  try {
+    const res = await fetch(dataUrl);
+    const blob = await res.blob();
+    return URL.createObjectURL(blob);
+  } catch {
+    return dataUrl;
+  }
 }
 
 export async function resolveKoraBlobUrl(rawUrl: string): Promise<string> {
@@ -30,11 +41,40 @@ export async function resolveKoraBlobUrl(rawUrl: string): Promise<string> {
         doc(firestoreDb, collectionRoot, parsed.scopeId, 'file_blobs', parsed.blobId),
       );
       if (!snap.exists()) return '';
-      const dataUrl = typeof snap.data()?.dataUrl === 'string' ? snap.data().dataUrl : '';
-      if (dataUrl) {
-        blobUrlCache.set(rawUrl, dataUrl);
+      const docData = snap.data();
+      let fullDataUrl = typeof docData?.dataUrl === 'string' ? docData.dataUrl : '';
+      const chunkCount = typeof docData?.chunkCount === 'number' ? docData.chunkCount : 0;
+
+      if (!fullDataUrl && chunkCount > 0) {
+        const chunksSnap = await getDocs(
+          query(
+            collection(
+              firestoreDb,
+              collectionRoot,
+              parsed.scopeId,
+              'file_blobs',
+              parsed.blobId,
+              'chunks',
+            ),
+            orderBy('chunkIndex', 'asc'),
+          ),
+        );
+        const parts = chunksSnap.docs.map((c) => {
+          const cd = c.data();
+          return {
+            chunkIndex: typeof cd.chunkIndex === 'number' ? cd.chunkIndex : 0,
+            data: typeof cd.data === 'string' ? cd.data : '',
+          };
+        });
+        fullDataUrl = joinChunkStrings(parts);
       }
-      return dataUrl;
+
+      if (!fullDataUrl) return '';
+      const resolvedSrc = await dataUrlToOptimizedSrc(fullDataUrl);
+      if (resolvedSrc) {
+        blobUrlCache.set(rawUrl, resolvedSrc);
+      }
+      return resolvedSrc;
     } catch (error) {
       handleFirestoreError(error, OperationType.GET, docPath);
     } finally {

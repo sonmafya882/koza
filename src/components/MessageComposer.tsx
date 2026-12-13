@@ -269,9 +269,9 @@ export function MessageComposer({
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            aria-label="Dosya veya video yükle (boyut sınırı yok)"
-            title="Dosya veya video yükle (boyut sınırı yok)"
-            className="p-2 rounded-xl text-zinc-300 hover:text-[#F5C56B] hover:bg-white/[0.06] transition-colors shrink-0"
+            aria-label="Dosya, görsel veya video yükle (15 MB'a kadar)"
+            title="Dosya, görsel veya video yükle (15 MB'a kadar)"
+            className="p-2 rounded-xl text-zinc-300 hover:text-[#F5C56B] hover:bg-white/[0.06] transition-all active:scale-90 shrink-0"
           >
             <Paperclip className="w-5 h-5" />
           </button>
@@ -299,7 +299,7 @@ export function MessageComposer({
             aria-label="GIF seç"
             aria-expanded={showGif}
             title="GIF gönder"
-            className={`px-2 py-1.5 rounded-xl text-xs font-bold tracking-wide border transition-colors shrink-0 ${
+            className={`px-2 py-1.5 rounded-xl text-xs font-bold tracking-wide border transition-all active:scale-95 shrink-0 ${
               showGif
                 ? 'bg-[#E8A33D]/20 border-[#E8A33D]/50 text-[#F8D082]'
                 : 'bg-[#1D2028] border-white/10 text-zinc-300 hover:text-[#F5C56B] hover:border-[#E8A33D]/40'
@@ -317,7 +317,7 @@ export function MessageComposer({
             aria-label="Emoji seç"
             aria-expanded={showEmoji}
             title="Emoji seç"
-            className={`p-2 rounded-xl transition-colors shrink-0 ${
+            className={`p-2 rounded-xl transition-all active:scale-90 shrink-0 ${
               showEmoji
                 ? 'bg-[#E8A33D]/15 text-[#F5C56B]'
                 : 'text-zinc-400 hover:text-[#F5C56B] hover:bg-white/[0.06]'
@@ -331,7 +331,7 @@ export function MessageComposer({
             onClick={handleSubmit}
             disabled={!canSend}
             aria-label="Mesajı gönder"
-            className="px-3.5 py-2 rounded-xl bg-[#E8A33D] hover:bg-[#F2B452] disabled:opacity-40 disabled:hover:bg-[#E8A33D] text-[#0C0D10] text-sm font-semibold flex items-center gap-1.5 transition-colors shrink-0 whitespace-nowrap"
+            className="px-3.5 py-2 rounded-xl bg-[#E8A33D] hover:bg-[#F2B452] disabled:opacity-40 disabled:hover:bg-[#E8A33D] text-[#0C0D10] text-sm font-semibold flex items-center gap-1.5 transition-all active:scale-95 shrink-0 whitespace-nowrap"
           >
             <Send className="w-4 h-4" />
             <span className="hidden sm:inline">Gönder</span>

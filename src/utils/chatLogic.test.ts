@@ -376,4 +376,63 @@ test('access control helpers normalize emails, enforce verified admin check, and
   assert.equal(/^KORA-[A-Z2-9]{8}$/.test(code), true);
 });
 
+test('chunk helpers split and reassemble multi-chunk payloads accurately', async () => {
+  const { splitStringIntoChunks, joinChunkStrings, MAX_CHUNKED_UPLOAD_BYTES } = await import('./chatLogic');
+  assert.equal(MAX_CHUNKED_UPLOAD_BYTES, 15 * 1024 * 1024);
 
+  const sample = 'ABCDEFGHIJKLMN';
+  const chunks = splitStringIntoChunks(sample, 4);
+  assert.deepEqual(chunks, ['ABCD', 'EFGH', 'IJKL', 'MN']);
+
+  const shuffled = [
+    { chunkIndex: 2, data: chunks[2] },
+    { chunkIndex: 0, data: chunks[0] },
+    { chunkIndex: 3, data: chunks[3] },
+    { chunkIndex: 1, data: chunks[1] },
+  ];
+  assert.equal(joinChunkStrings(shuffled), sample);
+  assert.deepEqual(splitStringIntoChunks('', 4), []);
+});
+
+test('server role and co-member helpers normalize, sort, and isolate server members', async () => {
+  const {
+    normalizeRoleIds,
+    sortServerRoles,
+    resolveMemberRoles,
+    mergeServerCoMembers,
+  } = await import('./chatLogic');
+
+  assert.deepEqual(
+    normalizeRoleIds(['rol_1', 'rol_1', 'invalid id!', 'rol_2']),
+    ['rol_1', 'rol_2'],
+  );
+
+  const roles = [
+    { id: 'r_vip', name: 'VIP', position: 10, createdAt: 100 },
+    { id: 'r_mod', name: 'Moderatör', position: 30, createdAt: 50 },
+    { id: 'r_admin', name: 'Yönetici', position: 50, createdAt: 10 },
+  ];
+  assert.deepEqual(
+    sortServerRoles(roles).map((r) => r.id),
+    ['r_admin', 'r_mod', 'r_vip'],
+  );
+  assert.deepEqual(
+    resolveMemberRoles(['r_vip', 'r_admin'], roles).map((r) => r.id),
+    ['r_admin', 'r_vip'],
+  );
+
+  const coMembers = mergeServerCoMembers('me', {
+    srv_1: [
+      { id: 'me', displayName: 'Ben' },
+      { id: 'u2', displayName: 'Zeynep' },
+    ],
+    srv_2: [
+      { id: 'u2', displayName: 'Zeynep' },
+      { id: 'u1', displayName: 'Ahmet' },
+    ],
+  });
+  assert.deepEqual(
+    coMembers.map((m) => m.id),
+    ['u1', 'u2'],
+  );
+});

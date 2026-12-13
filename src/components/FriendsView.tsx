@@ -160,7 +160,7 @@ export function FriendsView({
                 setTab(item.id);
                 setStatusMsg(null);
               }}
-              className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-all active:scale-[0.96] ${
                 tab === item.id
                   ? item.id === 'add'
                     ? 'bg-[#2EC486] text-[#08120E]'
@@ -205,7 +205,7 @@ export function FriendsView({
                   <button
                     type="submit"
                     disabled={submitting}
-                    className="px-5 py-2.5 rounded-xl bg-[#2EC486] hover:bg-[#38D493] disabled:opacity-50 text-[#08120E] text-xs font-bold flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
+                    className="px-5 py-2.5 rounded-xl bg-[#2EC486] hover:bg-[#38D493] disabled:opacity-50 text-[#08120E] text-xs font-bold flex items-center justify-center gap-2 whitespace-nowrap shrink-0 transition-all active:scale-[0.96]"
                   >
                     <UserPlus className="w-4 h-4" />
                     <span>İstek Gönder</span>
@@ -224,7 +224,7 @@ export function FriendsView({
 
               {suggestions.length > 0 && (
                 <div className="space-y-2.5">
-                  <h4 className="text-xs font-semibold text-zinc-400">Topluluktaki Üyeler</h4>
+                  <h4 className="text-xs font-semibold text-zinc-400">Sunuculardaki Kişiler</h4>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     {suggestions.slice(0, 12).map((u) => (
                       <div

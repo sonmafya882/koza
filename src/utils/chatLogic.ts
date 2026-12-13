@@ -706,4 +706,74 @@ export function generateAccessInviteCode(prefix = 'KORA'): string {
   return `${cleanPrefix}-${suffix}`;
 }
 
+export const INLINE_BLOB_MAX_CHARS = 700_000;
+export const BLOB_CHUNK_CHAR_SIZE = 500_000;
+export const MAX_CHUNKED_UPLOAD_BYTES = 15 * 1024 * 1024; // 15 MB
 
+export function splitStringIntoChunks(raw: string, chunkSize = BLOB_CHUNK_CHAR_SIZE): string[] {
+  if (!raw) return [];
+  const safeSize = Math.max(1, Math.floor(chunkSize));
+  const chunks: string[] = [];
+  for (let offset = 0; offset < raw.length; offset += safeSize) {
+    chunks.push(raw.slice(offset, offset + safeSize));
+  }
+  return chunks;
+}
+
+export function joinChunkStrings(chunks: Array<{ chunkIndex: number; data: string }>): string {
+  if (chunks.length === 0) return '';
+  return chunks
+    .slice()
+    .sort((a, b) => a.chunkIndex - b.chunkIndex)
+    .map((c) => c.data)
+    .join('');
+}
+
+export function normalizeRoleIds(raw: unknown, maxRoles = 15): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    if (!trimmed || trimmed.length > 128 || !/^[a-zA-Z0-9_-]+$/.test(trimmed)) continue;
+    if (seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    result.push(trimmed);
+    if (result.length >= maxRoles) break;
+  }
+  return result;
+}
+
+export function sortServerRoles<T extends { position: number; createdAt?: number; name: string }>(roles: T[]): T[] {
+  return roles.slice().sort((a, b) => {
+    if (a.position !== b.position) return b.position - a.position;
+    if ((a.createdAt ?? 0) !== (b.createdAt ?? 0)) return (a.createdAt ?? 0) - (b.createdAt ?? 0);
+    return a.name.localeCompare(b.name, 'tr');
+  });
+}
+
+export function resolveMemberRoles<T extends { id: string; position: number; createdAt?: number; name: string }>(
+  roleIds: string[] | undefined,
+  serverRoles: T[],
+): T[] {
+  if (!roleIds || roleIds.length === 0 || serverRoles.length === 0) return [];
+  const allowed = new Set(roleIds);
+  return sortServerRoles(serverRoles.filter((role) => allowed.has(role.id)));
+}
+
+export function mergeServerCoMembers<T extends { id: string; displayName: string }>(
+  selfUserId: string,
+  membersByServer: Record<string, T[]>,
+): T[] {
+  const byId = new Map<string, T>();
+  for (const memberList of Object.values(membersByServer)) {
+    for (const member of memberList) {
+      if (!member.id || member.id === selfUserId) continue;
+      if (!byId.has(member.id)) {
+        byId.set(member.id, member);
+      }
+    }
+  }
+  return Array.from(byId.values()).sort((a, b) => a.displayName.localeCompare(b.displayName, 'tr'));
+}

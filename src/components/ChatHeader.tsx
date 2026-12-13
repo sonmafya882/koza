@@ -85,7 +85,7 @@ export function ChatHeader({
             aria-label="Sunucu ve kanal panelini aç"
             aria-expanded={false}
             title="Sunucu ve kanalları aç (Ctrl+B)"
-            className="p-2 -ml-2 rounded-xl transition-colors shrink-0 text-zinc-300 hover:text-white hover:bg-white/10"
+            className="p-2 -ml-2 rounded-xl transition-all active:scale-90 shrink-0 text-zinc-300 hover:text-white hover:bg-white/10"
           >
             <PanelLeft className="w-4 h-4 sm:w-5 sm:h-5" />
           </button>
@@ -168,7 +168,7 @@ export function ChatHeader({
               role="tab"
               aria-selected={viewMode === 'chat'}
               onClick={() => onChangeViewMode('chat')}
-              className={`px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+              className={`px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all active:scale-95 whitespace-nowrap shrink-0 ${
                 viewMode === 'chat'
                   ? 'bg-[#E8A33D] text-[#0C0D10]'
                   : 'text-zinc-400 hover:text-zinc-100'
@@ -182,7 +182,7 @@ export function ChatHeader({
               role="tab"
               aria-selected={viewMode === 'media'}
               onClick={() => onChangeViewMode('media')}
-              className={`px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+              className={`px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all active:scale-95 whitespace-nowrap shrink-0 ${
                 viewMode === 'media'
                   ? 'bg-[#E8A33D] text-[#0C0D10]'
                   : 'text-zinc-400 hover:text-zinc-100'
@@ -240,7 +240,7 @@ export function ChatHeader({
             aria-label="Üye listesini aç veya kapat"
             aria-pressed={showMemberSidebar}
             title="Üyeler ve Bilgiler"
-            className={`p-2 rounded-xl transition-colors whitespace-nowrap shrink-0 ${
+            className={`p-2 rounded-xl transition-all active:scale-90 whitespace-nowrap shrink-0 ${
               showMemberSidebar
                 ? 'bg-[#21242D] text-[#F5C56B]'
                 : 'text-zinc-400 hover:text-white hover:bg-white/[0.07]'

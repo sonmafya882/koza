@@ -189,7 +189,7 @@ export function FriendsModal({
                 setTab(item.id);
                 setStatusMsg(null);
               }}
-              className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors ${
+              className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all active:scale-[0.96] ${
                 tab === item.id
                   ? item.id === 'add'
                     ? 'bg-[#2EC486] text-[#08120E]'
@@ -226,7 +226,7 @@ export function FriendsModal({
                   <button
                     type="submit"
                     disabled={submitting}
-                    className="px-4 py-2.5 rounded-xl bg-[#2EC486] hover:bg-[#38D493] disabled:opacity-50 text-[#08120E] text-xs font-bold flex items-center gap-1.5 whitespace-nowrap"
+                    className="px-4 py-2.5 rounded-xl bg-[#2EC486] hover:bg-[#38D493] disabled:opacity-50 text-[#08120E] text-xs font-bold flex items-center gap-1.5 whitespace-nowrap transition-all active:scale-[0.96]"
                   >
                     <UserPlus className="w-4 h-4" />
                     <span>İstek Gönder</span>
@@ -245,7 +245,7 @@ export function FriendsModal({
 
               {suggestions.length > 0 && (
                 <div className="space-y-2 pt-2 border-t border-white/[0.07]">
-                  <div className="text-xs font-medium text-zinc-400">Topluluktaki Kişiler</div>
+                  <div className="text-xs font-medium text-zinc-400">Sunuculardaki Kişiler</div>
                   <div className="space-y-1.5">
                     {suggestions.slice(0, 8).map((u) => (
                       <div

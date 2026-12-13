@@ -15,6 +15,7 @@ export interface UserProfile {
   accentColor?: string;
   email?: string | null;
   emailVerified?: boolean;
+  roleIds?: string[];
   online: boolean;
   createdAt: number;
 }
@@ -201,6 +202,16 @@ export interface WebRtcSignalPayload {
   candidate?: RTCIceCandidateInit;
 }
 
+export interface ServerRole {
+  id: string;
+  serverId: string;
+  name: string;
+  color: string;
+  position: number;
+  hoist?: boolean;
+  createdAt: number;
+}
+
 export interface ServerSummary {
   id: string;
   name: string;
@@ -210,6 +221,7 @@ export interface ServerSummary {
   inviteCode: string;
   ownerId: string;
   channels: Channel[];
+  roles?: ServerRole[];
   createdAt: number;
 }
 

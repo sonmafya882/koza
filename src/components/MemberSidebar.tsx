@@ -1,7 +1,7 @@
-import { Download, File as FileIcon, MessageSquare, X } from 'lucide-react';
-import type { Attachment, ChatMessage, DmThread, UserProfile } from '../types/chat';
+import { Download, File as FileIcon, MessageSquare, Shield, X } from 'lucide-react';
+import type { Attachment, ChatMessage, DmThread, ServerRole, UserProfile } from '../types/chat';
 import { useResolvedFileUrl } from '../utils/blobCache';
-import { formatFileSize } from '../utils/chatLogic';
+import { formatFileSize, resolveMemberRoles } from '../utils/chatLogic';
 import { Avatar } from './Avatar';
 
 function MemberSharedFileRow({
@@ -48,6 +48,9 @@ function MemberSharedFileRow({
 interface MemberSidebarProps {
   activeMode: 'dm' | 'server';
   members: UserProfile[];
+  serverRoles?: ServerRole[];
+  canManageRoles?: boolean;
+  onOpenRolesModal?: () => void;
   currentUserId: string;
   dmThread: DmThread | null;
   messages: ChatMessage[];
@@ -61,6 +64,9 @@ interface MemberSidebarProps {
 export function MemberSidebar({
   activeMode,
   members,
+  serverRoles = [],
+  canManageRoles = false,
+  onOpenRolesModal,
   currentUserId,
   dmThread,
   messages,
@@ -198,61 +204,26 @@ export function MemberSidebar({
         </div>
       )}
 
+      {canManageRoles && onOpenRolesModal && (
+        <button
+          type="button"
+          onClick={onOpenRolesModal}
+          className="w-full px-3 py-1.5 rounded-xl bg-[#1A1D25] hover:bg-[#232734] border border-white/10 text-xs font-semibold text-zinc-200 flex items-center justify-center gap-1.5 transition-all active:scale-[0.97]"
+        >
+          <Shield className="w-3.5 h-3.5 text-[#2EC486]" />
+          <span>Rolleri Yönet</span>
+        </button>
+      )}
+
       <div>
         <div className="px-2 mb-2 text-xs font-medium text-zinc-400">
           Çevrimiçi — <span className="font-mono-nums">{onlineMembers.length}</span>
         </div>
         <div className="space-y-1">
-          {onlineMembers.map((member) => (
-            <div
-              key={member.id}
-              className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-xl hover:bg-white/[0.04] group"
-            >
-              <button
-                type="button"
-                onClick={() => onOpenProfile?.(member)}
-                className="flex items-center gap-2.5 min-w-0 flex-1 text-left"
-              >
-                <Avatar
-                  name={member.displayName}
-                  avatarUrl={member.avatarUrl}
-                  size="sm"
-                  online
-                  presenceStatus={member.presenceStatus}
-                  showPresence
-                />
-                <div className="min-w-0">
-                  <div className="text-xs font-medium text-zinc-100 truncate">
-                    {member.displayName}
-                  </div>
-                  <div className="text-[11px] text-zinc-400 truncate">
-                    {member.customStatus ? member.customStatus : `@${member.username}`}
-                  </div>
-                </div>
-              </button>
-              {member.id !== currentUserId && (
-                <button
-                  type="button"
-                  onClick={() => onStartDm(member.id)}
-                  aria-label={`${member.displayName} ile mesajlaş`}
-                  title="Direkt mesaj gönder"
-                  className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 p-1.5 rounded-lg text-zinc-400 hover:text-[#F5C56B] hover:bg-white/10 transition-opacity shrink-0"
-                >
-                  <MessageSquare className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {offlineMembers.length > 0 && (
-        <div>
-          <div className="px-2 mb-2 text-xs font-medium text-zinc-500">
-            Çevrimdışı — <span className="font-mono-nums">{offlineMembers.length}</span>
-          </div>
-          <div className="space-y-1 opacity-75">
-            {offlineMembers.map((member) => (
+          {onlineMembers.map((member) => {
+            const memberRoles = resolveMemberRoles(member.roleIds, serverRoles);
+            const topRole = memberRoles[0] ?? null;
+            return (
               <div
                 key={member.id}
                 className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-xl hover:bg-white/[0.04] group"
@@ -266,15 +237,30 @@ export function MemberSidebar({
                     name={member.displayName}
                     avatarUrl={member.avatarUrl}
                     size="sm"
-                    online={false}
+                    online
                     presenceStatus={member.presenceStatus}
                     showPresence
                   />
                   <div className="min-w-0">
-                    <div className="text-xs font-medium text-zinc-300 truncate">
-                      {member.displayName}
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span
+                        className="text-xs font-medium truncate"
+                        style={{ color: topRole ? topRole.color : '#F4F4F5' }}
+                      >
+                        {member.displayName}
+                      </span>
+                      {topRole && (
+                        <span
+                          className="text-[10px] font-semibold truncate shrink-0 max-w-[78px]"
+                          style={{ color: topRole.color }}
+                        >
+                          · {topRole.name}
+                        </span>
+                      )}
                     </div>
-                    <div className="text-[11px] text-zinc-500 truncate">@{member.username}</div>
+                    <div className="text-[11px] text-zinc-400 truncate">
+                      {member.customStatus ? member.customStatus : `@${member.username}`}
+                    </div>
                   </div>
                 </button>
                 {member.id !== currentUserId && (
@@ -283,13 +269,78 @@ export function MemberSidebar({
                     onClick={() => onStartDm(member.id)}
                     aria-label={`${member.displayName} ile mesajlaş`}
                     title="Direkt mesaj gönder"
-                    className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 p-1.5 rounded-lg text-zinc-400 hover:text-[#F5C56B] hover:bg-white/10 transition-opacity shrink-0"
+                    className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 p-1.5 rounded-lg text-zinc-400 hover:text-[#F5C56B] hover:bg-white/10 transition-all active:scale-90 shrink-0"
                   >
                     <MessageSquare className="w-3.5 h-3.5" />
                   </button>
                 )}
               </div>
-            ))}
+            );
+          })}
+        </div>
+      </div>
+
+      {offlineMembers.length > 0 && (
+        <div>
+          <div className="px-2 mb-2 text-xs font-medium text-zinc-500">
+            Çevrimdışı — <span className="font-mono-nums">{offlineMembers.length}</span>
+          </div>
+          <div className="space-y-1 opacity-75">
+            {offlineMembers.map((member) => {
+              const memberRoles = resolveMemberRoles(member.roleIds, serverRoles);
+              const topRole = memberRoles[0] ?? null;
+              return (
+                <div
+                  key={member.id}
+                  className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-xl hover:bg-white/[0.04] group"
+                >
+                  <button
+                    type="button"
+                    onClick={() => onOpenProfile?.(member)}
+                    className="flex items-center gap-2.5 min-w-0 flex-1 text-left"
+                  >
+                    <Avatar
+                      name={member.displayName}
+                      avatarUrl={member.avatarUrl}
+                      size="sm"
+                      online={false}
+                      presenceStatus={member.presenceStatus}
+                      showPresence
+                    />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span
+                          className="text-xs font-medium truncate"
+                          style={{ color: topRole ? topRole.color : '#D4D4D8' }}
+                        >
+                          {member.displayName}
+                        </span>
+                        {topRole && (
+                          <span
+                            className="text-[10px] font-semibold truncate shrink-0 max-w-[78px]"
+                            style={{ color: topRole.color }}
+                          >
+                            · {topRole.name}
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[11px] text-zinc-500 truncate">@{member.username}</div>
+                    </div>
+                  </button>
+                  {member.id !== currentUserId && (
+                    <button
+                      type="button"
+                      onClick={() => onStartDm(member.id)}
+                      aria-label={`${member.displayName} ile mesajlaş`}
+                      title="Direkt mesaj gönder"
+                      className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 p-1.5 rounded-lg text-zinc-400 hover:text-[#F5C56B] hover:bg-white/10 transition-all active:scale-90 shrink-0"
+                    >
+                      <MessageSquare className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
           </div>
         </div>
       )}

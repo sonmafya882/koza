@@ -10,6 +10,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import { motion } from 'motion/react';
 import type { Channel, ChannelType, ServerSummary, UserProfile } from '../types/chat';
 import {
   createChannelInFirestore,
@@ -101,9 +102,14 @@ export function ServerModal({
       role="dialog"
       aria-modal="true"
       aria-label="Sunucu Oluştur veya Katıl"
-      className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
     >
-      <div className="w-full max-w-md rounded-2xl bg-[#17191F] border border-white/10 p-6 shadow-2xl">
+      <motion.div
+        initial={{ opacity: 0, scale: 0.96, y: 8 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        transition={{ duration: 0.18 }}
+        className="w-full max-w-md rounded-2xl bg-[#17191F] border border-white/10 p-6 shadow-2xl"
+      >
         <div className="flex items-center justify-between mb-4">
           <h2 className="font-display text-lg font-bold text-white">Sunucu İşlemleri</h2>
           <button
@@ -208,20 +214,20 @@ export function ServerModal({
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 rounded-xl bg-white/[0.06] hover:bg-white/10 text-sm text-zinc-300"
+              className="px-4 py-2 rounded-xl bg-white/[0.06] hover:bg-white/10 text-sm text-zinc-300 transition-all active:scale-95"
             >
               Vazgeç
             </button>
             <button
               type="submit"
               disabled={loading}
-              className="px-4 py-2 rounded-xl bg-[#E8A33D] hover:bg-[#F2B452] disabled:opacity-50 text-sm font-semibold text-[#0C0D10]"
+              className="px-4 py-2 rounded-xl bg-[#E8A33D] hover:bg-[#F2B452] disabled:opacity-50 text-sm font-semibold text-[#0C0D10] transition-all active:scale-95"
             >
               {tab === 'create' ? 'Sunucu Oluştur' : 'Katıl'}
             </button>
           </div>
         </form>
-      </div>
+      </motion.div>
     </div>
   );
 }
@@ -288,9 +294,14 @@ export function ChannelModal({
       role="dialog"
       aria-modal="true"
       aria-label="Yeni Kanal Oluştur"
-      className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
     >
-      <div className="w-full max-w-md rounded-2xl bg-[#17191F] border border-white/10 p-6 shadow-2xl">
+      <motion.div
+        initial={{ opacity: 0, scale: 0.96, y: 8 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        transition={{ duration: 0.18 }}
+        className="w-full max-w-md rounded-2xl bg-[#17191F] border border-white/10 p-6 shadow-2xl"
+      >
         <div className="flex items-center justify-between mb-4">
           <h2 className="font-display text-lg font-bold text-white">Yeni Kanal Oluştur</h2>
           <button
@@ -417,20 +428,20 @@ export function ChannelModal({
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 rounded-xl bg-white/[0.06] hover:bg-white/10 text-sm text-zinc-300"
+              className="px-4 py-2 rounded-xl bg-white/[0.06] hover:bg-white/10 text-sm text-zinc-300 transition-all active:scale-95"
             >
               Vazgeç
             </button>
             <button
               type="submit"
               disabled={loading}
-              className="px-4 py-2 rounded-xl bg-[#E8A33D] hover:bg-[#F2B452] disabled:opacity-50 text-sm font-semibold text-[#0C0D10]"
+              className="px-4 py-2 rounded-xl bg-[#E8A33D] hover:bg-[#F2B452] disabled:opacity-50 text-sm font-semibold text-[#0C0D10] transition-all active:scale-95"
             >
               Oluştur
             </button>
           </div>
         </form>
-      </div>
+      </motion.div>
     </div>
   );
 }

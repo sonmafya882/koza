@@ -3,6 +3,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
   increment,
   limit,
   onSnapshot,
@@ -40,6 +41,7 @@ import type {
   PresenceStatus,
   ReactionGroup,
   ServerInviteCard,
+  ServerRole,
   ServerSummary,
   UserProfile,
   VoiceParticipant,
@@ -50,20 +52,41 @@ import {
   clampTextField,
   deriveUsernameFromEmail,
   generateAccessInviteCode,
-  isAdminEmail,
   isValidEmailAddress,
   makeServerInitials,
   normalizeAccessEmail,
   normalizeAccessInviteCode,
   normalizeChannelType,
   normalizeInviteCode,
+  normalizeRoleIds,
   OWNER_ADMIN_EMAIL,
   sanitizeHexColor,
+  sortServerRoles,
 } from './chatLogic';
 
 export const DEFAULT_SERVER_ID = 'srv_kora_topluluk';
 const DEFAULT_AVATAR_URL = '/src/assets/images/avatar_neon_abstract_1796558130754.jpg';
 const DEFAULT_SERVER_EMBLEM = '/src/assets/images/server_community_emblem_1796558130787.jpg';
+
+let pendingRegistrationHint: {
+  email: string;
+  username: string;
+  displayName: string;
+} | null = null;
+
+const bootstrapInFlightByUid = new Map<string, Promise<UserProfile>>();
+
+export function setPendingRegistrationHint(hint: {
+  email: string;
+  username: string;
+  displayName: string;
+}): void {
+  pendingRegistrationHint = {
+    email: normalizeAccessEmail(hint.email),
+    username: hint.username.trim().toLowerCase(),
+    displayName: hint.displayName.trim(),
+  };
+}
 
 function toMillis(val: unknown): number {
   if (typeof val === 'number' && Number.isFinite(val)) return val;
@@ -116,6 +139,7 @@ function mapServerMemberDoc(data: Record<string, unknown>): UserProfile {
     customStatus: '',
     presenceStatus: rawPresence === 'invisible' ? 'online' : rawPresence,
     accentColor: sanitizeHexColor(data.accentColor, '#E8A33D'),
+    roleIds: normalizeRoleIds(data.roleIds),
     online: rawPresence === 'invisible' ? false : Boolean(data.online),
     createdAt: toMillis(data.joinedAt),
   };
@@ -155,36 +179,55 @@ export async function ensureUserWorkspaceBootstrap(
 ): Promise<UserProfile> {
   const uid = fbUser.uid;
   const email = fbUser.email || '';
-  const provider: 'password' | 'google.com' = fbUser.providerData.some(
-    (p) => p.providerId === 'google.com',
-  )
-    ? 'google.com'
-    : 'password';
 
-  const existingPrivateSnap = await getDoc(doc(firestoreDb, 'users', uid)).catch((err) =>
-    handleFirestoreError(err, OperationType.GET, `users/${uid}`),
-  );
-  const existingPublicSnap = await getDoc(doc(firestoreDb, 'public_profiles', uid)).catch((err) =>
-    handleFirestoreError(err, OperationType.GET, `public_profiles/${uid}`),
-  );
+  let hintUsername = preferredUsername;
+  let hintDisplayName = preferredDisplayName;
+  if (
+    pendingRegistrationHint &&
+    pendingRegistrationHint.email &&
+    pendingRegistrationHint.email === normalizeAccessEmail(email)
+  ) {
+    if (!hintUsername) hintUsername = pendingRegistrationHint.username;
+    if (!hintDisplayName) hintDisplayName = pendingRegistrationHint.displayName;
+    pendingRegistrationHint = null;
+  }
 
-  const existingPrivate = existingPrivateSnap.exists() ? existingPrivateSnap.data() : null;
-  const existingPublic = existingPublicSnap.exists() ? existingPublicSnap.data() : null;
+  const existingInFlight = bootstrapInFlightByUid.get(uid);
+  if (existingInFlight) {
+    return existingInFlight;
+  }
 
-  const resolvedUsername = clampTextField(
-    preferredUsername ||
-      (existingPublic?.username as string | undefined) ||
-      (existingPrivate?.username as string | undefined) ||
-      deriveUsernameFromEmail(email),
-    32,
-    'kullanici',
+  const runPromise = (async (): Promise<UserProfile> => {
+    const provider: 'password' | 'google.com' = fbUser.providerData.some(
+      (p) => p.providerId === 'google.com',
+    )
+      ? 'google.com'
+      : 'password';
+
+    const existingPrivateSnap = await getDoc(doc(firestoreDb, 'users', uid)).catch((err) =>
+      handleFirestoreError(err, OperationType.GET, `users/${uid}`),
+    );
+    const existingPublicSnap = await getDoc(doc(firestoreDb, 'public_profiles', uid)).catch((err) =>
+      handleFirestoreError(err, OperationType.GET, `public_profiles/${uid}`),
+    );
+
+    const existingPrivate = existingPrivateSnap.exists() ? existingPrivateSnap.data() : null;
+    const existingPublic = existingPublicSnap.exists() ? existingPublicSnap.data() : null;
+
+    const resolvedUsername = clampTextField(
+      hintUsername ||
+        (existingPublic?.username as string | undefined) ||
+        (existingPrivate?.username as string | undefined) ||
+        deriveUsernameFromEmail(email),
+      32,
+      'kullanici',
   )
     .toLowerCase()
     .replace(/[^a-z0-9._-]/g, '_');
   const safeUsername = resolvedUsername.length >= 3 ? resolvedUsername : `uye_${uid.slice(0, 6)}`;
 
   const rawDisplay =
-    preferredDisplayName ||
+    hintDisplayName ||
     (existingPublic?.displayName as string | undefined) ||
     (existingPrivate?.displayName as string | undefined) ||
     fbUser.displayName ||
@@ -274,10 +317,18 @@ export async function ensureUserWorkspaceBootstrap(
     emailVerified: fbUser.emailVerified,
   };
 
-  // Seed default community server if missing and ensure current user is a member
-  await ensureStarterCommunityMembership(userProfile);
+    // Seed default community server if missing and ensure current user is a member
+    await ensureStarterCommunityMembership(userProfile);
 
-  return userProfile;
+    return userProfile;
+  })();
+
+  bootstrapInFlightByUid.set(uid, runPromise);
+  try {
+    return await runPromise;
+  } finally {
+    bootstrapInFlightByUid.delete(uid);
+  }
 }
 
 async function ensureStarterCommunityMembership(user: UserProfile): Promise<void> {
@@ -323,14 +374,9 @@ async function ensureStarterCommunityMembership(user: UserProfile): Promise<void
       accentColor: user.accentColor || '#E8A33D',
       online: true,
       role: 'member',
+      roleIds: [],
       joinedAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
-    });
-    batch.set(membershipIndexRef, {
-      serverId: DEFAULT_SERVER_ID,
-      userId: user.id,
-      role: 'member',
-      joinedAt: serverTimestamp(),
     });
 
     const defaultChannels: Array<{
@@ -405,6 +451,12 @@ async function ensureStarterCommunityMembership(user: UserProfile): Promise<void
 
     try {
       await batch.commit();
+      await setDoc(membershipIndexRef, {
+        serverId: DEFAULT_SERVER_ID,
+        userId: user.id,
+        role: 'member',
+        joinedAt: serverTimestamp(),
+      });
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, `servers/${DEFAULT_SERVER_ID}`);
     }
@@ -415,39 +467,48 @@ async function ensureStarterCommunityMembership(user: UserProfile): Promise<void
     handleFirestoreError(err, OperationType.GET, `servers/${DEFAULT_SERVER_ID}/members/${user.id}`),
   );
   if (!memberSnap.exists()) {
-    const batch = writeBatch(firestoreDb);
-    batch.set(memberRef, {
-      uid: user.id,
-      username: user.username,
-      displayName: user.displayName,
-      avatarUrl: user.avatarUrl,
-      presenceStatus: user.presenceStatus || 'online',
-      accentColor: user.accentColor || '#E8A33D',
-      online: true,
-      role: 'member',
-      joinedAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-    batch.set(membershipIndexRef, {
-      serverId: DEFAULT_SERVER_ID,
-      userId: user.id,
-      role: 'member',
-      joinedAt: serverTimestamp(),
-    });
     try {
-      await batch.commit();
+      await setDoc(memberRef, {
+        uid: user.id,
+        username: user.username,
+        displayName: user.displayName,
+        avatarUrl: user.avatarUrl,
+        presenceStatus: user.presenceStatus || 'online',
+        accentColor: user.accentColor || '#E8A33D',
+        online: true,
+        role: 'member',
+        roleIds: [],
+        joinedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      await setDoc(membershipIndexRef, {
+        serverId: DEFAULT_SERVER_ID,
+        userId: user.id,
+        role: 'member',
+        joinedAt: serverTimestamp(),
+      });
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, `servers/${DEFAULT_SERVER_ID}/members/${user.id}`);
     }
   }
 }
 
-export async function setUserOnlineStatus(uid: string, online: boolean): Promise<void> {
+export async function setUserOnlineStatus(
+  uid: string,
+  online: boolean,
+  joinedServerIds: string[] = [],
+): Promise<void> {
   try {
     await updateDoc(doc(firestoreDb, 'public_profiles', uid), {
       online,
       updatedAt: serverTimestamp(),
     });
+    for (const srvId of joinedServerIds.slice(0, 20)) {
+      void updateDoc(doc(firestoreDb, 'servers', srvId, 'members', uid), {
+        online,
+        updatedAt: serverTimestamp(),
+      }).catch(() => {});
+    }
   } catch {
     // Ignore transient disconnect update failure during tab close/logout
   }
@@ -538,24 +599,41 @@ export async function updateMyProfileInFirestore(
   };
 }
 
-export function subscribePublicDirectory(
+export function subscribeSelfPublicProfile(
   viewerUid: string,
-  onUsers: (users: UserProfile[], onlineIds: Set<string>) => void,
+  onProfile: (profile: UserProfile | null) => void,
 ): Unsubscribe {
-  const path = 'public_profiles';
-  const q = query(collection(firestoreDb, path), where('discoverable', '==', true), limit(60));
+  const path = `public_profiles/${viewerUid}`;
   return onSnapshot(
-    q,
+    doc(firestoreDb, 'public_profiles', viewerUid),
     (snap) => {
-      const users = snap.docs.map((d) =>
-        mapPublicProfileDoc(d.data() as Record<string, unknown>, viewerUid),
-      );
-      users.sort((a, b) => b.createdAt - a.createdAt);
-      const onlineIds = new Set(users.filter((u) => u.online).map((u) => u.id));
-      onUsers(users, onlineIds);
+      if (!snap.exists()) {
+        onProfile(null);
+        return;
+      }
+      onProfile(mapPublicProfileDoc(snap.data() as Record<string, unknown>, viewerUid));
     },
-    (error) => handleFirestoreError(error, OperationType.LIST, path),
+    (error) => handleFirestoreError(error, OperationType.GET, path),
   );
+}
+
+export async function lookupUserByUsernameInFirestore(
+  rawUsername: string,
+  viewerUid?: string | null,
+): Promise<UserProfile | null> {
+  const cleanHandle = rawUsername.trim().replace(/^@/, '').toLowerCase();
+  if (cleanHandle.length < 3) return null;
+  const uSnap = await getDoc(doc(firestoreDb, 'usernames', cleanHandle)).catch((err) =>
+    handleFirestoreError(err, OperationType.GET, `usernames/${cleanHandle}`),
+  );
+  if (!uSnap.exists()) return null;
+  const targetUid = String(uSnap.data()?.uid || '');
+  if (!targetUid) return null;
+  const pSnap = await getDoc(doc(firestoreDb, 'public_profiles', targetUid)).catch((err) =>
+    handleFirestoreError(err, OperationType.GET, `public_profiles/${targetUid}`),
+  );
+  if (!pSnap.exists()) return null;
+  return mapPublicProfileDoc(pSnap.data() as Record<string, unknown>, viewerUid);
 }
 
 export function subscribeUserServers(
@@ -565,8 +643,9 @@ export function subscribeUserServers(
   const path = `user_servers/${uid}/memberships`;
   const membershipsQuery = query(collection(firestoreDb, 'user_servers', uid, 'memberships'), limit(40));
 
-  const serverMap = new Map<string, Omit<ServerSummary, 'channels'>>();
+  const serverMap = new Map<string, Omit<ServerSummary, 'channels' | 'roles'>>();
   const channelsMap = new Map<string, Channel[]>();
+  const rolesMap = new Map<string, ServerRole[]>();
   const innerUnsubs = new Map<string, () => void>();
 
   const emit = () => {
@@ -575,7 +654,8 @@ export function subscribeUserServers(
       const chs = [...(channelsMap.get(srvId) || [])].sort(
         (a, b) => a.position - b.position || a.createdAt - b.createdAt,
       );
-      list.push({ ...srv, channels: chs });
+      const roles = sortServerRoles(rolesMap.get(srvId) || []);
+      list.push({ ...srv, channels: chs, roles });
     }
     list.sort((a, b) => a.createdAt - b.createdAt);
     onServers(list);
@@ -592,6 +672,7 @@ export function subscribeUserServers(
           innerUnsubs.delete(oldId);
           serverMap.delete(oldId);
           channelsMap.delete(oldId);
+          rolesMap.delete(oldId);
         }
       }
 
@@ -649,9 +730,35 @@ export function subscribeUserServers(
             handleFirestoreError(error, OperationType.LIST, `servers/${srvId}/channels`),
         );
 
+        const rolesQuery = query(collection(firestoreDb, 'servers', srvId, 'roles'), limit(50));
+        const unsubRoles = onSnapshot(
+          rolesQuery,
+          (rolesSnap) => {
+            const roles: ServerRole[] = rolesSnap.docs.map((r) => {
+              const rd = r.data() as Record<string, unknown>;
+              return {
+                id: String(rd.id || r.id),
+                serverId: String(rd.serverId || srvId),
+                name: String(rd.name || 'Rol'),
+                color: sanitizeHexColor(rd.color, '#E8A33D'),
+                position: typeof rd.position === 'number' ? rd.position : 10,
+                hoist: Boolean(rd.hoist),
+                createdAt: toMillis(rd.createdAt),
+              };
+            });
+            rolesMap.set(srvId, roles);
+            emit();
+          },
+          () => {
+            rolesMap.set(srvId, []);
+            emit();
+          },
+        );
+
         innerUnsubs.set(srvId, () => {
           unsubSrv();
           unsubCh();
+          unsubRoles();
         });
       }
 
@@ -684,6 +791,122 @@ export function subscribeServerMembers(
     },
     (error) => handleFirestoreError(error, OperationType.LIST, path),
   );
+}
+
+export async function createServerRoleInFirestore(
+  serverId: string,
+  input: { name: string; color: string; position?: number; hoist?: boolean },
+): Promise<ServerRole> {
+  const cleanName = clampTextField(input.name, 32);
+  if (!cleanName) {
+    throw new Error('Rol adı en az 1 karakter olmalıdır.');
+  }
+  const roleId = `rol_${crypto.randomUUID()}`;
+  const color = sanitizeHexColor(input.color, '#E8A33D');
+  const position = Math.max(0, Math.min(1000, Math.round(input.position ?? 10)));
+  const hoist = Boolean(input.hoist);
+  const path = `servers/${serverId}/roles/${roleId}`;
+
+  try {
+    await setDoc(doc(firestoreDb, 'servers', serverId, 'roles', roleId), {
+      id: roleId,
+      serverId,
+      name: cleanName,
+      color,
+      position,
+      hoist,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+
+  return {
+    id: roleId,
+    serverId,
+    name: cleanName,
+    color,
+    position,
+    hoist,
+    createdAt: Date.now(),
+  };
+}
+
+export async function updateServerRoleInFirestore(
+  serverId: string,
+  roleId: string,
+  patch: { name?: string; color?: string; position?: number; hoist?: boolean },
+): Promise<void> {
+  const ref = doc(firestoreDb, 'servers', serverId, 'roles', roleId);
+  const payload: Record<string, unknown> = { updatedAt: serverTimestamp() };
+  if (typeof patch.name === 'string') {
+    const clean = clampTextField(patch.name, 32);
+    if (!clean) throw new Error('Rol adı boş olamaz.');
+    payload.name = clean;
+  }
+  if (typeof patch.color === 'string') {
+    payload.color = sanitizeHexColor(patch.color, '#E8A33D');
+  }
+  if (typeof patch.position === 'number') {
+    payload.position = Math.max(0, Math.min(1000, Math.round(patch.position)));
+  }
+  if (typeof patch.hoist === 'boolean') {
+    payload.hoist = patch.hoist;
+  }
+
+  try {
+    await updateDoc(ref, payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, ref.path);
+  }
+}
+
+export async function deleteServerRoleInFirestore(
+  serverId: string,
+  roleId: string,
+): Promise<void> {
+  const roleRef = doc(firestoreDb, 'servers', serverId, 'roles', roleId);
+  try {
+    await deleteDoc(roleRef);
+    const membersSnap = await getDocs(
+      query(collection(firestoreDb, 'servers', serverId, 'members'), limit(100)),
+    );
+    const batch = writeBatch(firestoreDb);
+    let dirty = 0;
+    for (const mDoc of membersSnap.docs) {
+      const currentIds = normalizeRoleIds(mDoc.data()?.roleIds);
+      if (currentIds.includes(roleId)) {
+        batch.update(mDoc.ref, {
+          roleIds: currentIds.filter((id) => id !== roleId),
+          updatedAt: serverTimestamp(),
+        });
+        dirty += 1;
+      }
+    }
+    if (dirty > 0) {
+      await batch.commit();
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, roleRef.path);
+  }
+}
+
+export async function assignMemberRolesInFirestore(
+  serverId: string,
+  memberId: string,
+  roleIds: string[],
+): Promise<void> {
+  const ref = doc(firestoreDb, 'servers', serverId, 'members', memberId);
+  const cleanIds = normalizeRoleIds(roleIds);
+  try {
+    await updateDoc(ref, {
+      roleIds: cleanIds,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, ref.path);
+  }
 }
 
 export async function createServerInFirestore(
@@ -731,14 +954,9 @@ export async function createServerInFirestore(
     accentColor: user.accentColor || '#E8A33D',
     online: true,
     role: 'owner',
+    roleIds: [],
     joinedAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
-  });
-  batch.set(doc(firestoreDb, 'user_servers', user.id, 'memberships', serverId), {
-    serverId,
-    userId: user.id,
-    role: 'owner',
-    joinedAt: serverTimestamp(),
   });
   batch.set(doc(firestoreDb, 'servers', serverId, 'channels', chGenelId), {
     id: chGenelId,
@@ -770,6 +988,12 @@ export async function createServerInFirestore(
 
   try {
     await batch.commit();
+    await setDoc(doc(firestoreDb, 'user_servers', user.id, 'memberships', serverId), {
+      serverId,
+      userId: user.id,
+      role: 'owner',
+      joinedAt: serverTimestamp(),
+    });
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, `servers/${serverId}`);
   }
@@ -836,28 +1060,26 @@ export async function joinServerByInviteCode(
     throw new Error('Geçersiz davet kaydı.');
   }
 
-  const batch = writeBatch(firestoreDb);
-  batch.set(doc(firestoreDb, 'servers', serverId, 'members', user.id), {
-    uid: user.id,
-    username: user.username,
-    displayName: user.displayName,
-    avatarUrl: user.avatarUrl,
-    presenceStatus: user.presenceStatus || 'online',
-    accentColor: user.accentColor || '#E8A33D',
-    online: true,
-    role: 'member',
-    joinedAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  });
-  batch.set(doc(firestoreDb, 'user_servers', user.id, 'memberships', serverId), {
-    serverId,
-    userId: user.id,
-    role: 'member',
-    joinedAt: serverTimestamp(),
-  });
-
   try {
-    await batch.commit();
+    await setDoc(doc(firestoreDb, 'servers', serverId, 'members', user.id), {
+      uid: user.id,
+      username: user.username,
+      displayName: user.displayName,
+      avatarUrl: user.avatarUrl,
+      presenceStatus: user.presenceStatus || 'online',
+      accentColor: user.accentColor || '#E8A33D',
+      online: true,
+      role: 'member',
+      roleIds: [],
+      joinedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    await setDoc(doc(firestoreDb, 'user_servers', user.id, 'memberships', serverId), {
+      serverId,
+      userId: user.id,
+      role: 'member',
+      joinedAt: serverTimestamp(),
+    });
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `servers/${serverId}/members/${user.id}`);
   }
@@ -2183,30 +2405,17 @@ export function subscribeMyVoiceSignals(
   );
 }
 
-// --- PRIVATE FRIENDS-ONLY ACCESS GATE & ADMIN ALLOWLIST ---
+// --- OPEN ACCESS & OPTIONAL ADMIN INVITES ---
 export async function checkUserAccessAllowed(fbUser: FirebaseUser): Promise<boolean> {
-  if (!fbUser.emailVerified || !fbUser.email) {
-    return false;
-  }
-  if (isAdminEmail(fbUser.email, fbUser.emailVerified)) {
-    return true;
-  }
-  const emailKey = normalizeAccessEmail(fbUser.email);
-  const path = `allowed_emails/${emailKey}`;
-  try {
-    const snap = await getDoc(doc(firestoreDb, 'allowed_emails', emailKey));
-    return snap.exists();
-  } catch (error) {
-    handleFirestoreError(error, OperationType.GET, path);
-  }
+  return Boolean(fbUser);
 }
 
 export async function redeemAccessInviteCode(
   fbUser: FirebaseUser,
   rawCode: string,
 ): Promise<void> {
-  if (!fbUser.emailVerified || !fbUser.email) {
-    throw new Error('E-posta adresiniz doğrulanmadan davet kodu kullanılamaz.');
+  if (!fbUser.email) {
+    throw new Error('Oturum e-posta bilgisi bulunamadı.');
   }
   const code = normalizeAccessInviteCode(rawCode);
   if (code.length < 6 || code.length > 32) {
