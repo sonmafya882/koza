@@ -600,6 +600,10 @@ service cloud.firestore {
           'muted',
           'deafened',
           'speaking',
+          'isStreaming',
+          'streamTitle',
+          'streamSource',
+          'streamStartedAt',
           'joinedAt',
           'updatedAt'
         ])
@@ -616,6 +620,10 @@ service cloud.firestore {
         && data.muted is bool
         && data.deafened is bool
         && data.speaking is bool
+        && (!('isStreaming' in data) || data.isStreaming is bool)
+        && (!('streamTitle' in data) || (data.streamTitle is string && data.streamTitle.size() <= 80))
+        && (!('streamSource' in data) || data.streamSource == null || (data.streamSource is string && data.streamSource.size() >= 6 && data.streamSource.size() <= 6 && data.streamSource in ['screen', 'camera']))
+        && (!('streamStartedAt' in data) || data.streamStartedAt == null || (data.streamStartedAt is number && data.streamStartedAt >= 0))
         && data.joinedAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -670,11 +678,11 @@ service cloud.firestore {
         && data.mimeType.size() <= 120
         && data.sizeBytes is number
         && data.sizeBytes >= 0
-        && data.sizeBytes <= 15728640
+        && data.sizeBytes <= 26214400
         && data.dataUrl is string
         && data.dataUrl.size() <= 750000
-        && (!('chunkCount' in data) || (data.chunkCount is number && data.chunkCount >= 0 && data.chunkCount <= 48))
-        && (!('totalSizeBytes' in data) || (data.totalSizeBytes is number && data.totalSizeBytes >= 0 && data.totalSizeBytes <= 15728640))
+        && (!('chunkCount' in data) || (data.chunkCount is number && data.chunkCount >= 0 && data.chunkCount <= 76))
+        && (!('totalSizeBytes' in data) || (data.totalSizeBytes is number && data.totalSizeBytes >= 0 && data.totalSizeBytes <= 26214400))
         && (
           data.dataUrl.size() >= 1
           || ('chunkCount' in data && data.chunkCount is number && data.chunkCount >= 1)
@@ -690,7 +698,7 @@ service cloud.firestore {
         && isValidId(data.uploaderId)
         && data.chunkIndex is number
         && data.chunkIndex >= 0
-        && data.chunkIndex < 48
+        && data.chunkIndex < 76
         && data.data is string
         && data.data.size() >= 1
         && data.data.size() <= 600000
@@ -966,7 +974,7 @@ service cloud.firestore {
       allow update: if isValidId(serverId)
         && isApprovedUser()
         && isValidServerDoc(incoming(), serverId)
-        && existing().ownerId == request.auth.uid
+        && (existing().ownerId == request.auth.uid || (serverId == 'srv_kora_topluluk' && isAdmin()))
         && incoming().ownerId == existing().ownerId
         && incoming().id == existing().id
         && incoming().inviteCode == existing().inviteCode
@@ -1101,7 +1109,11 @@ service cloud.firestore {
             && isValidId(messageId)
             && isApprovedUser()
             && isServerMember(serverId)
-            && existing().userId == request.auth.uid;
+            && (
+              resource == null
+              || existing().userId == request.auth.uid
+              || isServerOwnerOrAdmin(serverId)
+            );
         }
 
         match /polls/{pollId} {
@@ -1214,7 +1226,17 @@ service cloud.firestore {
           && incoming().serverId == existing().serverId
           && incoming().joinedAt == existing().joinedAt
           && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly(['channelId', 'muted', 'deafened', 'speaking', 'updatedAt']);
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'channelId',
+            'muted',
+            'deafened',
+            'speaking',
+            'isStreaming',
+            'streamTitle',
+            'streamSource',
+            'streamStartedAt',
+            'updatedAt'
+          ]);
 
         allow delete: if isValidId(serverId)
           && isValidId(participantId)
@@ -1355,7 +1377,10 @@ service cloud.firestore {
           && isValidId(messageId)
           && isApprovedUser()
           && isDmParticipant(threadId)
-          && existing().userId == request.auth.uid;
+          && (
+            resource == null
+            || existing().userId == request.auth.uid
+          );
       }
 
       match /typing/{typingId} {

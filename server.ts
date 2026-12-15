@@ -1,10 +1,12 @@
 import 'dotenv/config';
 import express, { type NextFunction, type Request, type Response } from 'express';
+import cookieParser from 'cookie-parser';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { WebSocket, WebSocketServer } from 'ws';
+import { createSpotifyRouter } from './server/spotifyRoutes';
 import {
   getApp as getAdminApp,
   getApps as getAdminApps,
@@ -260,6 +262,8 @@ async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '2mb' }));
+  app.use(cookieParser());
+  app.use(createSpotifyRouter());
 
   // --- AUTH ROUTES ---
   app.post('/api/auth/register', (req: Request, res: Response) => {

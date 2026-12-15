@@ -87,29 +87,30 @@ export async function resolveKoraBlobUrl(rawUrl: string): Promise<string> {
 }
 
 export function useResolvedFileUrl(rawUrl: string | null | undefined): string {
+  const normalizedUrl = typeof rawUrl === 'string' ? rawUrl.trim() : '';
   const [resolved, setResolved] = useState<string>(() => {
-    if (!rawUrl) return '';
-    if (!rawUrl.startsWith('kora-blob://')) return rawUrl;
-    return blobUrlCache.get(rawUrl) ?? '';
+    if (!normalizedUrl) return '';
+    if (!normalizedUrl.startsWith('kora-blob://')) return normalizedUrl;
+    return blobUrlCache.get(normalizedUrl) ?? '';
   });
 
   useEffect(() => {
-    if (!rawUrl) {
+    if (!normalizedUrl) {
       setResolved('');
       return;
     }
-    if (!rawUrl.startsWith('kora-blob://')) {
-      setResolved(rawUrl);
+    if (!normalizedUrl.startsWith('kora-blob://')) {
+      setResolved(normalizedUrl);
       return;
     }
-    const cached = blobUrlCache.get(rawUrl);
+    const cached = blobUrlCache.get(normalizedUrl);
     if (cached) {
       setResolved(cached);
       return;
     }
 
     let cancelled = false;
-    resolveKoraBlobUrl(rawUrl)
+    resolveKoraBlobUrl(normalizedUrl)
       .then((url) => {
         if (!cancelled) setResolved(url);
       })
@@ -120,7 +121,7 @@ export function useResolvedFileUrl(rawUrl: string | null | undefined): string {
     return () => {
       cancelled = true;
     };
-  }, [rawUrl]);
+  }, [normalizedUrl]);
 
   return resolved;
 }

@@ -1,5 +1,13 @@
-import { useRef, useState, type ChangeEvent, type ClipboardEvent, type KeyboardEvent } from 'react';
 import {
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type ClipboardEvent,
+  type KeyboardEvent,
+} from 'react';
+import {
+  AtSign,
   CheckCircle2,
   File as FileIcon,
   Film,
@@ -7,12 +15,28 @@ import {
   Paperclip,
   Reply,
   Send,
+  Slash,
   Smile,
   X,
 } from 'lucide-react';
-import type { ChatMessage, StagedUpload } from '../types/chat';
-import { formatFileSize } from '../utils/chatLogic';
+import type { ChatMessage, ServerRole, StagedUpload, UserProfile } from '../types/chat';
+import {
+  formatFileSize,
+  KORA_SLASH_COMMANDS,
+  parseSlashCommand,
+} from '../utils/chatLogic';
+import { Avatar } from './Avatar';
 import { GifPicker } from './GifPicker';
+
+interface MentionCandidate {
+  id: string;
+  handle: string;
+  label: string;
+  sublabel: string;
+  kind: 'everyone' | 'here' | 'role' | 'user';
+  color?: string;
+  avatarUrl?: string | null;
+}
 
 interface MessageComposerProps {
   placeholder: string;
@@ -25,6 +49,9 @@ interface MessageComposerProps {
   onSendGif: (gifUrl: string) => Promise<void>;
   onTypingChange: (isTyping: boolean) => void;
   enterToSend?: boolean;
+  activeMode?: 'dm' | 'server';
+  mentionMembers?: UserProfile[];
+  mentionRoles?: ServerRole[];
 }
 
 const EMOJI_BANK = ['😀', '😂', '🔥', '❤️', '👏', '🎉', '🙌', '🚀', '✨', '😎', '💯', '🎬'];
@@ -40,11 +67,20 @@ export function MessageComposer({
   onSendGif,
   onTypingChange,
   enterToSend = true,
+  activeMode = 'server',
+  mentionMembers = [],
+  mentionRoles = [],
 }: MessageComposerProps) {
   const [content, setContent] = useState('');
   const [sending, setSending] = useState(false);
   const [showEmoji, setShowEmoji] = useState(false);
   const [showGif, setShowGif] = useState(false);
+  const [showCommandHelp, setShowCommandHelp] = useState(false);
+  const [commandError, setCommandError] = useState<string | null>(null);
+  const [selectedIndex, setSelectedIndex] = useState(0);
+  const [cursorPos, setCursorPos] = useState(0);
+
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const gifFileInputRef = useRef<HTMLInputElement | null>(null);
   const typingTimerRef = useRef<number | null>(null);
@@ -53,9 +89,98 @@ export function MessageComposer({
   const readyCount = stagedUploads.filter((u) => u.status === 'ready').length;
   const canSend = !sending && !hasUploading && (content.trim().length > 0 || readyCount > 0);
 
+  // Detect active `/` command prefix at start of input
+  const activeSlashQuery = useMemo(() => {
+    if (!content.startsWith('/')) return null;
+    if (content.includes('\n')) return null;
+    const afterSlash = content.slice(1);
+    if (/\s/.test(afterSlash)) return null;
+    return afterSlash.toLowerCase();
+  }, [content]);
+
+  const slashSuggestions = useMemo(() => {
+    if (activeSlashQuery === null) return [];
+    return KORA_SLASH_COMMANDS.filter((cmd) => {
+      if (activeMode === 'dm' && cmd.scope === 'server') return false;
+      return cmd.command.startsWith(activeSlashQuery);
+    });
+  }, [activeSlashQuery, activeMode]);
+
+  // Detect active `@mention` token right before cursor
+  const activeMentionMatch = useMemo(() => {
+    const safePos = Math.min(cursorPos, content.length);
+    const beforeCursor = content.slice(0, safePos);
+    const match = /(^|[\s(])@([a-zA-Z0-9._çğıöşüÇĞİÖŞÜ-]{0,24})$/.exec(beforeCursor);
+    if (!match) return null;
+    const query = match[2].toLowerCase();
+    const startIndex = beforeCursor.length - match[2].length - 1;
+    return { query, startIndex, endIndex: safePos };
+  }, [content, cursorPos]);
+
+  const mentionCandidates = useMemo((): MentionCandidate[] => {
+    if (!activeMentionMatch) return [];
+    const list: MentionCandidate[] = [];
+
+    if (activeMode === 'server') {
+      list.push({
+        id: 'everyone',
+        handle: 'everyone',
+        label: '@everyone',
+        sublabel: 'Sunucudaki tüm üyelere bildirim gönderir',
+        kind: 'everyone',
+        color: '#E8A33D',
+      });
+      list.push({
+        id: 'here',
+        handle: 'here',
+        label: '@here',
+        sublabel: 'Aktif üyelere dikkat bildirimi gönderir',
+        kind: 'here',
+        color: '#F59E0B',
+      });
+      for (const role of mentionRoles) {
+        const cleanRoleHandle = role.name.trim().replace(/\s+/g, '_').toLowerCase();
+        if (cleanRoleHandle) {
+          list.push({
+            id: `role_${role.id}`,
+            handle: cleanRoleHandle,
+            label: `@${role.name}`,
+            sublabel: 'Sunucu rolü',
+            kind: 'role',
+            color: role.color,
+          });
+        }
+      }
+    }
+
+    for (const member of mentionMembers) {
+      list.push({
+        id: member.id,
+        handle: member.username,
+        label: member.displayName,
+        sublabel: `@${member.username}`,
+        kind: 'user',
+        avatarUrl: member.avatarUrl,
+      });
+    }
+
+    const q = activeMentionMatch.query;
+    return list
+      .filter(
+        (c) =>
+          !q ||
+          c.handle.toLowerCase().includes(q) ||
+          c.label.toLowerCase().includes(q),
+      )
+      .slice(0, 8);
+  }, [activeMentionMatch, activeMode, mentionMembers, mentionRoles]);
+
+  const showSlashPopup = activeSlashQuery !== null && slashSuggestions.length > 0;
+  const showMentionPopup = !showSlashPopup && activeMentionMatch !== null && mentionCandidates.length > 0;
+
   const triggerTyping = (val: string) => {
     if (typingTimerRef.current) window.clearTimeout(typingTimerRef.current);
-    if (val.trim().length > 0) {
+    if (val.trim().length > 0 && !val.startsWith('/')) {
       onTypingChange(true);
       typingTimerRef.current = window.setTimeout(() => {
         onTypingChange(false);
@@ -65,18 +190,104 @@ export function MessageComposer({
     }
   };
 
-  const handleSubmit = async () => {
-    if (!canSend) return;
+  const applySlashCommand = (cmdName: string, runImmediately = false) => {
+    const def = KORA_SLASH_COMMANDS.find((c) => c.command === cmdName);
+    if (!def) return;
+    setCommandError(null);
+    if (def.command === 'yardim') {
+      setContent('');
+      setShowCommandHelp(true);
+      textareaRef.current?.focus();
+      return;
+    }
+    if (def.command === 'temizle') {
+      setContent('');
+      textareaRef.current?.focus();
+      return;
+    }
+    if (def.command === 'davet' && runImmediately) {
+      void submitText('/davet');
+      return;
+    }
+    const nextText = def.command === 'davet' || def.command === 'zar' ? `/${def.command}` : `/${def.command} `;
+    setContent(nextText);
+    setSelectedIndex(0);
+    window.requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(nextText.length, nextText.length);
+        setCursorPos(nextText.length);
+      }
+    });
+  };
+
+  const applyMentionCandidate = (candidate: MentionCandidate) => {
+    if (!activeMentionMatch) return;
+    const before = content.slice(0, activeMentionMatch.startIndex);
+    const after = content.slice(activeMentionMatch.endIndex);
+    const insertText = `@${candidate.handle} `;
+    const next = `${before}${insertText}${after}`;
+    const nextPos = before.length + insertText.length;
+    setContent(next);
+    setSelectedIndex(0);
+    window.requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(nextPos, nextPos);
+        setCursorPos(nextPos);
+      }
+    });
+  };
+
+  const submitText = async (rawText: string) => {
+    const trimmed = rawText.trim();
+    if (!trimmed && readyCount === 0) return;
+
+    // Handle local commands immediately before hitting Firestore
+    if (trimmed.startsWith('/')) {
+      const parsed = parseSlashCommand(trimmed);
+      if (parsed?.kind === 'help') {
+        setContent('');
+        setCommandError(null);
+        setShowCommandHelp(true);
+        return;
+      }
+      if (parsed?.kind === 'clear') {
+        setContent('');
+        setCommandError(null);
+        return;
+      }
+      if (parsed?.kind === 'error') {
+        setCommandError(parsed.message);
+        return;
+      }
+      if (parsed?.kind === 'invite' && activeMode !== 'server') {
+        setCommandError('/davet komutu yalnızca bir sunucu kanalında kullanılabilir.');
+        return;
+      }
+    }
+
     setSending(true);
+    setCommandError(null);
     try {
       onTypingChange(false);
-      await onSendMessage(content.trim());
+      await onSendMessage(trimmed);
       setContent('');
       setShowEmoji(false);
       setShowGif(false);
+      setShowCommandHelp(false);
+    } catch (err) {
+      setCommandError(err instanceof Error ? err.message : 'Mesaj gönderilemedi.');
     } finally {
       setSending(false);
     }
+  };
+
+  const handleSubmit = async () => {
+    if (!canSend) return;
+    await submitText(content);
   };
 
   const handleSelectGif = async (gifUrl: string) => {
@@ -92,12 +303,46 @@ export function MessageComposer({
   };
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    const activeItemsCount = showSlashPopup
+      ? slashSuggestions.length
+      : showMentionPopup
+        ? mentionCandidates.length
+        : 0;
+
+    if (activeItemsCount > 0) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setSelectedIndex((idx) => (idx + 1) % activeItemsCount);
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setSelectedIndex((idx) => (idx - 1 + activeItemsCount) % activeItemsCount);
+        return;
+      }
+      if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
+        e.preventDefault();
+        const safeIdx = Math.min(selectedIndex, activeItemsCount - 1);
+        if (showSlashPopup) {
+          applySlashCommand(slashSuggestions[safeIdx].command, e.key === 'Enter');
+        } else if (showMentionPopup) {
+          applyMentionCandidate(mentionCandidates[safeIdx]);
+        }
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setContent((prev) => prev.replace(/^\/$/, ''));
+        return;
+      }
+    }
+
     if (enterToSend && e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      handleSubmit();
+      void handleSubmit();
     } else if (!enterToSend && e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
       e.preventDefault();
-      handleSubmit();
+      void handleSubmit();
     }
   };
 
@@ -124,8 +369,178 @@ export function MessageComposer({
     }
   };
 
+  const availableCommands = KORA_SLASH_COMMANDS.filter(
+    (c) => activeMode === 'server' || c.scope === 'all',
+  );
+
   return (
     <div className="px-4 sm:px-6 pb-4 pt-2 bg-[#121418] shrink-0 relative">
+      {/* Slash Command Autocomplete Popover */}
+      {showSlashPopup && (
+        <div
+          role="listbox"
+          aria-label="Kora Topluluk Komutları"
+          data-testid="slash-command-menu"
+          className="absolute left-4 right-4 sm:left-6 sm:right-6 bottom-full mb-1 z-30 rounded-2xl bg-[#181B22] border border-white/12 shadow-2xl overflow-hidden max-h-72 flex flex-col"
+        >
+          <div className="px-3.5 py-2 bg-[#111318] border-b border-white/[0.08] flex items-center justify-between text-[11px]">
+            <span className="font-bold text-[#F5C56B] flex items-center gap-1.5">
+              <Slash className="w-3.5 h-3.5" />
+              <span>Kora Topluluk Komutları</span>
+            </span>
+            <span className="text-zinc-500">Seçmek için Tab veya tıkla</span>
+          </div>
+          <div className="overflow-y-auto p-1.5 space-y-0.5">
+            {slashSuggestions.map((cmd, idx) => {
+              const active = idx === Math.min(selectedIndex, slashSuggestions.length - 1);
+              return (
+                <button
+                  key={cmd.command}
+                  type="button"
+                  role="option"
+                  aria-selected={active}
+                  onMouseEnter={() => setSelectedIndex(idx)}
+                  onClick={() => applySlashCommand(cmd.command, cmd.command === 'davet')}
+                  className={`w-full px-3 py-2 rounded-xl flex items-center justify-between gap-3 text-left transition-colors cursor-pointer ${
+                    active ? 'bg-[#E8A33D]/15 text-white' : 'text-zinc-300 hover:bg-white/[0.04]'
+                  }`}
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono-nums text-xs font-bold text-[#F8D082]">
+                        {cmd.usage}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-zinc-400 truncate mt-0.5">{cmd.description}</p>
+                  </div>
+                  <span className="px-2 py-0.5 rounded-md bg-white/[0.06] text-[10px] font-bold text-zinc-300 shrink-0">
+                    {cmd.badge}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* @Mention Autocomplete Popover */}
+      {showMentionPopup && (
+        <div
+          role="listbox"
+          aria-label="Bahsetme önerileri"
+          data-testid="mention-menu"
+          className="absolute left-4 right-4 sm:left-6 sm:right-6 bottom-full mb-1 z-30 rounded-2xl bg-[#181B22] border border-white/12 shadow-2xl overflow-hidden max-h-64 flex flex-col"
+        >
+          <div className="px-3.5 py-2 bg-[#111318] border-b border-white/[0.08] flex items-center justify-between text-[11px]">
+            <span className="font-bold text-[#7CE5B5] flex items-center gap-1.5">
+              <AtSign className="w-3.5 h-3.5" />
+              <span>Kişiler, Roller ve Topluluk Bildirimleri</span>
+            </span>
+            <span className="text-zinc-500">Enter / Tab ile ekle</span>
+          </div>
+          <div className="overflow-y-auto p-1.5 space-y-0.5">
+            {mentionCandidates.map((cand, idx) => {
+              const active = idx === Math.min(selectedIndex, mentionCandidates.length - 1);
+              return (
+                <button
+                  key={cand.id}
+                  type="button"
+                  role="option"
+                  aria-selected={active}
+                  onMouseEnter={() => setSelectedIndex(idx)}
+                  onClick={() => applyMentionCandidate(cand)}
+                  className={`w-full px-3 py-2 rounded-xl flex items-center justify-between gap-3 text-left transition-colors cursor-pointer ${
+                    active ? 'bg-[#2EC486]/15 text-white' : 'text-zinc-300 hover:bg-white/[0.04]'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    {cand.kind === 'user' ? (
+                      <Avatar name={cand.label} avatarUrl={cand.avatarUrl ?? null} size="xs" />
+                    ) : (
+                      <span
+                        className="w-6 h-6 rounded-lg flex items-center justify-center text-[11px] font-bold shrink-0"
+                        style={{
+                          backgroundColor: `${cand.color || '#E8A33D'}25`,
+                          color: cand.color || '#E8A33D',
+                        }}
+                      >
+                        @
+                      </span>
+                    )}
+                    <div className="min-w-0">
+                      <div
+                        className="text-xs font-semibold truncate"
+                        style={cand.color ? { color: cand.color } : undefined}
+                      >
+                        {cand.label}
+                      </div>
+                      <div className="text-[11px] text-zinc-400 truncate">{cand.sublabel}</div>
+                    </div>
+                  </div>
+                  <span className="text-[10px] font-semibold text-zinc-400 uppercase shrink-0">
+                    {cand.kind === 'everyone'
+                      ? 'Herkes'
+                      : cand.kind === 'here'
+                        ? 'Aktifler'
+                        : cand.kind === 'role'
+                          ? 'Rol'
+                          : 'Üye'}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Command Reference Drawer (opened by /yardim or `/` toolbar button) */}
+      {showCommandHelp && (
+        <div
+          data-testid="command-help-drawer"
+          className="absolute left-4 right-4 sm:left-6 sm:right-6 bottom-full mb-2 z-30 rounded-2xl bg-[#181B22] border border-[#E8A33D]/35 shadow-2xl p-4 space-y-3"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h4 className="font-display text-sm font-bold text-white">
+                Kora Topluluk Komutları &amp; Etiketler
+              </h4>
+              <p className="text-[11px] text-zinc-400">
+                Bir komuta tıklayarak yazım alanına ekleyin; <strong className="text-[#F8D082]">@everyone</strong> veya <strong className="text-[#F8D082]">@here</strong> ile bildirim gönderin.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowCommandHelp(false)}
+              aria-label="Komut rehberini kapat"
+              className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-56 overflow-y-auto">
+            {availableCommands.map((cmd) => (
+              <button
+                key={cmd.command}
+                type="button"
+                onClick={() => {
+                  setShowCommandHelp(false);
+                  applySlashCommand(cmd.command, false);
+                }}
+                className="p-2.5 rounded-xl bg-[#111318] hover:bg-[#1E222B] border border-white/[0.06] text-left transition-colors cursor-pointer"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono-nums text-xs font-bold text-[#F8D082]">
+                    {cmd.usage}
+                  </span>
+                  <span className="text-[10px] font-semibold text-zinc-400">{cmd.badge}</span>
+                </div>
+                <p className="text-[11px] text-zinc-400 mt-0.5 line-clamp-1">{cmd.description}</p>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Emoji drawer */}
       {showEmoji && (
         <div className="absolute right-6 bottom-20 z-30 p-2 rounded-xl bg-[#1A1C23] border border-white/10 shadow-2xl grid grid-cols-6 gap-1">
@@ -150,6 +565,20 @@ export function MessageComposer({
           onUploadGifClick={() => gifFileInputRef.current?.click()}
           onClose={() => setShowGif(false)}
         />
+      )}
+
+      {commandError && (
+        <div className="mb-2 px-3.5 py-2 rounded-xl bg-rose-500/15 border border-rose-500/30 text-xs text-rose-200 flex items-center justify-between gap-2">
+          <span>{commandError}</span>
+          <button
+            type="button"
+            onClick={() => setCommandError(null)}
+            className="text-rose-200 hover:text-white"
+            aria-label="Hata mesajını kapat"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
       )}
 
       <div className="rounded-2xl bg-[#17191F] border border-white/10 focus-within:border-[#E8A33D]/50 transition-colors overflow-hidden">
@@ -269,32 +698,58 @@ export function MessageComposer({
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            aria-label="Dosya, görsel veya video yükle (15 MB'a kadar)"
-            title="Dosya, görsel veya video yükle (15 MB'a kadar)"
+            aria-label="Dosya, görsel veya video yükle (25 MB'a kadar)"
+            title="Dosya, görsel veya video yükle (25 MB'a kadar)"
             className="p-2 rounded-xl text-zinc-300 hover:text-[#F5C56B] hover:bg-white/[0.06] transition-all active:scale-90 shrink-0"
           >
             <Paperclip className="w-5 h-5" />
           </button>
 
           <textarea
+            ref={textareaRef}
             rows={1}
             value={content}
             onChange={(e) => {
               setContent(e.target.value);
+              setCursorPos(e.target.selectionStart ?? e.target.value.length);
+              setCommandError(null);
+              setSelectedIndex(0);
               triggerTyping(e.target.value);
             }}
+            onClick={(e) => setCursorPos(e.currentTarget.selectionStart ?? content.length)}
+            onKeyUp={(e) => setCursorPos(e.currentTarget.selectionStart ?? content.length)}
             onKeyDown={handleKeyDown}
             onPaste={handlePaste}
             aria-label={placeholder}
-            placeholder={placeholder}
+            placeholder={`${placeholder} (/ komutlar, @ bahset)`}
             className="flex-1 bg-transparent py-2 text-sm leading-5 text-white placeholder:text-zinc-500 placeholder:truncate resize-none max-h-36 focus:outline-none min-w-0"
           />
 
           <button
             type="button"
             onClick={() => {
+              setShowCommandHelp((v) => !v);
+              setShowGif(false);
+              setShowEmoji(false);
+            }}
+            aria-label="Topluluk komutları"
+            aria-expanded={showCommandHelp}
+            title="Topluluk komutları (/yardim)"
+            className={`p-2 rounded-xl transition-all active:scale-90 shrink-0 ${
+              showCommandHelp
+                ? 'bg-[#E8A33D]/15 text-[#F5C56B]'
+                : 'text-zinc-400 hover:text-[#F5C56B] hover:bg-white/[0.06]'
+            }`}
+          >
+            <Slash className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
               setShowGif((v) => !v);
               setShowEmoji(false);
+              setShowCommandHelp(false);
             }}
             aria-label="GIF seç"
             aria-expanded={showGif}
@@ -313,6 +768,7 @@ export function MessageComposer({
             onClick={() => {
               setShowEmoji((v) => !v);
               setShowGif(false);
+              setShowCommandHelp(false);
             }}
             aria-label="Emoji seç"
             aria-expanded={showEmoji}
@@ -328,7 +784,7 @@ export function MessageComposer({
 
           <button
             type="button"
-            onClick={handleSubmit}
+            onClick={() => void handleSubmit()}
             disabled={!canSend}
             aria-label="Mesajı gönder"
             className="px-3.5 py-2 rounded-xl bg-[#E8A33D] hover:bg-[#F2B452] disabled:opacity-40 disabled:hover:bg-[#E8A33D] text-[#0C0D10] text-sm font-semibold flex items-center gap-1.5 transition-all active:scale-95 shrink-0 whitespace-nowrap"

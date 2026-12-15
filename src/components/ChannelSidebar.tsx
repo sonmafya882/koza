@@ -13,6 +13,9 @@ import {
   MessageSquareText,
   Mic,
   MicOff,
+  Monitor,
+  MonitorOff,
+  MonitorUp,
   PhoneOff,
   Plus,
   Search,
@@ -56,6 +59,7 @@ interface ChannelSidebarProps {
   voiceMuted: boolean;
   voiceDeafened: boolean;
   voiceListenOnly: boolean;
+  isStreaming?: boolean;
   width?: number;
   isResizing?: boolean;
   onResizeStart?: (e: PointerEvent<HTMLDivElement>) => void;
@@ -69,6 +73,9 @@ interface ChannelSidebarProps {
   onSelectChannel: (channel: Channel) => void;
   onJoinVoiceChannel: (channel: Channel) => void;
   onOpenVoiceStage?: () => void;
+  onOpenGoLive?: () => void;
+  onStopStream?: () => void;
+  onWatchStream?: (channel: Channel) => void;
   onLeaveVoiceChannel: () => void;
   onToggleVoiceMute: () => void;
   onToggleVoiceDeafen: () => void;
@@ -77,6 +84,7 @@ interface ChannelSidebarProps {
   onStartDmByUsername?: (username: string) => Promise<void> | void;
   onOpenCreateChannel: (defaultType?: ChannelType) => void;
   onOpenRolesModal?: () => void;
+  onOpenServerSettings?: (serverId: string) => void;
   onOpenQuickProfile?: () => void;
   onOpenSettingsModal: (tab?: SettingsTabId) => void;
 }
@@ -99,6 +107,7 @@ export function ChannelSidebar({
   voiceMuted,
   voiceDeafened,
   voiceListenOnly,
+  isStreaming = false,
   width,
   isResizing = false,
   onResizeStart,
@@ -112,6 +121,9 @@ export function ChannelSidebar({
   onSelectChannel,
   onJoinVoiceChannel,
   onOpenVoiceStage,
+  onOpenGoLive,
+  onStopStream,
+  onWatchStream,
   onLeaveVoiceChannel,
   onToggleVoiceMute,
   onToggleVoiceDeafen,
@@ -120,6 +132,7 @@ export function ChannelSidebar({
   onStartDmByUsername,
   onOpenCreateChannel,
   onOpenRolesModal,
+  onOpenServerSettings,
   onOpenQuickProfile,
   onOpenSettingsModal,
 }: ChannelSidebarProps) {
@@ -148,17 +161,23 @@ export function ChannelSidebar({
     [announcementChannels, pollChannels, forumChannels],
   );
 
-  const otherUsers = directoryUsers.filter(
-    (u) =>
-      u.id !== currentUser.id &&
-      (u.displayName.toLowerCase().includes(userFilter.toLowerCase()) ||
-        u.username.toLowerCase().includes(userFilter.toLowerCase())),
-  );
-
+  const normalizedFilter = userFilter.trim().toLowerCase();
   const pendingIncomingCount = friends.filter(
     (f) => f.status === 'pending' && f.direction === 'incoming',
   ).length;
-  const acceptedFriends = friends.filter((f) => f.status === 'accepted');
+  const acceptedFriends = friends.filter(
+    (f) =>
+      f.status === 'accepted' &&
+      (!normalizedFilter ||
+        f.peer.displayName.toLowerCase().includes(normalizedFilter) ||
+        f.peer.username.toLowerCase().includes(normalizedFilter)),
+  );
+  const filteredDmThreads = dmThreads.filter(
+    (dm) =>
+      !normalizedFilter ||
+      dm.peer.displayName.toLowerCase().includes(normalizedFilter) ||
+      dm.peer.username.toLowerCase().includes(normalizedFilter),
+  );
 
   const renderChannelIcon = (ch: Channel, active: boolean) => {
     const baseClass = `w-4 h-4 shrink-0 ${
@@ -209,12 +228,13 @@ export function ChannelSidebar({
   const renderVoiceChannelRow = (ch: Channel) => {
     const isConnectedHere = activeVoiceChannel?.id === ch.id;
     const speakers = voiceParticipantsByChannel[ch.id] ?? [];
+    const hasLiveStream = speakers.some((p) => p.isStreaming);
 
     return (
       <div key={ch.id} className="space-y-1">
         <button
           type="button"
-          onClick={() => onJoinVoiceChannel(ch)}
+          onClick={() => (hasLiveStream && onWatchStream ? onWatchStream(ch) : onJoinVoiceChannel(ch))}
           aria-label={`Ses kanalına katıl: ${ch.name}`}
           className={`group relative w-full px-2.5 py-2 rounded-xl flex items-center gap-2.5 text-sm transition-colors text-left ${
             isConnectedHere
@@ -230,6 +250,12 @@ export function ChannelSidebar({
             }`}
           />
           <span className="truncate flex-1">{ch.name}</span>
+          {hasLiveStream && (
+            <span className="px-1.5 py-0.5 rounded bg-[#2EC486]/20 border border-[#2EC486]/40 text-[#7CE5B5] text-[10px] font-semibold inline-flex items-center gap-1 shrink-0">
+              <Monitor className="w-3 h-3" />
+              <span>Ekran</span>
+            </span>
+          )}
           {speakers.length > 0 && (
             <span className="text-[11px] font-mono-nums text-zinc-400 shrink-0">
               {speakers.length}
@@ -261,6 +287,15 @@ export function ChannelSidebar({
                   {p.displayName}
                 </span>
                 <div className="flex items-center gap-1 shrink-0">
+                  {p.isStreaming && (
+                    <span
+                      title="Ekran paylaşıyor"
+                      className="px-1.5 py-0.5 rounded bg-[#2EC486]/15 border border-[#2EC486]/35 text-[9px] font-semibold text-[#7CE5B5] inline-flex items-center gap-0.5"
+                    >
+                      <Monitor className="w-2.5 h-2.5" />
+                      <span>Ekran</span>
+                    </span>
+                  )}
                   {p.muted && (
                     <MicOff aria-label="Mikrofon kapalı" className="w-3.5 h-3.5 text-rose-400" />
                   )}
@@ -295,6 +330,7 @@ export function ChannelSidebar({
         onSelectDmHome={onSelectDmHome}
         onSelectServer={onSelectServer}
         onOpenServerModal={onOpenServerModal}
+        onOpenServerSettings={onOpenServerSettings}
         onCollapsePanel={onCollapsePanel}
       />
 
@@ -304,7 +340,20 @@ export function ChannelSidebar({
           <h2 className="font-display text-sm font-bold text-white truncate flex-1">
             {activeServer.name}
           </h2>
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1 shrink-0">
+            {onOpenServerSettings && (
+              <motion.button
+                type="button"
+                whileHover={{ scale: 1.05 }}
+                whileTap={{ scale: 0.94 }}
+                onClick={() => onOpenServerSettings(activeServer.id)}
+                aria-label="Sunucu ayarları"
+                title="Sunucu Ayarları (veya sunucu simgesine basılı tutun)"
+                className="p-1.5 rounded-lg bg-[#1C2029] hover:bg-[#252A36] border border-white/10 text-zinc-300 hover:text-white transition-colors shrink-0 cursor-pointer"
+              >
+                <Settings className="w-3.5 h-3.5" />
+              </motion.button>
+            )}
             {onOpenRolesModal && (
               <motion.button
                 type="button"
@@ -326,10 +375,10 @@ export function ChannelSidebar({
               onClick={onOpenInviteModal}
               aria-label="Sunucuya davet et"
               title={`Davet Et (${activeServer.inviteCode})`}
-              className="px-2.5 py-1 rounded-lg bg-[#E8A33D]/15 hover:bg-[#E8A33D]/25 border border-[#E8A33D]/35 text-[11px] font-semibold text-[#F8D082] flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="px-2 py-1 rounded-lg bg-[#E8A33D]/15 hover:bg-[#E8A33D]/25 border border-[#E8A33D]/35 text-[11px] font-semibold text-[#F8D082] flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Share2 className="w-3 h-3" />
-              <span>Davet Et</span>
+              <span>Davet</span>
             </motion.button>
           </div>
         </div>
@@ -514,17 +563,49 @@ export function ChannelSidebar({
           </div>
         ) : (
           <div className="space-y-4">
-            {/* Search users */}
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
-                value={userFilter}
-                onChange={(e) => setUserFilter(e.target.value)}
-                aria-label="Kişi ara"
-                placeholder="Kişi ara..."
-                className="w-full pl-8 pr-3 py-2 rounded-xl bg-[#0E0F13] border border-white/[0.08] text-xs text-white placeholder:text-zinc-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E8A33D]"
-              />
+            {/* Search DM or lookup @username */}
+            <div className="space-y-2">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={userFilter}
+                  onChange={(e) => {
+                    setUserFilter(e.target.value);
+                    setLookupError(null);
+                  }}
+                  aria-label="DM sohbet veya kullanıcı adı ara"
+                  placeholder="Sohbet veya @kullanici ara..."
+                  className="w-full pl-8 pr-3 py-2 rounded-xl bg-[#0E0F13] border border-white/[0.08] text-xs text-white placeholder:text-zinc-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E8A33D]"
+                />
+              </div>
+              {onStartDmByUsername && userFilter.trim().replace(/^@/, '').length >= 3 && (
+                <button
+                  type="button"
+                  disabled={lookupBusy}
+                  onClick={async () => {
+                    const handle = userFilter.trim().replace(/^@/, '');
+                    setLookupError(null);
+                    setLookupBusy(true);
+                    try {
+                      await onStartDmByUsername(handle);
+                      setUserFilter('');
+                    } catch (err) {
+                      setLookupError(
+                        err instanceof Error ? err.message : 'Kullanıcı bulunamadı.',
+                      );
+                    } finally {
+                      setLookupBusy(false);
+                    }
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded-xl bg-[#1D212A] hover:bg-[#272C38] border border-white/10 text-[11px] font-semibold text-[#F8D082] transition-all active:scale-[0.97]"
+                >
+                  {lookupBusy
+                    ? 'Aranıyor...'
+                    : `@${userFilter.trim().replace(/^@/, '')} ile DM başlat`}
+                </button>
+              )}
+              {lookupError && <p className="text-[11px] text-rose-400 px-1">{lookupError}</p>}
             </div>
 
             {/* Friends Hub shortcut */}
@@ -574,7 +655,7 @@ export function ChannelSidebar({
                 </button>
               ) : (
                 <div className="space-y-1">
-                  {acceptedFriends.slice(0, 6).map((rel) => (
+                  {acceptedFriends.slice(0, 8).map((rel) => (
                     <button
                       key={rel.id}
                       type="button"
@@ -601,11 +682,11 @@ export function ChannelSidebar({
               )}
             </div>
 
-            {dmThreads.length > 0 && (
+            {filteredDmThreads.length > 0 && (
               <div>
-                <div className="px-1.5 mb-1.5 text-xs font-medium text-zinc-400">Sohbetler</div>
+                <div className="px-1.5 mb-1.5 text-xs font-medium text-zinc-400">Direkt Sohbetler</div>
                 <div className="space-y-1">
-                  {dmThreads.map((dm) => {
+                  {filteredDmThreads.map((dm) => {
                     const active = dm.id === activeDmThreadId;
                     return (
                       <button
@@ -640,72 +721,6 @@ export function ChannelSidebar({
                 </div>
               </div>
             )}
-
-            <div>
-              <div className="px-1.5 mb-1.5 text-xs font-medium text-zinc-400">
-                Sunucu Üyeleri
-              </div>
-              {otherUsers.length === 0 ? (
-                <div className="px-2 space-y-2">
-                  <p className="text-xs text-zinc-500">
-                    {userFilter.trim()
-                      ? 'Sunucu üyelerinde eşleşme bulunamadı.'
-                      : 'Ortak sunucularda henüz başka üye yok.'}
-                  </p>
-                  {onStartDmByUsername && userFilter.trim().replace(/^@/, '').length >= 3 && (
-                    <button
-                      type="button"
-                      disabled={lookupBusy}
-                      onClick={async () => {
-                        const handle = userFilter.trim().replace(/^@/, '');
-                        setLookupError(null);
-                        setLookupBusy(true);
-                        try {
-                          await onStartDmByUsername(handle);
-                          setUserFilter('');
-                        } catch (err) {
-                          setLookupError(
-                            err instanceof Error ? err.message : 'Kullanıcı bulunamadı.',
-                          );
-                        } finally {
-                          setLookupBusy(false);
-                        }
-                      }}
-                      className="w-full px-2.5 py-1.5 rounded-xl bg-[#1D212A] hover:bg-[#272C38] border border-white/10 text-[11px] font-semibold text-[#F8D082] transition-all active:scale-[0.97]"
-                    >
-                      {lookupBusy
-                        ? 'Aranıyor...'
-                        : `@${userFilter.trim().replace(/^@/, '')} ile sohbet başlat`}
-                    </button>
-                  )}
-                  {lookupError && <p className="text-[11px] text-rose-400">{lookupError}</p>}
-                </div>
-              ) : (
-                <div className="space-y-0.5">
-                  {otherUsers.map((u) => (
-                    <button
-                      key={u.id}
-                      type="button"
-                      onClick={() => onStartDmWithUser(u.id)}
-                      className="w-full px-2.5 py-1.5 rounded-xl flex items-center gap-2.5 text-left text-zinc-300 hover:bg-white/[0.04] hover:text-white transition-all active:scale-[0.98]"
-                    >
-                      <Avatar
-                        name={u.displayName}
-                        avatarUrl={u.avatarUrl}
-                        size="sm"
-                        online={u.online}
-                        presenceStatus={u.presenceStatus}
-                        showPresence
-                      />
-                      <div className="min-w-0 flex-1">
-                        <div className="text-xs font-medium truncate">{u.displayName}</div>
-                        <div className="text-[11px] text-zinc-500 truncate">@{u.username}</div>
-                      </div>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
           </div>
         )}
       </div>
@@ -782,6 +797,26 @@ export function ChannelSidebar({
               <span>{voiceDeafened ? 'Sağır' : 'Kulaklık'}</span>
             </button>
           </div>
+
+          {(onOpenGoLive || onStopStream) && (
+            <button
+              type="button"
+              data-testid="sidebar-go-live-btn"
+              onClick={() => (isStreaming ? onStopStream?.() : onOpenGoLive?.())}
+              className={`w-full py-1.5 px-2.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer ${
+                isStreaming
+                  ? 'bg-rose-500 hover:bg-rose-400 text-white'
+                  : 'bg-[#2EC486]/15 hover:bg-[#2EC486]/25 border border-[#2EC486]/35 text-[#7CE5B5]'
+              }`}
+            >
+              {isStreaming ? (
+                <MonitorOff className="w-3.5 h-3.5 shrink-0" />
+              ) : (
+                <MonitorUp className="w-3.5 h-3.5 shrink-0" />
+              )}
+              <span>{isStreaming ? 'Paylaşımı Durdur' : 'Ekran Paylaş'}</span>
+            </button>
+          )}
         </div>
       )}
 

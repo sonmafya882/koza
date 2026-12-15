@@ -913,6 +913,10 @@ export async function createServerInFirestore(
   user: UserProfile,
   name: string,
   iconColor = '#E8A33D',
+  options?: {
+    avatarUrl?: string | null;
+    channels?: Array<{ name: string; topic: string; type: ChannelType }>;
+  },
 ): Promise<ServerSummary> {
   const cleanName = clampTextField(name, 50);
   if (cleanName.length < 2) {
@@ -922,10 +926,21 @@ export async function createServerInFirestore(
   const inviteCode = crypto.randomUUID().replace(/-/g, '').slice(0, 8).toUpperCase();
   const safeColor = sanitizeHexColor(iconColor, '#E8A33D');
   const iconText = makeServerInitials(cleanName);
+  const safeAvatarUrl =
+    typeof options?.avatarUrl === 'string' &&
+    options.avatarUrl.trim().length > 0 &&
+    options.avatarUrl.length <= 150_000
+      ? options.avatarUrl
+      : null;
 
-  const chGenelId = `ch_${crypto.randomUUID()}`;
-  const chMedyaId = `ch_${crypto.randomUUID()}`;
-  const chSesliId = `ch_${crypto.randomUUID()}`;
+  const channelDefs =
+    options?.channels && options.channels.length > 0
+      ? options.channels.slice(0, 10)
+      : [
+          { name: 'genel', topic: 'Sunucu genel sohbet kanalı.', type: 'text' as ChannelType },
+          { name: 'medya', topic: 'Fotoğraf ve medya galerisi.', type: 'media' as ChannelType },
+          { name: 'sesli-sohbet', topic: 'Canlı sesli sohbet odası.', type: 'voice' as ChannelType },
+        ];
 
   const batch = writeBatch(firestoreDb);
   batch.set(doc(firestoreDb, 'servers', serverId), {
@@ -933,7 +948,7 @@ export async function createServerInFirestore(
     name: cleanName,
     iconText,
     iconColor: safeColor,
-    avatarUrl: null,
+    avatarUrl: safeAvatarUrl,
     inviteCode,
     ownerId: user.id,
     createdAt: serverTimestamp(),
@@ -958,32 +973,37 @@ export async function createServerInFirestore(
     joinedAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
-  batch.set(doc(firestoreDb, 'servers', serverId, 'channels', chGenelId), {
-    id: chGenelId,
-    serverId,
-    name: 'genel',
-    topic: 'Sunucu genel sohbet kanalı.',
-    type: 'text',
-    position: 0,
-    createdAt: serverTimestamp(),
-  });
-  batch.set(doc(firestoreDb, 'servers', serverId, 'channels', chMedyaId), {
-    id: chMedyaId,
-    serverId,
-    name: 'medya',
-    topic: 'Fotoğraf ve medya galerisi.',
-    type: 'media',
-    position: 1,
-    createdAt: serverTimestamp(),
-  });
-  batch.set(doc(firestoreDb, 'servers', serverId, 'channels', chSesliId), {
-    id: chSesliId,
-    serverId,
-    name: 'sesli-sohbet',
-    topic: 'Canlı sesli sohbet odası.',
-    type: 'voice',
-    position: 2,
-    createdAt: serverTimestamp(),
+
+  const now = Date.now();
+  const createdChannels: Channel[] = channelDefs.map((def, idx) => {
+    const chId = `ch_${crypto.randomUUID()}`;
+    const chType = normalizeChannelType(def.type);
+    const chName =
+      def.name
+        .trim()
+        .toLowerCase()
+        .replace(/\s+/g, '-')
+        .replace(/[^a-z0-9çğıöşü-]/gi, '')
+        .slice(0, 36) || `kanal-${idx + 1}`;
+    const chTopic = clampTextField(def.topic, 140, '');
+    batch.set(doc(firestoreDb, 'servers', serverId, 'channels', chId), {
+      id: chId,
+      serverId,
+      name: chName,
+      topic: chTopic,
+      type: chType,
+      position: idx,
+      createdAt: serverTimestamp(),
+    });
+    return {
+      id: chId,
+      serverId,
+      name: chName,
+      topic: chTopic,
+      type: chType,
+      position: idx,
+      createdAt: now + idx,
+    };
   });
 
   try {
@@ -998,45 +1018,58 @@ export async function createServerInFirestore(
     handleFirestoreError(err, OperationType.CREATE, `servers/${serverId}`);
   }
 
-  const now = Date.now();
   return {
     id: serverId,
     name: cleanName,
     iconText,
     iconColor: safeColor,
-    avatarUrl: null,
+    avatarUrl: safeAvatarUrl,
     inviteCode,
     ownerId: user.id,
     createdAt: now,
-    channels: [
-      {
-        id: chGenelId,
-        serverId,
-        name: 'genel',
-        topic: 'Sunucu genel sohbet kanalı.',
-        type: 'text',
-        position: 0,
-        createdAt: now,
-      },
-      {
-        id: chMedyaId,
-        serverId,
-        name: 'medya',
-        topic: 'Fotoğraf ve medya galerisi.',
-        type: 'media',
-        position: 1,
-        createdAt: now + 1,
-      },
-      {
-        id: chSesliId,
-        serverId,
-        name: 'sesli-sohbet',
-        topic: 'Canlı sesli sohbet odası.',
-        type: 'voice',
-        position: 2,
-        createdAt: now + 2,
-      },
-    ],
+    channels: createdChannels,
+  };
+}
+
+export async function updateServerInFirestore(
+  serverId: string,
+  patch: {
+    name: string;
+    iconColor: string;
+    avatarUrl: string | null;
+  },
+): Promise<{ name: string; iconText: string; iconColor: string; avatarUrl: string | null }> {
+  const cleanName = clampTextField(patch.name, 50);
+  if (cleanName.length < 2) {
+    throw new Error('Sunucu adı en az 2 karakter olmalıdır.');
+  }
+  const safeColor = sanitizeHexColor(patch.iconColor, '#E8A33D');
+  const iconText = makeServerInitials(cleanName);
+  const safeAvatarUrl =
+    typeof patch.avatarUrl === 'string' &&
+    patch.avatarUrl.trim().length > 0 &&
+    patch.avatarUrl.length <= 150_000
+      ? patch.avatarUrl
+      : null;
+
+  const ref = doc(firestoreDb, 'servers', serverId);
+  try {
+    await updateDoc(ref, {
+      name: cleanName,
+      iconText,
+      iconColor: safeColor,
+      avatarUrl: safeAvatarUrl,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, ref.path);
+  }
+
+  return {
+    name: cleanName,
+    iconText,
+    iconColor: safeColor,
+    avatarUrl: safeAvatarUrl,
   };
 }
 
@@ -1411,6 +1444,8 @@ export async function deleteMessageInFirestore(input: {
         : null;
   if (!msgRef) return;
   try {
+    const existingSnap = await getDoc(msgRef);
+    if (!existingSnap.exists()) return;
     await deleteDoc(msgRef);
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, msgRef.path);
@@ -2225,6 +2260,16 @@ export function subscribeServerVoiceParticipants(
           muted: Boolean(data.muted),
           deafened: Boolean(data.deafened),
           speaking: Boolean(data.speaking),
+          isStreaming: Boolean(data.isStreaming),
+          streamTitle: typeof data.streamTitle === 'string' ? data.streamTitle : '',
+          streamSource:
+            data.streamSource === 'screen' || data.streamSource === 'camera'
+              ? data.streamSource
+              : null,
+          streamStartedAt:
+            typeof data.streamStartedAt === 'number' && Number.isFinite(data.streamStartedAt)
+              ? data.streamStartedAt
+              : null,
           joinedAt: toMillis(data.joinedAt),
         };
       });
@@ -2256,6 +2301,10 @@ export async function joinVoiceInFirestore(input: {
       muted: Boolean(input.muted),
       deafened: Boolean(input.deafened),
       speaking: false,
+      isStreaming: false,
+      streamTitle: '',
+      streamSource: null,
+      streamStartedAt: null,
       joinedAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -2270,12 +2319,32 @@ export async function updateVoiceStateInFirestore(input: {
   muted?: boolean;
   deafened?: boolean;
   speaking?: boolean;
+  isStreaming?: boolean;
+  streamTitle?: string;
+  streamSource?: 'screen' | 'camera' | null;
+  streamStartedAt?: number | null;
 }): Promise<void> {
   const ref = doc(firestoreDb, 'servers', input.serverId, 'voice_participants', input.userId);
   const patch: Record<string, unknown> = { updatedAt: serverTimestamp() };
   if (typeof input.muted === 'boolean') patch.muted = input.muted;
   if (typeof input.deafened === 'boolean') patch.deafened = input.deafened;
   if (typeof input.speaking === 'boolean') patch.speaking = input.speaking;
+  if (typeof input.isStreaming === 'boolean') patch.isStreaming = input.isStreaming;
+  if (typeof input.streamTitle === 'string') {
+    patch.streamTitle = clampTextField(input.streamTitle, 80, '');
+  }
+  if (input.streamSource !== undefined) {
+    patch.streamSource =
+      input.streamSource === 'screen' || input.streamSource === 'camera'
+        ? input.streamSource
+        : null;
+  }
+  if (input.streamStartedAt !== undefined) {
+    patch.streamStartedAt =
+      typeof input.streamStartedAt === 'number' && Number.isFinite(input.streamStartedAt)
+        ? Math.max(0, Math.floor(input.streamStartedAt))
+        : null;
+  }
   try {
     await updateDoc(ref, patch);
   } catch {

@@ -1,14 +1,22 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowRight,
+  BarChart3,
+  BookOpen,
+  CalendarDays,
   Check,
+  Dices,
   Download,
   File as FileIcon,
+  Info,
   Maximize2,
   Megaphone,
   Pencil,
+  Radio,
   Reply,
   SmilePlus,
+  Sparkles,
   Trash2,
   Users,
   X,
@@ -16,10 +24,13 @@ import {
 import type { Attachment, ChannelType, ChatMessage, ServerSummary } from '../types/chat';
 import { useResolvedFileUrl } from '../utils/blobCache';
 import {
+  extractCalloutBlock,
   formatFileSize,
   formatMessageTimestamp,
   formatShortTime,
   groupMessages,
+  parseMessageSegments,
+  type MessageCalloutType,
 } from '../utils/chatLogic';
 import { Avatar } from './Avatar';
 
@@ -208,6 +219,7 @@ interface MessageListProps {
   timeFormat?: '24h' | '12h';
   showAvatars?: boolean;
   largeMediaPreview?: boolean;
+  canModerateMessages?: boolean;
   onReply: (message: ChatMessage) => void;
   onToggleReaction: (messageId: string, emoji: string) => void;
   onEditMessage: (messageId: string, content: string) => Promise<void>;
@@ -218,6 +230,88 @@ interface MessageListProps {
 }
 
 const QUICK_REACTIONS = ['❤️', '🔥', '👍', '😂', '😮', '🎉'];
+
+const CALLOUT_STYLES: Record<
+  MessageCalloutType,
+  {
+    wrapper: string;
+    titleColor: string;
+    icon: typeof Info;
+  }
+> = {
+  yayin: {
+    wrapper: 'bg-[#211319] border-rose-500/40',
+    titleColor: 'text-rose-300',
+    icon: Radio,
+  },
+  duyuru: {
+    wrapper: 'bg-[#1B1712] border-[#E8A33D]/35',
+    titleColor: 'text-[#F8D082]',
+    icon: Megaphone,
+  },
+  bilgi: {
+    wrapper: 'bg-[#121923] border-[#38BDF8]/35',
+    titleColor: 'text-[#7DD3FC]',
+    icon: Info,
+  },
+  uyari: {
+    wrapper: 'bg-[#211518] border-rose-500/40',
+    titleColor: 'text-rose-300',
+    icon: AlertTriangle,
+  },
+  kural: {
+    wrapper: 'bg-[#131C18] border-[#2EC486]/35',
+    titleColor: 'text-[#7CE5B5]',
+    icon: BookOpen,
+  },
+  etkinlik: {
+    wrapper: 'bg-[#191625] border-[#A78BFA]/35',
+    titleColor: 'text-[#C4B5FD]',
+    icon: CalendarDays,
+  },
+  oylama: {
+    wrapper: 'bg-[#131C19] border-[#2EC486]/35',
+    titleColor: 'text-[#7CE5B5]',
+    icon: BarChart3,
+  },
+  zar: {
+    wrapper: 'bg-[#171922] border-[#E8A33D]/30',
+    titleColor: 'text-[#F8D082]',
+    icon: Dices,
+  },
+  secim: {
+    wrapper: 'bg-[#161923] border-[#38BDF8]/30',
+    titleColor: 'text-[#7DD3FC]',
+    icon: Sparkles,
+  },
+};
+
+function renderFormattedTokens(text: string) {
+  const tokens = parseMessageSegments(text);
+  return tokens.map((token, idx) => {
+    if (token.type === 'text') {
+      return <span key={idx}>{token.value}</span>;
+    }
+    if (token.kind === 'everyone' || token.kind === 'here') {
+      return (
+        <span
+          key={idx}
+          className="inline-block px-1.5 py-0.5 rounded-md bg-[#E8A33D]/20 text-[#F8D082] font-semibold"
+        >
+          {token.value}
+        </span>
+      );
+    }
+    return (
+      <span
+        key={idx}
+        className="inline-block px-1.5 py-0.5 rounded-md bg-[#2EC486]/15 text-[#7CE5B5] font-medium"
+      >
+        {token.value}
+      </span>
+    );
+  });
+}
 
 export function MessageList({
   messages,
@@ -233,6 +327,7 @@ export function MessageList({
   timeFormat = '24h',
   showAvatars = true,
   largeMediaPreview = true,
+  canModerateMessages = false,
   onReply,
   onToggleReaction,
   onEditMessage,
@@ -247,6 +342,7 @@ export function MessageList({
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState('');
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [reactionPickerFor, setReactionPickerFor] = useState<string | null>(null);
 
   useEffect(() => {
@@ -266,6 +362,16 @@ export function MessageList({
     await onEditMessage(messageId, trimmed);
     setEditingId(null);
     setEditDraft('');
+  };
+
+  const triggerDelete = async (messageId: string) => {
+    if (deletingId === messageId) return;
+    setDeletingId(messageId);
+    try {
+      await onDeleteMessage(messageId);
+    } finally {
+      setDeletingId((prev) => (prev === messageId ? null : prev));
+    }
   };
 
   if (loading) {
@@ -353,29 +459,28 @@ export function MessageList({
                       >
                         <Reply className="w-3.5 h-3.5" />
                       </button>
-                      {isOwn && (
-                        <>
-                          {msg.content && (
-                            <button
-                              type="button"
-                              onClick={() => startEdit(msg)}
-                              aria-label="Mesajı düzenle"
-                              title="Düzenle"
-                              className="p-1.5 rounded-lg text-zinc-300 hover:text-white hover:bg-white/10"
-                            >
-                              <Pencil className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => onDeleteMessage(msg.id)}
-                            aria-label="Mesajı sil"
-                            title="Sil"
-                            className="p-1.5 rounded-lg text-zinc-300 hover:text-rose-400 hover:bg-rose-500/10"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </>
+                      {isOwn && msg.content && (
+                        <button
+                          type="button"
+                          onClick={() => startEdit(msg)}
+                          aria-label="Mesajı düzenle"
+                          title="Düzenle"
+                          className="p-1.5 rounded-lg text-zinc-300 hover:text-white hover:bg-white/10"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                      {(isOwn || canModerateMessages) && (
+                        <button
+                          type="button"
+                          disabled={deletingId === msg.id}
+                          onClick={() => void triggerDelete(msg.id)}
+                          aria-label="Mesajı sil"
+                          title="Sil"
+                          className="p-1.5 rounded-lg text-zinc-300 hover:text-rose-400 hover:bg-rose-500/10 disabled:opacity-40"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
                       )}
                     </div>
                   )}
@@ -493,18 +598,39 @@ export function MessageList({
                           </div>
                         </div>
                       ) : (
-                        msg.content && (
-                          <p className={`${bodySizeClass} text-zinc-200 leading-relaxed whitespace-pre-wrap break-words`}>
-                            {msg.content}
-                            {msg.editedAt && (
-                              <span className="text-[11px] text-zinc-500 ml-1.5">(düzenlendi)</span>
-                            )}
-                          </p>
-                        )
+                        msg.content && (() => {
+                          const callout = extractCalloutBlock(msg.content);
+                          if (callout.calloutType && callout.label) {
+                            const style = CALLOUT_STYLES[callout.calloutType];
+                            const CalloutIcon = style.icon;
+                            return (
+                              <div className={`mt-1.5 rounded-xl border px-3.5 py-2.5 space-y-1.5 max-w-2xl ${style.wrapper}`}>
+                                <div className={`flex items-center gap-1.5 text-xs font-bold ${style.titleColor}`}>
+                                  <CalloutIcon className="w-3.5 h-3.5 shrink-0" />
+                                  <span>{callout.label}</span>
+                                </div>
+                                <p className={`${bodySizeClass} text-zinc-100 leading-relaxed whitespace-pre-wrap break-words`}>
+                                  {renderFormattedTokens(callout.body)}
+                                  {msg.editedAt && (
+                                    <span className="text-[11px] text-zinc-500 ml-1.5">(düzenlendi)</span>
+                                  )}
+                                </p>
+                              </div>
+                            );
+                          }
+                          return (
+                            <p className={`${bodySizeClass} text-zinc-200 leading-relaxed whitespace-pre-wrap break-words`}>
+                              {renderFormattedTokens(msg.content)}
+                              {msg.editedAt && (
+                                <span className="text-[11px] text-zinc-500 ml-1.5">(düzenlendi)</span>
+                              )}
+                            </p>
+                          );
+                        })()
                       )}
 
                       {/* Animated GIF */}
-                      {msg.gifUrl && (
+                      {msg.gifUrl && msg.gifUrl.trim() && (
                         <div className="mt-2 inline-block rounded-2xl overflow-hidden border border-white/10 bg-[#0C0D10] max-w-xs">
                           <button
                             type="button"
@@ -517,7 +643,7 @@ export function MessageList({
                                   mimeType: 'image/gif',
                                   sizeBytes: 0,
                                   kind: 'image',
-                                  url: msg.gifUrl!,
+                                  url: msg.gifUrl!.trim(),
                                   createdAt: msg.createdAt,
                                 },
                                 msg.author.displayName,
@@ -528,7 +654,7 @@ export function MessageList({
                             className="block relative group/gif focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E8A33D]"
                           >
                             <img
-                              src={msg.gifUrl}
+                              src={msg.gifUrl.trim()}
                               alt="GIF"
                               referrerPolicy="no-referrer"
                               className={`${largeMediaPreview ? 'max-h-60' : 'max-h-40'} w-auto object-contain bg-[#14161B]`}
@@ -551,9 +677,9 @@ export function MessageList({
                               className="w-12 h-12 rounded-xl overflow-hidden flex items-center justify-center font-display font-bold text-sm text-white shrink-0 border border-white/10"
                               style={{ backgroundColor: msg.invite.iconColor }}
                             >
-                              {msg.invite.avatarUrl ? (
+                              {msg.invite.avatarUrl && msg.invite.avatarUrl.trim() ? (
                                 <img
-                                  src={msg.invite.avatarUrl}
+                                  src={msg.invite.avatarUrl.trim()}
                                   alt={msg.invite.name}
                                   referrerPolicy="no-referrer"
                                   className="w-full h-full object-cover"

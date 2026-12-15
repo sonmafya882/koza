@@ -377,8 +377,11 @@ test('access control helpers normalize emails, enforce verified admin check, and
 });
 
 test('chunk helpers split and reassemble multi-chunk payloads accurately', async () => {
-  const { splitStringIntoChunks, joinChunkStrings, MAX_CHUNKED_UPLOAD_BYTES } = await import('./chatLogic');
-  assert.equal(MAX_CHUNKED_UPLOAD_BYTES, 15 * 1024 * 1024);
+  const { splitStringIntoChunks, joinChunkStrings, MAX_CHUNKED_UPLOAD_BYTES, BLOB_CHUNK_CHAR_SIZE } = await import('./chatLogic');
+  assert.equal(MAX_CHUNKED_UPLOAD_BYTES, 25 * 1024 * 1024);
+
+  const estimated25MbBase64Chars = Math.ceil(MAX_CHUNKED_UPLOAD_BYTES / 3) * 4 + 64;
+  assert.equal(Math.ceil(estimated25MbBase64Chars / BLOB_CHUNK_CHAR_SIZE) <= 76, true);
 
   const sample = 'ABCDEFGHIJKLMN';
   const chunks = splitStringIntoChunks(sample, 4);
@@ -436,3 +439,141 @@ test('server role and co-member helpers normalize, sort, and isolate server memb
     ['u1', 'u2'],
   );
 });
+
+test('server templates, slash commands, callouts, and mention parsers behave accurately', async () => {
+  const {
+    SERVER_TEMPLATES,
+    KORA_SLASH_COMMANDS,
+    parseSlashCommand,
+    extractCalloutBlock,
+    parseMessageSegments,
+    doesMessageMentionUser,
+  } = await import('./chatLogic');
+
+  assert.equal(SERVER_TEMPLATES.length >= 4, true);
+  assert.equal(KORA_SLASH_COMMANDS.some((c) => c.command === 'duyuru'), true);
+  assert.equal(KORA_SLASH_COMMANDS.some((c) => c.command === 'bilgi'), true);
+
+  assert.deepEqual(parseSlashCommand('/duyuru Yeni etkinlik başlıyor!'), {
+    kind: 'message',
+    content: '[DUYURU] @everyone\nYeni etkinlik başlıyor!',
+  });
+  assert.deepEqual(parseSlashCommand('/bilgi Sunucu bakımı tamamlandı.'), {
+    kind: 'message',
+    content: '[BİLGİ]\nSunucu bakımı tamamlandı.',
+  });
+  assert.deepEqual(parseSlashCommand('/uyari Lütfen kurallara uyun.'), {
+    kind: 'message',
+    content: '[UYARI] @here\nLütfen kurallara uyun.',
+  });
+  assert.deepEqual(parseSlashCommand('/oylama Akşam yayın olsun mu?'), {
+    kind: 'message',
+    content: '[OYLAMA]\nAkşam yayın olsun mu?',
+    autoReactions: ['👍', '👎'],
+  });
+  assert.deepEqual(parseSlashCommand('/davet'), { kind: 'invite' });
+  assert.deepEqual(parseSlashCommand('/yardim'), { kind: 'help' });
+  assert.deepEqual(parseSlashCommand('/temizle'), { kind: 'clear' });
+  assert.deepEqual(parseSlashCommand('/zar 10', { rng: () => 0.5 }), {
+    kind: 'message',
+    content: '[ZAR]\n1-10 arası zar atıldı: 6',
+  });
+  assert.deepEqual(parseSlashCommand('/sec Elma, Armut', { rng: () => 0.9 }), {
+    kind: 'message',
+    content: '[SEÇİM]\nSeçenekler: Elma · Armut\nSeçilen: Armut',
+  });
+  assert.equal(parseSlashCommand('normal mesaj'), null);
+
+  assert.deepEqual(extractCalloutBlock('[BİLGİ]\nÖnemli not'), {
+    calloutType: 'bilgi',
+    label: 'Bilgilendirme',
+    body: 'Önemli not',
+  });
+  assert.deepEqual(extractCalloutBlock('Normal metin'), {
+    calloutType: null,
+    label: null,
+    body: 'Normal metin',
+  });
+
+  const tokens = parseMessageSegments('Merhaba @everyone ve @ahmet_1!');
+  assert.deepEqual(
+    tokens.map((t) => [t.type, t.value]),
+    [
+      ['text', 'Merhaba '],
+      ['mention', '@everyone'],
+      ['text', ' ve '],
+      ['mention', '@ahmet_1'],
+      ['text', '!'],
+    ],
+  );
+
+  assert.equal(doesMessageMentionUser('Selam @everyone', 'zeynep'), true);
+  assert.equal(doesMessageMentionUser('Dikkat @here', 'zeynep'), true);
+  assert.equal(doesMessageMentionUser('Naber @Zeynep?', 'zeynep'), true);
+  assert.equal(doesMessageMentionUser('Naber @ahmet?', 'zeynep'), false);
+});
+
+test('screen share helpers handle quality presets, titles, durations, and voice participant state', async () => {
+  const {
+    KORA_SLASH_COMMANDS,
+    parseSlashCommand,
+    getStreamQualityConfig,
+    sanitizeStreamTitle,
+    formatStreamDuration,
+  } = await import('./chatLogic');
+
+  assert.equal(KORA_SLASH_COMMANDS.some((c) => c.command === 'yayin'), false);
+  assert.equal(parseSlashCommand('/yayin Deneme'), null);
+
+  assert.deepEqual(getStreamQualityConfig('480p30'), {
+    width: 854,
+    height: 480,
+    frameRate: 30,
+    label: '480p · 30 FPS',
+  });
+  assert.deepEqual(getStreamQualityConfig('720p30'), {
+    width: 1280,
+    height: 720,
+    frameRate: 30,
+    label: '720p · 30 FPS',
+  });
+  assert.deepEqual(getStreamQualityConfig('1080p60'), {
+    width: 1920,
+    height: 1080,
+    frameRate: 60,
+    label: '1080p · 60 FPS',
+  });
+
+  assert.equal(sanitizeStreamTitle('   Ekran   Paylaşımı   '), 'Ekran Paylaşımı');
+  assert.equal(sanitizeStreamTitle('   '), 'Ekran Paylaşımı');
+  assert.equal(sanitizeStreamTitle('A'.repeat(120)).length, 80);
+
+  assert.equal(formatStreamDuration(null), '00:00');
+  assert.equal(formatStreamDuration(10_000, 75_000), '01:05');
+  assert.equal(formatStreamDuration(10_000, 3_675_000), '01:01:05');
+
+  const withStream = groupVoiceParticipantsByChannel([
+    {
+      userId: 'u_live',
+      username: 'paylasan',
+      displayName: 'Paylaşan',
+      avatarUrl: null,
+      channelId: 'v1',
+      serverId: 's1',
+      muted: false,
+      deafened: false,
+      speaking: true,
+      joinedAt: 100,
+      isStreaming: true,
+      streamTitle: 'Ekran Paylaşımı',
+      streamSource: 'screen',
+      streamStartedAt: 5000,
+    },
+  ]);
+  assert.equal(withStream.v1[0].isStreaming, true);
+  assert.equal(withStream.v1[0].streamTitle, 'Ekran Paylaşımı');
+  assert.equal(withStream.v1[0].streamSource, 'screen');
+});
+
+
+

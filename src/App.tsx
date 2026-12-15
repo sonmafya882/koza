@@ -13,6 +13,8 @@ import {
   Headphones,
   Mic,
   MicOff,
+  MonitorOff,
+  MonitorUp,
   PhoneOff,
   Settings,
   UploadCloud,
@@ -27,6 +29,7 @@ import { ChatHeader } from './components/ChatHeader';
 import { FriendsModal } from './components/FriendsModal';
 import { FriendsView } from './components/FriendsView';
 import { ForumChannelView } from './components/ForumChannelView';
+import { GoLiveModal } from './components/GoLiveModal';
 import { InviteModal } from './components/InviteModal';
 import { LeftEdgePullHandle } from './components/LeftEdgePullHandle';
 import { MediaFeedView } from './components/MediaFeedView';
@@ -40,9 +43,13 @@ import { PollChannelView } from './components/PollChannelView';
 import { ProfileCardModal } from './components/ProfileCardModal';
 import { QuickProfileTopDrawer } from './components/QuickProfileTopDrawer';
 import { ServerRolesModal } from './components/ServerRolesModal';
+import { ServerSettingsModal } from './components/ServerSettingsModal';
 import { SettingsModal, type SettingsTabId } from './components/SettingsModal';
+import { SpotifyEdgeDrawer } from './components/SpotifyEdgeDrawer';
 import { VoiceStageView, type VoiceFloatingReaction } from './components/VoiceStageView';
 import { auth, firestoreDb } from './firebase';
+import { useSpotifyPlayer } from './hooks/useSpotifyPlayer';
+import { SPOTIFY_FEATURE_UNAVAILABLE } from './utils/spotifyHelpers';
 import { useVoiceChat } from './hooks/useVoiceChat';
 import type {
   AppPreferences,
@@ -58,6 +65,7 @@ import type {
   ServerInviteCard,
   ServerSummary,
   StagedUpload,
+  StreamSource,
   UserProfile,
   VoiceParticipant,
   WebRtcSignalPayload,
@@ -66,13 +74,16 @@ import {
   clampChannelSidebarWidth,
   classifyAttachmentKind,
   DEFAULT_APP_PREFS,
+  doesMessageMentionUser,
   groupVoiceParticipantsByChannel,
   isAdminEmail,
   mergeServerCoMembers,
   normalizeInviteCode,
+  parseSlashCommand,
   shouldOpenPullDrawer,
   SIDEBAR_DEFAULT_WIDTH,
   upsertMessageIdempotent,
+  type StreamQualityPreset,
 } from './utils/chatLogic';
 import {
   acceptFriendInFirestore,
@@ -155,6 +166,10 @@ function loadAppPreferences(): AppPreferences {
         typeof parsed.autoOpenVoiceStage === 'boolean'
           ? parsed.autoOpenVoiceStage
           : DEFAULT_APP_PREFS.autoOpenVoiceStage,
+      showSpotifyEdgeHandle:
+        typeof parsed.showSpotifyEdgeHandle === 'boolean'
+          ? parsed.showSpotifyEdgeHandle
+          : DEFAULT_APP_PREFS.showSpotifyEdgeHandle,
     };
   } catch {
     return DEFAULT_APP_PREFS;
@@ -252,6 +267,7 @@ export default function App() {
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTabId>('profile');
   const [quickProfileOpen, setQuickProfileOpen] = useState(false);
   const [rolesModalOpen, setRolesModalOpen] = useState(false);
+  const [serverSettingsId, setServerSettingsId] = useState<string | null>(null);
   const [inviteModalOpen, setInviteModalOpen] = useState(false);
   const [friendsModalOpen, setFriendsModalOpen] = useState(false);
   const [profileCardUser, setProfileCardUser] = useState<UserProfile | null>(null);
@@ -261,7 +277,10 @@ export default function App() {
   >({});
   const [voiceErrorBanner, setVoiceErrorBanner] = useState<string | null>(null);
   const [voiceStageOpen, setVoiceStageOpen] = useState(false);
+  const [goLiveModalOpen, setGoLiveModalOpen] = useState(false);
   const [voiceReactions, setVoiceReactions] = useState<VoiceFloatingReaction[]>([]);
+  const [spotifyDrawerOpen, setSpotifyDrawerOpen] = useState(false);
+  const spotifyPlayer = useSpotifyPlayer(spotifyDrawerOpen);
 
   const voiceSignalHandlerRef = useRef<
     ((payload: { fromUserId: string; channelId: string; signal: WebRtcSignalPayload }) => void) | null
@@ -614,6 +633,11 @@ export default function App() {
     [dmThreads, activeDmThreadId],
   );
 
+  const activeServerVoiceChannels = useMemo(
+    () => (activeServer ? activeServer.channels.filter((c) => c.type === 'voice') : []),
+    [activeServer],
+  );
+
   // Sync active server channels if server loads asynchronously after selection
   useEffect(() => {
     if (
@@ -741,7 +765,7 @@ export default function App() {
           if (m.userId !== myId) {
             if (m.dmThreadId) {
               playUiCue('dm');
-            } else if (myHandle && m.content.toLowerCase().includes(`@${myHandle}`)) {
+            } else if (doesMessageMentionUser(m.content, myHandle)) {
               playUiCue('mention');
             }
           }
@@ -842,7 +866,15 @@ export default function App() {
   }, []);
 
   const sendVoiceState = useCallback(
-    (state: { muted?: boolean; deafened?: boolean; speaking?: boolean }) => {
+    (state: {
+      muted?: boolean;
+      deafened?: boolean;
+      speaking?: boolean;
+      isStreaming?: boolean;
+      streamTitle?: string;
+      streamSource?: StreamSource | null;
+      streamStartedAt?: number | null;
+    }) => {
       const uid = currentUserRef.current?.id;
       const activeVoice = activeVoiceChannelRef.current;
       if (!uid || !activeVoice) return;
@@ -877,13 +909,22 @@ export default function App() {
     voiceTransportMode,
     voiceSettings,
     pttActive,
+    isStreaming,
+    streamSource,
+    streamStartedAt,
+    localVideoStream,
+    remoteVideoStreams,
+    streamError,
     setPttActive,
     dismissVoiceNotice,
+    dismissStreamError,
     unlockAudioPlayback,
     retryMicrophone,
     updateVoiceSettings,
     joinVoiceChannel,
     leaveVoiceChannel,
+    startStream,
+    stopStream,
     toggleMute: toggleVoiceMute,
     toggleDeafen: toggleVoiceDeafen,
     handleVoiceSignal,
@@ -1180,6 +1221,51 @@ export default function App() {
     leaveVoiceChannel();
   };
 
+  const handleOpenGoLive = useCallback(() => {
+    dismissStreamError();
+    setGoLiveModalOpen(true);
+  }, [dismissStreamError]);
+
+  const handleWatchStreamChannel = (channel: Channel) => {
+    const srv = servers.find((s) => s.id === channel.serverId) ?? activeServer;
+    if (!srv) return;
+    if (activeVoiceChannel?.id !== channel.id) {
+      playUiCue('voice_join');
+      void joinVoiceChannel(channel, srv.name);
+    }
+    setVoiceStageOpen(true);
+    closeOnMobileViewport();
+  };
+
+  const handleStartBroadcast = async (options: {
+    channelId: string;
+    source: StreamSource;
+    quality: StreamQualityPreset;
+    includeSystemAudio: boolean;
+  }): Promise<boolean> => {
+    const targetServer =
+      servers.find((s) => s.channels.some((c) => c.id === options.channelId)) ?? activeServer;
+    const targetChannel = targetServer?.channels.find((c) => c.id === options.channelId);
+    if (!targetServer || !targetChannel) return false;
+
+    if (activeVoiceChannelRef.current?.id !== targetChannel.id) {
+      playUiCue('voice_join');
+      const joined = await joinVoiceChannel(targetChannel, targetServer.name);
+      if (!joined) return false;
+    }
+
+    const ok = await startStream({
+      source: options.source,
+      title: options.source === 'camera' ? 'Kamera' : 'Ekran Paylaşımı',
+      quality: options.quality,
+      includeSystemAudio: options.includeSystemAudio,
+    });
+    if (!ok) return false;
+
+    setVoiceStageOpen(true);
+    return true;
+  };
+
   const handleSelectDmHome = () => {
     setActiveMode('dm');
     setVoiceStageOpen(false);
@@ -1453,12 +1539,33 @@ export default function App() {
       .filter((u) => u.status === 'ready' && u.attachment)
       .map((u) => u.attachment!);
 
+    let outboundContent = content;
+    let autoReactions: string[] | undefined;
+
+    if (content.trim().startsWith('/') && readyAttachments.length === 0) {
+      const parsedCmd = parseSlashCommand(content);
+      if (parsedCmd?.kind === 'error') {
+        throw new Error(parsedCmd.message);
+      }
+      if (parsedCmd?.kind === 'invite') {
+        if (!isServerChat || !activeServer) {
+          throw new Error('/davet komutu yalnızca bir sunucu kanalında kullanılabilir.');
+        }
+        await handleSendInviteToCurrentChat(activeServer.inviteCode);
+        return;
+      }
+      if (parsedCmd?.kind === 'message') {
+        outboundContent = parsedCmd.content;
+        autoReactions = parsedCmd.autoReactions;
+      }
+    }
+
     const sent = await sendMessageInFirestore({
       author: currentUser,
       serverId: isServerChat ? activeServerId : null,
       channelId: isServerChat ? activeChannelId : null,
       dmThreadId: isDmChat ? activeDmThreadId : null,
-      content,
+      content: outboundContent,
       replyTo,
       attachments: readyAttachments,
     });
@@ -1471,6 +1578,19 @@ export default function App() {
       }
       return [];
     });
+
+    if (autoReactions && autoReactions.length > 0) {
+      for (const emoji of autoReactions) {
+        void toggleMessageReactionInFirestore({
+          userId: currentUser.id,
+          messageId: sent.id,
+          emoji,
+          serverId: isServerChat ? activeServerId : null,
+          channelId: isServerChat ? activeChannelId : null,
+          dmThreadId: isDmChat ? activeDmThreadId : null,
+        });
+      }
+    }
   };
 
   const handleSendGif = async (gifUrl: string) => {
@@ -1527,12 +1647,17 @@ export default function App() {
     const isDmChat = activeMode === 'dm' && Boolean(activeDmThreadId);
     if (!isServerChat && !isDmChat) return;
 
-    await deleteMessageInFirestore({
-      messageId,
-      serverId: isServerChat ? activeServerId : null,
-      channelId: isServerChat ? activeChannelId : null,
-      dmThreadId: isDmChat ? activeDmThreadId : null,
-    });
+    try {
+      await deleteMessageInFirestore({
+        messageId,
+        serverId: isServerChat ? activeServerId : null,
+        channelId: isServerChat ? activeChannelId : null,
+        dmThreadId: isDmChat ? activeDmThreadId : null,
+      });
+      setRawMessages((prev) => prev.filter((m) => m.id !== messageId));
+    } catch {
+      setVoiceErrorBanner('Bu mesajı silme yetkiniz yok veya mesaj zaten kaldırılmış.');
+    }
   };
 
   const handleLogout = async () => {
@@ -1705,6 +1830,7 @@ export default function App() {
               voiceMuted={voiceMuted}
               voiceDeafened={voiceDeafened}
               voiceListenOnly={voiceListenOnly}
+              isStreaming={isStreaming}
               width={channelSidebarWidth}
               onSelectDmHome={handleSelectDmHome}
               onSelectFriendsView={handleSelectFriendsView}
@@ -1715,6 +1841,9 @@ export default function App() {
               onSelectChannel={handleSelectChannel}
               onJoinVoiceChannel={handleJoinVoiceChannelUi}
               onOpenVoiceStage={() => setVoiceStageOpen(true)}
+              onOpenGoLive={handleOpenGoLive}
+              onStopStream={stopStream}
+              onWatchStream={handleWatchStreamChannel}
               onLeaveVoiceChannel={handleLeaveVoiceChannelUi}
               onToggleVoiceMute={toggleVoiceMute}
               onToggleVoiceDeafen={toggleVoiceDeafen}
@@ -1726,6 +1855,7 @@ export default function App() {
                 setChannelModalOpen(true);
               }}
               onOpenRolesModal={() => setRolesModalOpen(true)}
+              onOpenServerSettings={(srvId) => setServerSettingsId(srvId)}
               onOpenQuickProfile={() => setQuickProfileOpen(true)}
               onOpenSettingsModal={openSettingsModal}
             />
@@ -1755,6 +1885,7 @@ export default function App() {
               voiceMuted={voiceMuted}
               voiceDeafened={voiceDeafened}
               voiceListenOnly={voiceListenOnly}
+              isStreaming={isStreaming}
               width={channelSidebarWidth}
               isResizing={isResizingSidebar}
               onResizeStart={handleResizeStart}
@@ -1768,6 +1899,9 @@ export default function App() {
               onSelectChannel={handleSelectChannel}
               onJoinVoiceChannel={handleJoinVoiceChannelUi}
               onOpenVoiceStage={() => setVoiceStageOpen(true)}
+              onOpenGoLive={handleOpenGoLive}
+              onStopStream={stopStream}
+              onWatchStream={handleWatchStreamChannel}
               onLeaveVoiceChannel={handleLeaveVoiceChannelUi}
               onToggleVoiceMute={toggleVoiceMute}
               onToggleVoiceDeafen={toggleVoiceDeafen}
@@ -1779,6 +1913,7 @@ export default function App() {
                 setChannelModalOpen(true);
               }}
               onOpenRolesModal={() => setRolesModalOpen(true)}
+              onOpenServerSettings={(srvId) => setServerSettingsId(srvId)}
               onOpenQuickProfile={() => setQuickProfileOpen(true)}
               onOpenSettingsModal={openSettingsModal}
             />
@@ -1877,6 +2012,26 @@ export default function App() {
                 <>
                   <button
                     type="button"
+                    data-testid="voice-bar-screen-share-btn"
+                    onClick={() => (isStreaming ? stopStream() : handleOpenGoLive())}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer ${
+                      isStreaming
+                        ? 'bg-rose-500 text-white hover:bg-rose-400'
+                        : 'bg-[#2EC486]/15 text-[#7CE5B5] hover:bg-[#2EC486]/25 border border-[#2EC486]/35'
+                    }`}
+                  >
+                    {isStreaming ? (
+                      <MonitorOff className="w-3.5 h-3.5 shrink-0" />
+                    ) : (
+                      <MonitorUp className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                    <span className="hidden sm:inline">
+                      {isStreaming ? 'Paylaşımı Durdur' : 'Ekran Paylaş'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={toggleVoiceMute}
                     aria-label={voiceMuted ? 'Mikrofonu aç' : 'Mikrofonu kapat'}
                     className={`px-2.5 py-1 rounded-lg text-xs font-medium flex items-center gap-1.5 whitespace-nowrap transition-colors ${
@@ -1969,6 +2124,15 @@ export default function App() {
             transportMode={voiceTransportMode}
             audioPlaybackBlocked={audioPlaybackBlocked}
             reactions={voiceReactions}
+            isStreaming={isStreaming}
+            streamSource={streamSource}
+            streamStartedAt={streamStartedAt}
+            localVideoStream={localVideoStream}
+            remoteVideoStreams={remoteVideoStreams}
+            streamError={streamError}
+            onDismissStreamError={dismissStreamError}
+            onOpenGoLive={handleOpenGoLive}
+            onStopStream={stopStream}
             onUnlockAudio={() => void unlockAudioPlayback()}
             onRetryMicrophone={() => void retryMicrophone()}
             onToggleMute={toggleVoiceMute}
@@ -2097,6 +2261,7 @@ export default function App() {
                 timeFormat={appPreferences.timeFormat}
                 showAvatars={appPreferences.showAvatars}
                 largeMediaPreview={appPreferences.largeMediaPreview}
+                canModerateMessages={activeMode === 'server' ? canManageActiveServerRoles : false}
                 onReply={(msg) => setReplyTo(msg)}
                 onToggleReaction={handleToggleReaction}
                 onEditMessage={handleEditMessage}
@@ -2128,6 +2293,15 @@ export default function App() {
               onSendMessage={handleSendMessage}
               onSendGif={handleSendGif}
               enterToSend={appPreferences.enterToSend}
+              activeMode={activeMode}
+              mentionMembers={
+                activeMode === 'server'
+                  ? serverMembers.filter((m) => m.id !== currentUser.id)
+                  : activeDmThread
+                    ? [activeDmThread.peer]
+                    : []
+              }
+              mentionRoles={activeMode === 'server' ? (activeServer?.roles ?? []) : []}
               onTypingChange={(isTyping) => {
                 if (!appPreferences.sendTypingIndicator && isTyping) return;
                 void setTypingInFirestore({
@@ -2264,6 +2438,36 @@ export default function App() {
         onClose={() => setRolesModalOpen(false)}
       />
 
+      <ServerSettingsModal
+        open={Boolean(serverSettingsId)}
+        server={servers.find((s) => s.id === serverSettingsId) ?? null}
+        members={
+          serverSettingsId
+            ? (membersByServerMap[serverSettingsId] ?? []).map((u) => ({
+                ...u,
+                online: onlineUserIds.has(u.id),
+              }))
+            : []
+        }
+        currentUser={currentUser}
+        onClose={() => setServerSettingsId(null)}
+        onServerUpdated={(srvId, patch) => {
+          setServers((prev) =>
+            prev.map((s) => (s.id === srvId ? { ...s, ...patch } : s)),
+          );
+        }}
+        onOpenCreateChannel={(defaultType = 'text') => {
+          if (serverSettingsId && serverSettingsId !== activeServerId) {
+            handleSelectServer(serverSettingsId);
+          }
+          setChannelModalDefaultType(defaultType);
+          setChannelModalOpen(true);
+        }}
+        onSendInviteToCurrentChat={
+          hasActiveConversation ? handleSendInviteToCurrentChat : undefined
+        }
+      />
+
       <SettingsModal
         open={settingsModalOpen}
         initialTab={settingsInitialTab}
@@ -2271,6 +2475,8 @@ export default function App() {
         joinedServerIds={servers.map((s) => s.id)}
         voiceSettings={voiceSettings}
         appPreferences={appPreferences}
+        spotify={spotifyPlayer}
+        onOpenSpotifyDrawer={() => setSpotifyDrawerOpen(true)}
         onClose={() => setSettingsModalOpen(false)}
         onUserUpdated={(updated) => setCurrentUser(updated)}
         onUpdateVoiceSettings={updateVoiceSettings}
@@ -2315,6 +2521,33 @@ export default function App() {
         onEditOwnProfile={() => openSettingsModal('profile')}
         onSendFriendRequest={(userId) => handleSendFriendRequest({ userId })}
         onAcceptFriend={handleAcceptFriend}
+      />
+
+      <GoLiveModal
+        open={goLiveModalOpen}
+        serverName={activeServer?.name ?? activeVoiceChannel?.serverName ?? 'Kora Sunucu'}
+        voiceChannels={activeServerVoiceChannels}
+        activeVoiceChannelId={activeVoiceChannel?.id ?? null}
+        activeVoiceChannelName={activeVoiceChannel?.name}
+        error={streamError}
+        onClearError={dismissStreamError}
+        onClose={() => setGoLiveModalOpen(false)}
+        onStartBroadcast={handleStartBroadcast}
+      />
+
+      <SpotifyEdgeDrawer
+        open={!SPOTIFY_FEATURE_UNAVAILABLE && spotifyDrawerOpen}
+        showEdgeHandle={appPreferences.showSpotifyEdgeHandle}
+        unavailable={SPOTIFY_FEATURE_UNAVAILABLE}
+        spotify={spotifyPlayer}
+        onOpenChange={(nextOpen) => {
+          if (SPOTIFY_FEATURE_UNAVAILABLE) {
+            setSpotifyDrawerOpen(false);
+            return;
+          }
+          setSpotifyDrawerOpen(nextOpen);
+        }}
+        onOpenSpotifySettings={() => openSettingsModal('spotify')}
       />
 
       <OfflineIndicator />

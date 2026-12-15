@@ -634,6 +634,7 @@ export const DEFAULT_APP_PREFS: AppPreferences = {
   mentionSound: true,
   voiceJoinSound: true,
   autoOpenVoiceStage: true,
+  showSpotifyEdgeHandle: true,
 };
 
 export function clampVoiceVolume(value: number, max = 200): number {
@@ -708,7 +709,7 @@ export function generateAccessInviteCode(prefix = 'KORA'): string {
 
 export const INLINE_BLOB_MAX_CHARS = 700_000;
 export const BLOB_CHUNK_CHAR_SIZE = 500_000;
-export const MAX_CHUNKED_UPLOAD_BYTES = 15 * 1024 * 1024; // 15 MB
+export const MAX_CHUNKED_UPLOAD_BYTES = 25 * 1024 * 1024; // 25 MB
 
 export function splitStringIntoChunks(raw: string, chunkSize = BLOB_CHUNK_CHAR_SIZE): string[] {
   if (!raw) return [];
@@ -777,3 +778,374 @@ export function mergeServerCoMembers<T extends { id: string; displayName: string
   }
   return Array.from(byId.values()).sort((a, b) => a.displayName.localeCompare(b.displayName, 'tr'));
 }
+
+export interface ServerTemplatePreset {
+  id: 'community' | 'gaming' | 'studio' | 'friends';
+  title: string;
+  subtitle: string;
+  defaultColor: string;
+  channels: Array<{ name: string; topic: string; type: ChannelType }>;
+}
+
+export const SERVER_TEMPLATES: ServerTemplatePreset[] = [
+  {
+    id: 'community',
+    title: 'Topluluk Merkezi',
+    subtitle: 'Duyuru, anket, sohbet ve ses odalarıyla tam Kora düzeni.',
+    defaultColor: '#E8A33D',
+    channels: [
+      { name: 'duyurular', topic: 'Resmi topluluk duyuruları ve güncellemeler.', type: 'announcement' },
+      { name: 'genel', topic: 'Sunucu genel sohbet kanalı.', type: 'text' },
+      { name: 'oylamalar', topic: 'Topluluk kararları ve hızlı anketler.', type: 'poll' },
+      { name: 'medya', topic: 'Fotoğraf, video ve ekran görüntüleri.', type: 'media' },
+      { name: 'sesli-sohbet', topic: 'Canlı sesli sohbet odası.', type: 'voice' },
+    ],
+  },
+  {
+    id: 'gaming',
+    title: 'Oyun & Yayın',
+    subtitle: 'Ekip bulma, klip paylaşımı ve düşük gecikmeli ses lobisi.',
+    defaultColor: '#2EC486',
+    channels: [
+      { name: 'genel-lobi', topic: 'Oyun sohbeti ve takım toplama alanı.', type: 'text' },
+      { name: 'klipler', topic: 'En iyi anlar, videolar ve ekran görüntüleri.', type: 'media' },
+      { name: 'turnuva-duyuru', topic: 'Etkinlik ve maç saatleri.', type: 'announcement' },
+      { name: 'oyun-sesi', topic: 'Takım içi canlı sesli iletişim.', type: 'voice' },
+    ],
+  },
+  {
+    id: 'studio',
+    title: 'Tasarım & Üretim',
+    subtitle: 'Fikir forumu, medya vitrini ve ekip değerlendirme odaları.',
+    defaultColor: '#38BDF8',
+    channels: [
+      { name: 'genel', topic: 'Günlük koordinasyon ve hızlı notlar.', type: 'text' },
+      { name: 'fikir-forumu', topic: 'Başlık açıp proje kararlarını tartışın.', type: 'forum' },
+      { name: 'vitrin', topic: 'Tasarımlar, çıktılar ve medya dosyaları.', type: 'media' },
+      { name: 'toplanti-sesi', topic: 'Hızlı sesli değerlendirme odası.', type: 'voice' },
+    ],
+  },
+  {
+    id: 'friends',
+    title: 'Arkadaş Grubu',
+    subtitle: 'Sade, samimi ve hızlı günlük sohbet alanı.',
+    defaultColor: '#F43F5E',
+    channels: [
+      { name: 'sohbet', topic: 'Günlük muhabbet ve paylaşımlar.', type: 'text' },
+      { name: 'ani-galerisi', topic: 'Fotoğraflar, GIFler ve videolar.', type: 'media' },
+      { name: 'muhabbet-sesi', topic: 'Takılmalık sesli oda.', type: 'voice' },
+    ],
+  },
+];
+
+export type SlashCommandScope = 'all' | 'server';
+
+export interface KoraSlashCommandDef {
+  command: string;
+  usage: string;
+  description: string;
+  badge: string;
+  scope: SlashCommandScope;
+}
+
+export const KORA_SLASH_COMMANDS: KoraSlashCommandDef[] = [
+  {
+    command: 'duyuru',
+    usage: '/duyuru <mesaj>',
+    description: '@everyone etiketiyle öne çıkan topluluk duyurusu gönderir.',
+    badge: 'DUYURU',
+    scope: 'server',
+  },
+  {
+    command: 'bilgi',
+    usage: '/bilgi <mesaj>',
+    description: 'Mavi vurgulu resmi bilgilendirme notu yayınlar.',
+    badge: 'BİLGİ',
+    scope: 'all',
+  },
+  {
+    command: 'uyari',
+    usage: '/uyari <mesaj>',
+    description: '@here etiketiyle dikkat çeken önemli uyarı paylaşır.',
+    badge: 'UYARI',
+    scope: 'all',
+  },
+  {
+    command: 'kural',
+    usage: '/kural <kural metni>',
+    description: 'Sunucu veya sohbet kuralı hatırlatması gönderir.',
+    badge: 'KURAL',
+    scope: 'server',
+  },
+  {
+    command: 'etkinlik',
+    usage: '/etkinlik <başlık ve saat>',
+    description: '@everyone bildirimiyle topluluk etkinliği duyurur.',
+    badge: 'ETKİNLİK',
+    scope: 'server',
+  },
+  {
+    command: 'oylama',
+    usage: '/oylama <soru>',
+    description: 'Sohbet içinde hızlı oylama kartı başlatır.',
+    badge: 'OYLAMA',
+    scope: 'all',
+  },
+  {
+    command: 'davet',
+    usage: '/davet',
+    description: 'Bulunduğunuz sunucunun davet kartını sohbete gönderir.',
+    badge: 'DAVET',
+    scope: 'server',
+  },
+  {
+    command: 'zar',
+    usage: '/zar [üst sınır]',
+    description: '1 ile 6 (veya belirttiğiniz sayı) arasında rastgele zar atar.',
+    badge: 'ZAR',
+    scope: 'all',
+  },
+  {
+    command: 'sec',
+    usage: '/sec <seçenek1, seçenek2, ...>',
+    description: 'Virgülle ayrılan seçeneklerden birini rastgele seçer.',
+    badge: 'SEÇİM',
+    scope: 'all',
+  },
+  {
+    command: 'yardim',
+    usage: '/yardim',
+    description: 'Kullanılabilir tüm Kora topluluk komutlarını gösterir.',
+    badge: 'YARDIM',
+    scope: 'all',
+  },
+  {
+    command: 'temizle',
+    usage: '/temizle',
+    description: 'Yazı alanındaki taslak metni anında temizler.',
+    badge: 'ARAÇ',
+    scope: 'all',
+  },
+];
+
+export type ParsedSlashCommandResult =
+  | { kind: 'message'; content: string; autoReactions?: string[] }
+  | { kind: 'invite' }
+  | { kind: 'help' }
+  | { kind: 'clear' }
+  | { kind: 'error'; message: string };
+
+export function parseSlashCommand(
+  rawInput: string,
+  options?: { rng?: () => number },
+): ParsedSlashCommandResult | null {
+  const trimmed = rawInput.trim();
+  if (!trimmed.startsWith('/')) return null;
+  const firstSpace = trimmed.search(/\s/);
+  const cmd = (firstSpace === -1 ? trimmed.slice(1) : trimmed.slice(1, firstSpace)).toLowerCase();
+  const rest = firstSpace === -1 ? '' : trimmed.slice(firstSpace + 1).trim();
+  const rng = options?.rng ?? Math.random;
+
+  if (!cmd) return null;
+
+  if (cmd === 'duyuru') {
+    if (!rest) return { kind: 'error', message: 'Kullanım: /duyuru <duyuru metni>' };
+    return { kind: 'message', content: `[DUYURU] @everyone\n${rest}` };
+  }
+
+  if (cmd === 'bilgi') {
+    if (!rest) return { kind: 'error', message: 'Kullanım: /bilgi <bilgilendirme metni>' };
+    return { kind: 'message', content: `[BİLGİ]\n${rest}` };
+  }
+
+  if (cmd === 'uyari') {
+    if (!rest) return { kind: 'error', message: 'Kullanım: /uyari <uyarı metni>' };
+    return { kind: 'message', content: `[UYARI] @here\n${rest}` };
+  }
+
+  if (cmd === 'kural') {
+    if (!rest) return { kind: 'error', message: 'Kullanım: /kural <kural açıklaması>' };
+    return { kind: 'message', content: `[KURAL]\n${rest}` };
+  }
+
+  if (cmd === 'etkinlik') {
+    if (!rest) return { kind: 'error', message: 'Kullanım: /etkinlik <etkinlik adı ve zamanı>' };
+    return { kind: 'message', content: `[ETKİNLİK] @everyone\n${rest}` };
+  }
+
+  if (cmd === 'oylama') {
+    if (!rest) return { kind: 'error', message: 'Kullanım: /oylama <oylama sorusu>' };
+    return {
+      kind: 'message',
+      content: `[OYLAMA]\n${rest}`,
+      autoReactions: ['👍', '👎'],
+    };
+  }
+
+  if (cmd === 'davet') {
+    return { kind: 'invite' };
+  }
+
+  if (cmd === 'zar') {
+    const parsedMax = rest ? Number.parseInt(rest, 10) : 6;
+    const max = Number.isFinite(parsedMax) && parsedMax >= 2 && parsedMax <= 10000 ? parsedMax : 6;
+    const rolled = Math.floor(rng() * max) + 1;
+    return { kind: 'message', content: `[ZAR]\n1-${max} arası zar atıldı: ${rolled}` };
+  }
+
+  if (cmd === 'sec') {
+    const items = rest
+      .split(',')
+      .map((item) => item.trim())
+      .filter(Boolean);
+    if (items.length < 2) {
+      return { kind: 'error', message: 'En az 2 seçenek girin. Örn: /sec Valorant, CS2, Minecraft' };
+    }
+    const picked = items[Math.floor(rng() * items.length)] ?? items[0];
+    return {
+      kind: 'message',
+      content: `[SEÇİM]\nSeçenekler: ${items.join(' · ')}\nSeçilen: ${picked}`,
+    };
+  }
+
+  if (cmd === 'yardim' || cmd === 'komutlar' || cmd === 'help') {
+    return { kind: 'help' };
+  }
+
+  if (cmd === 'temizle' || cmd === 'clear') {
+    return { kind: 'clear' };
+  }
+
+  return null;
+}
+
+export type MessageCalloutType =
+  | 'yayin'
+  | 'duyuru'
+  | 'bilgi'
+  | 'uyari'
+  | 'kural'
+  | 'etkinlik'
+  | 'oylama'
+  | 'zar'
+  | 'secim';
+
+export interface ParsedCalloutMessage {
+  calloutType: MessageCalloutType | null;
+  label: string | null;
+  body: string;
+}
+
+const CALLOUT_TAG_MAP: Record<string, { type: MessageCalloutType; label: string }> = {
+  '[YAYIN]': { type: 'yayin', label: 'Canlı Yayın Başladı' },
+  '[DUYURU]': { type: 'duyuru', label: 'Topluluk Duyurusu' },
+  '[BİLGİ]': { type: 'bilgi', label: 'Bilgilendirme' },
+  '[BILGI]': { type: 'bilgi', label: 'Bilgilendirme' },
+  '[UYARI]': { type: 'uyari', label: 'Önemli Uyarı' },
+  '[KURAL]': { type: 'kural', label: 'Topluluk Kuralı' },
+  '[ETKİNLİK]': { type: 'etkinlik', label: 'Etkinlik Duyurusu' },
+  '[ETKINLIK]': { type: 'etkinlik', label: 'Etkinlik Duyurusu' },
+  '[OYLAMA]': { type: 'oylama', label: 'Hızlı Oylama' },
+  '[ZAR]': { type: 'zar', label: 'Zar Sonucu' },
+  '[SEÇİM]': { type: 'secim', label: 'Rastgele Seçim' },
+  '[SECIM]': { type: 'secim', label: 'Rastgele Seçim' },
+};
+
+export function extractCalloutBlock(content: string): ParsedCalloutMessage {
+  const trimmed = content.trim();
+  for (const [tag, meta] of Object.entries(CALLOUT_TAG_MAP)) {
+    if (trimmed.startsWith(tag)) {
+      const remainder = trimmed.slice(tag.length).replace(/^\s+/, '');
+      return {
+        calloutType: meta.type,
+        label: meta.label,
+        body: remainder,
+      };
+    }
+  }
+  return { calloutType: null, label: null, body: content };
+}
+
+export type MessageToken =
+  | { type: 'text'; value: string }
+  | { type: 'mention'; kind: 'everyone' | 'here' | 'user'; value: string; handle: string };
+
+export function parseMessageSegments(text: string): MessageToken[] {
+  if (!text) return [];
+  const regex = /(^|[\s(])(@(?:everyone|here|[a-zA-Z0-9._çğıöşüÇĞİÖŞÜ-]{2,32}))/g;
+  const tokens: MessageToken[] = [];
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = regex.exec(text)) !== null) {
+    const prefix = match[1];
+    const fullMention = match[2];
+    const mentionStart = match.index + prefix.length;
+
+    if (mentionStart > lastIndex) {
+      tokens.push({ type: 'text', value: text.slice(lastIndex, mentionStart) });
+    }
+
+    const handle = fullMention.slice(1).toLowerCase();
+    const kind = handle === 'everyone' ? 'everyone' : handle === 'here' ? 'here' : 'user';
+    tokens.push({ type: 'mention', kind, value: fullMention, handle });
+    lastIndex = mentionStart + fullMention.length;
+  }
+
+  if (lastIndex < text.length) {
+    tokens.push({ type: 'text', value: text.slice(lastIndex) });
+  }
+
+  return tokens;
+}
+
+export function doesMessageMentionUser(
+  content: string,
+  username: string | null | undefined,
+): boolean {
+  if (!content) return false;
+  const tokens = parseMessageSegments(content);
+  const myHandle = (username || '').trim().toLowerCase();
+  return tokens.some(
+    (t) =>
+      t.type === 'mention' &&
+      (t.kind === 'everyone' || t.kind === 'here' || (myHandle && t.handle === myHandle)),
+  );
+}
+
+export type StreamQualityPreset = '480p30' | '720p30' | '1080p60';
+
+export function getStreamQualityConfig(preset: StreamQualityPreset): {
+  width: number;
+  height: number;
+  frameRate: number;
+  label: string;
+} {
+  if (preset === '1080p60') {
+    return { width: 1920, height: 1080, frameRate: 60, label: '1080p · 60 FPS' };
+  }
+  if (preset === '480p30') {
+    return { width: 854, height: 480, frameRate: 30, label: '480p · 30 FPS' };
+  }
+  return { width: 1280, height: 720, frameRate: 30, label: '720p · 30 FPS' };
+}
+
+export function sanitizeStreamTitle(raw: unknown, fallback = 'Ekran Paylaşımı'): string {
+  if (typeof raw !== 'string') return fallback;
+  const cleaned = raw.replace(/\s+/g, ' ').trim().slice(0, 80);
+  return cleaned.length > 0 ? cleaned : fallback;
+}
+
+export function formatStreamDuration(startedAt: number | null | undefined, now = Date.now()): string {
+  if (!startedAt || !Number.isFinite(startedAt) || startedAt <= 0) return '00:00';
+  const totalSec = Math.max(0, Math.floor((now - startedAt) / 1000));
+  const hrs = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  if (hrs > 0) {
+    return `${pad(hrs)}:${pad(mins)}:${pad(secs)}`;
+  }
+  return `${pad(mins)}:${pad(secs)}`;
+}
+

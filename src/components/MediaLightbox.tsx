@@ -166,14 +166,21 @@ export function MediaLightbox({ item, onClose }: MediaLightboxProps) {
           mediaLoadError ? (
             <div className="rounded-2xl bg-[#15171C] border border-white/10 p-6 text-center max-w-md space-y-3">
               <p className="text-sm text-zinc-200">Video tarayıcıda oynatılamadı.</p>
-              <a
-                href={downloadUrl}
-                download={item.attachment.fileName}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#E8A33D] text-[#0C0D10] text-xs font-semibold"
-              >
-                <Download className="w-4 h-4" />
-                <span>Videoyu İndir</span>
-              </a>
+              {downloadUrl && (
+                <a
+                  href={downloadUrl}
+                  download={item.attachment.fileName}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#E8A33D] text-[#0C0D10] text-xs font-semibold"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>Videoyu İndir</span>
+                </a>
+              )}
+            </div>
+          ) : !streamUrl ? (
+            <div className="flex flex-col items-center justify-center gap-3 text-sm text-zinc-400">
+              <Loader2 className="w-6 h-6 animate-spin text-[#E8A33D]" />
+              <span>Video yükleniyor...</span>
             </div>
           ) : (
             <video
@@ -189,14 +196,21 @@ export function MediaLightbox({ item, onClose }: MediaLightboxProps) {
           mediaLoadError ? (
             <div className="rounded-2xl bg-[#15171C] border border-white/10 p-6 text-center max-w-md space-y-3">
               <p className="text-sm text-zinc-200">Görsel önizlemesi yüklenemedi.</p>
-              <a
-                href={downloadUrl}
-                download={item.attachment.fileName}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#E8A33D] text-[#0C0D10] text-xs font-semibold"
-              >
-                <Download className="w-4 h-4" />
-                <span>Görseli İndir</span>
-              </a>
+              {downloadUrl && (
+                <a
+                  href={downloadUrl}
+                  download={item.attachment.fileName}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#E8A33D] text-[#0C0D10] text-xs font-semibold"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>Görseli İndir</span>
+                </a>
+              )}
+            </div>
+          ) : !streamUrl ? (
+            <div className="flex flex-col items-center justify-center gap-3 text-sm text-zinc-400">
+              <Loader2 className="w-6 h-6 animate-spin text-[#E8A33D]" />
+              <span>Görsel yükleniyor...</span>
             </div>
           ) : (
             <img
@@ -222,14 +236,28 @@ export function MediaLightbox({ item, onClose }: MediaLightboxProps) {
                 </p>
               </div>
             </div>
-            <audio src={streamUrl} controls autoPlay className="w-full" />
+            {streamUrl ? (
+              <audio src={streamUrl} controls autoPlay className="w-full" />
+            ) : (
+              <div className="flex items-center justify-center gap-2 py-3 text-xs text-zinc-400">
+                <Loader2 className="w-4 h-4 animate-spin text-[#E8A33D]" />
+                <span>Ses dosyası yükleniyor...</span>
+              </div>
+            )}
           </div>
         ) : previewMode === 'pdf' ? (
-          <iframe
-            src={streamUrl}
-            title={item.attachment.fileName}
-            className="w-full h-full max-w-5xl rounded-2xl border border-white/10 bg-white shadow-2xl"
-          />
+          streamUrl ? (
+            <iframe
+              src={streamUrl}
+              title={item.attachment.fileName}
+              className="w-full h-full max-w-5xl rounded-2xl border border-white/10 bg-white shadow-2xl"
+            />
+          ) : (
+            <div className="flex flex-col items-center justify-center gap-3 text-sm text-zinc-400">
+              <Loader2 className="w-6 h-6 animate-spin text-[#E8A33D]" />
+              <span>PDF yükleniyor...</span>
+            </div>
+          )
         ) : previewMode === 'text' ? (
           <div className="w-full h-full max-w-4xl flex flex-col rounded-2xl bg-[#15171C] border border-white/10 shadow-2xl overflow-hidden">
             <div className="px-4 py-2.5 border-b border-white/[0.08] bg-[#17191F] flex items-center justify-between gap-2 text-xs text-zinc-400 shrink-0">

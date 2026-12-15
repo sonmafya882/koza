@@ -188,21 +188,22 @@ export function MemberSidebar({
 
   return (
     <aside aria-label="Sunucu Üyeleri" className={containerClass}>
-      {isMobileDrawer && (
-        <div className="flex items-center justify-between pb-2 border-b border-white/[0.08]">
-          <span className="text-xs font-semibold text-zinc-300">Sunucu Üyeleri</span>
-          {onCloseMobile && (
-            <button
-              type="button"
-              onClick={onCloseMobile}
-              aria-label="Paneli kapat"
-              className="p-1 rounded-lg text-zinc-400 hover:text-white"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          )}
+      <div className="flex items-center justify-between pb-2.5 border-b border-white/[0.08]">
+        <div className="flex items-center gap-2">
+          <span className="text-xs font-bold text-white">Sunucu Üyeleri</span>
+          <span className="text-[11px] font-mono-nums text-zinc-400">{members.length}</span>
         </div>
-      )}
+        {isMobileDrawer && onCloseMobile && (
+          <button
+            type="button"
+            onClick={onCloseMobile}
+            aria-label="Paneli kapat"
+            className="p-1 rounded-lg text-zinc-400 hover:text-white"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        )}
+      </div>
 
       {canManageRoles && onOpenRolesModal && (
         <button

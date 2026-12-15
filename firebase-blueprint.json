@@ -746,6 +746,20 @@
         "speaking": {
           "type": "boolean"
         },
+        "isStreaming": {
+          "type": "boolean"
+        },
+        "streamTitle": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "streamSource": {
+          "type": "string",
+          "enum": ["screen", "camera"]
+        },
+        "streamStartedAt": {
+          "type": "number"
+        },
         "joinedAt": {
           "type": "string",
           "format": "date-time"

@@ -10,6 +10,7 @@ import {
   Lock,
   LogOut,
   Mic,
+  Music2,
   Palette,
   Plus,
   RefreshCw,
@@ -47,9 +48,16 @@ import { downloadWindowsInstaller } from '../utils/installer';
 import { uploadProfileImageDataUrl } from '../utils/uploader';
 import { Avatar } from './Avatar';
 
+import type { UseSpotifyPlayerResult } from '../hooks/useSpotifyPlayer';
+import {
+  SPOTIFY_FEATURE_UNAVAILABLE,
+  SPOTIFY_UNAVAILABLE_LABEL,
+} from '../utils/spotifyHelpers';
+
 export type SettingsTabId =
   | 'profile'
   | 'voice'
+  | 'spotify'
   | 'appearance'
   | 'notifications'
   | 'shortcuts'
@@ -63,6 +71,8 @@ interface SettingsModalProps {
   joinedServerIds?: string[];
   voiceSettings: VoiceSettings;
   appPreferences: AppPreferences;
+  spotify?: UseSpotifyPlayerResult;
+  onOpenSpotifyDrawer?: () => void;
   onClose: () => void;
   onUserUpdated: (user: UserProfile) => void;
   onUpdateVoiceSettings: (partial: Partial<VoiceSettings>) => Promise<void> | void;
@@ -125,6 +135,8 @@ export function SettingsModal({
   joinedServerIds = [],
   voiceSettings,
   appPreferences,
+  spotify,
+  onOpenSpotifyDrawer,
   onClose,
   onUserUpdated,
   onUpdateVoiceSettings,
@@ -602,6 +614,7 @@ export function SettingsModal({
         {[
           { id: 'profile' as const, label: 'Profilim', icon: UserIcon, activeClass: 'bg-[#E8A33D]/15 text-[#F8D082]' },
           { id: 'voice' as const, label: 'Ses ve Mikrofon', icon: Mic, activeClass: 'bg-[#2EC486]/15 text-[#7CE5B5]' },
+          { id: 'spotify' as const, label: 'Spotify & Müzik', icon: Music2, activeClass: 'bg-[#1DB954]/15 text-[#5CE08A]' },
           { id: 'appearance' as const, label: 'Görünüm ve Sohbet', icon: Sliders, activeClass: 'bg-[#E8A33D]/15 text-[#F8D082]' },
           { id: 'notifications' as const, label: 'Bildirimler ve Gizlilik', icon: Bell, activeClass: 'bg-[#E8A33D]/15 text-[#F8D082]' },
           { id: 'shortcuts' as const, label: 'Kurulum ve Kısayollar', icon: Keyboard, activeClass: 'bg-[#E8A33D]/15 text-[#F8D082]' },
@@ -645,15 +658,17 @@ export function SettingsModal({
               ? 'Profil ve Banner Özelleştirme'
               : tab === 'voice'
                 ? 'Ses, Mikrofon ve Hoparlör Ayarları'
-                : tab === 'appearance'
-                  ? 'Görünüm ve Sohbet Deneyimi'
-                  : tab === 'notifications'
-                    ? 'Bildirimler ve Sahne Davranışı'
-                    : tab === 'shortcuts'
-                      ? 'Windows Kurulumu (.exe) ve Kısayollar'
-                      : tab === 'access'
-                        ? 'Özel Erişim ve Arkadaş İzinleri'
-                        : 'Hesap ve Oturum Yönetimi'}
+                : tab === 'spotify'
+                  ? 'Spotify Bağlantısı ve Müzik Çalar'
+                  : tab === 'appearance'
+                    ? 'Görünüm ve Sohbet Deneyimi'
+                    : tab === 'notifications'
+                      ? 'Bildirimler ve Sahne Davranışı'
+                      : tab === 'shortcuts'
+                        ? 'Windows Kurulumu (.exe) ve Kısayollar'
+                        : tab === 'access'
+                          ? 'Özel Erişim ve Arkadaş İzinleri'
+                          : 'Hesap ve Oturum Yönetimi'}
           </h3>
           <motion.button
             type="button"
@@ -1413,6 +1428,11 @@ export function SettingsModal({
                       title: 'Arayüz Ses Efektleri',
                       desc: 'Mesaj ve işlem ses efektlerini aktif tutar.',
                     },
+                    {
+                      key: 'showSpotifyEdgeHandle' as const,
+                      title: 'Sağ Kenarda Spotify Göstergesi',
+                      desc: 'Sağ kenardaki Spotify logosunu ekranda görünür veya gizli yapar.',
+                    },
                   ].map((item) => (
                     <label
                       key={item.key}
@@ -1785,6 +1805,193 @@ export function SettingsModal({
                     )}
                   </div>
                 </form>
+              </div>
+            )}
+
+            {tab === 'spotify' && spotify && (
+              <div className="space-y-5">
+                <div className="p-4 rounded-2xl bg-[#0E1014] border border-white/10 flex flex-wrap items-center justify-between gap-4">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-sm font-semibold text-white">
+                        Sağ Kenarda Küçük Spotify Logosu
+                      </span>
+                      <span className="text-zinc-500" aria-hidden="true">
+                        ·
+                      </span>
+                      <span
+                        className={`text-xs font-medium ${
+                          appPreferences.showSpotifyEdgeHandle ? 'text-[#5CE08A]' : 'text-zinc-400'
+                        }`}
+                      >
+                        {appPreferences.showSpotifyEdgeHandle ? 'Gözüküyor' : 'Gizli'}
+                      </span>
+                    </div>
+                    <div className="text-xs text-zinc-400 mt-0.5">
+                      Sağ kenardaki Spotify göstergesini ekranda görünür veya gizli olarak ayarlayabilirsiniz.
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-3 shrink-0">
+                    <div className="flex items-center gap-1 p-1 rounded-xl bg-[#15171C] border border-white/[0.08]">
+                      <button
+                        type="button"
+                        onClick={() => onUpdateAppPreferences({ showSpotifyEdgeHandle: true })}
+                        className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                          appPreferences.showSpotifyEdgeHandle
+                            ? 'bg-[#1DB954] text-[#08120B]'
+                            : 'text-zinc-400 hover:text-white'
+                        }`}
+                      >
+                        Görünür
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onUpdateAppPreferences({ showSpotifyEdgeHandle: false })}
+                        className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                          !appPreferences.showSpotifyEdgeHandle
+                            ? 'bg-zinc-700 text-white'
+                            : 'text-zinc-400 hover:text-white'
+                        }`}
+                      >
+                        Gizli
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      data-testid="spotify-edge-visibility-toggle"
+                      aria-label="Sağ kenardaki Spotify logosunu göster veya gizle"
+                      aria-checked={appPreferences.showSpotifyEdgeHandle}
+                      onClick={() =>
+                        onUpdateAppPreferences({
+                          showSpotifyEdgeHandle: !appPreferences.showSpotifyEdgeHandle,
+                        })
+                      }
+                      className={`w-11 h-6 rounded-full p-0.5 transition-colors shrink-0 cursor-pointer ${
+                        appPreferences.showSpotifyEdgeHandle ? 'bg-[#1DB954]' : 'bg-zinc-700'
+                      }`}
+                    >
+                      <span
+                        className={`block w-5 h-5 rounded-full bg-white transition-transform ${
+                          appPreferences.showSpotifyEdgeHandle ? 'translate-x-5' : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="p-5 rounded-2xl bg-[#0E1014] border border-white/10 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-11 h-11 rounded-2xl bg-[#1DB954]/10 border border-[#1DB954]/20 flex items-center justify-center shrink-0">
+                        <Music2 className="w-5 h-5 text-[#1DB954]/60" />
+                      </div>
+                      <div className="min-w-0">
+                        <h4 className="font-display text-sm font-bold text-white truncate">
+                          {SPOTIFY_FEATURE_UNAVAILABLE
+                            ? `Spotify Müzik · ${SPOTIFY_UNAVAILABLE_LABEL}`
+                            : spotify.connected
+                              ? spotify.profile?.displayName || 'Spotify Bağlı'
+                              : 'Spotify Hesabı Bağlı Değil'}
+                        </h4>
+                        <p className="text-xs text-zinc-400 mt-0.5">
+                          {SPOTIFY_FEATURE_UNAVAILABLE
+                            ? 'Spotify entegrasyonu ve sağ kenardaki müzik çekmecesi şu anda geçici olarak devre dışıdır; yukarıdan kenar logosunu gizleyebilir veya görünür tutabilirsiniz.'
+                            : spotify.connected
+                              ? `${spotify.profile?.product === 'premium' ? 'Spotify Premium' : 'Spotify Ücretsiz'} · Çalar ve şarkı seçici aktif`
+                              : 'Bağladıktan sonra sağ kenardaki küçük Spotify logosunu çekerek şarkı seçebilirsin.'}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      {onOpenSpotifyDrawer && (
+                        <button
+                          type="button"
+                          disabled={SPOTIFY_FEATURE_UNAVAILABLE}
+                          aria-disabled={SPOTIFY_FEATURE_UNAVAILABLE}
+                          onClick={() => {
+                            if (SPOTIFY_FEATURE_UNAVAILABLE) return;
+                            onClose();
+                            onOpenSpotifyDrawer();
+                          }}
+                          className="px-3.5 py-2 rounded-xl bg-[#1E222B] hover:bg-[#272C38] text-xs font-semibold text-zinc-100 whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed disabled:hover:bg-[#1E222B]"
+                        >
+                          Şarkı Seçiciyi Aç
+                        </button>
+                      )}
+                      {spotify.connected ? (
+                        <button
+                          type="button"
+                          onClick={() => void spotify.disconnectSpotify()}
+                          className="px-3.5 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-xs font-semibold text-rose-200 whitespace-nowrap cursor-pointer"
+                        >
+                          Bağlantıyı Kes
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (SPOTIFY_FEATURE_UNAVAILABLE) return;
+                            void spotify.connectSpotify();
+                          }}
+                          disabled={SPOTIFY_FEATURE_UNAVAILABLE || spotify.connecting}
+                          aria-disabled={SPOTIFY_FEATURE_UNAVAILABLE}
+                          className="px-4 py-2 rounded-xl bg-[#1DB954] hover:bg-[#1ed760] text-[#08120B] text-xs font-bold whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed disabled:hover:bg-[#1DB954]"
+                        >
+                          {SPOTIFY_FEATURE_UNAVAILABLE
+                            ? SPOTIFY_UNAVAILABLE_LABEL
+                            : spotify.connecting
+                              ? 'Bağlanıyor...'
+                              : 'Spotify ile Bağlan'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {SPOTIFY_FEATURE_UNAVAILABLE && (
+                    <div className="pt-3 border-t border-white/[0.07] text-xs text-amber-300/90">
+                      Durum: {SPOTIFY_UNAVAILABLE_LABEL} — Tıklama ve müzik seçme özelliği şu anda kilitlidir.
+                    </div>
+                  )}
+
+                  {spotify.error && !SPOTIFY_FEATURE_UNAVAILABLE && (
+                    <div
+                      role="alert"
+                      className="px-3.5 py-2.5 rounded-xl bg-rose-500/15 border border-rose-500/30 text-xs text-rose-200"
+                    >
+                      {spotify.error}
+                    </div>
+                  )}
+
+                  <div className="pt-3 border-t border-white/[0.07] space-y-2">
+                    <div className="text-xs font-semibold text-zinc-200">
+                      Spotify Callback (Redirect URI) Adresi
+                    </div>
+                    <p className="text-[11px] text-zinc-400">
+                      Spotify Developer Dashboard uygulamanızda bu adresi Redirect URI olarak ekleyin.
+                    </p>
+                    <div className="flex items-center gap-2">
+                      <code className="flex-1 min-w-0 truncate px-3 py-2 rounded-xl bg-[#15171C] border border-white/[0.08] text-xs font-mono text-zinc-200">
+                        {spotify.redirectUri}
+                      </code>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyInviteCode(spotify.redirectUri)}
+                        className="px-3 py-2 rounded-xl bg-[#1E222B] hover:bg-[#272C38] text-xs font-semibold text-zinc-200 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        {copiedInviteCode === spotify.redirectUri ? (
+                          <Check className="w-3.5 h-3.5 text-[#1DB954]" />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5" />
+                        )}
+                        <span>
+                          {copiedInviteCode === spotify.redirectUri ? 'Kopyalandı' : 'Kopyala'}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
               </div>
             )}
 

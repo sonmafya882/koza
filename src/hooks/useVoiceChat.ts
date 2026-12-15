@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   Channel,
+  StreamSource,
   VoiceParticipant,
   VoiceSettings,
   WebRtcSignalPayload,
@@ -8,7 +9,10 @@ import type {
 import {
   clampVoiceVolume,
   DEFAULT_VOICE_SETTINGS,
+  getStreamQualityConfig,
+  sanitizeStreamTitle,
   shouldInitiateWebRtcPeer,
+  type StreamQualityPreset,
 } from '../utils/chatLogic';
 
 export interface ActiveVoiceChannelInfo {
@@ -35,7 +39,15 @@ interface UseVoiceChatOptions {
   voiceParticipantsByChannel: Record<string, VoiceParticipant[]>;
   sendVoiceJoin: (channelId: string, state: { muted: boolean; deafened: boolean }) => void;
   sendVoiceLeave: () => void;
-  sendVoiceState: (state: { muted?: boolean; deafened?: boolean; speaking?: boolean }) => void;
+  sendVoiceState: (state: {
+    muted?: boolean;
+    deafened?: boolean;
+    speaking?: boolean;
+    isStreaming?: boolean;
+    streamTitle?: string;
+    streamSource?: StreamSource | null;
+    streamStartedAt?: number | null;
+  }) => void;
   sendVoiceSignal: (toUserId: string, channelId: string, signal: WebRtcSignalPayload) => void;
   sendVoiceAudio?: (channelId: string, sampleRate: number, pcm: string) => void;
 }
@@ -175,6 +187,13 @@ export function useVoiceChat({
   const [voiceTransportMode, setVoiceTransportMode] = useState<VoiceTransportMode>('idle');
   const [voiceSettings, setVoiceSettings] = useState<VoiceSettings>(loadSavedVoiceSettings);
   const [pttActive, setPttActiveState] = useState(false);
+  const [isStreaming, setIsStreaming] = useState(false);
+  const [streamTitle, setStreamTitle] = useState('');
+  const [streamSource, setStreamSource] = useState<StreamSource | null>(null);
+  const [streamStartedAt, setStreamStartedAt] = useState<number | null>(null);
+  const [localVideoStream, setLocalVideoStream] = useState<MediaStream | null>(null);
+  const [remoteVideoStreams, setRemoteVideoStreams] = useState<Record<string, MediaStream>>({});
+  const [streamError, setStreamError] = useState<string | null>(null);
 
   const activeChannelRef = useRef<ActiveVoiceChannelInfo | null>(null);
   activeChannelRef.current = activeVoiceChannel;
@@ -194,6 +213,10 @@ export function useVoiceChat({
 
   const rawStreamRef = useRef<MediaStream | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
+  const localVideoStreamRef = useRef<MediaStream | null>(null);
+  const videoSendersRef = useRef<Map<string, RTCRtpSender[]>>(new Map());
+  const remoteAudioStreamsRef = useRef<Map<string, MediaStream>>(new Map());
+  const remoteVideoStreamsRef = useRef<Map<string, MediaStream>>(new Map());
   const gainNodeRef = useRef<GainNode | null>(null);
   const scriptNodeRef = useRef<ScriptProcessorNode | null>(null);
   const peersRef = useRef<Map<string, RTCPeerConnection>>(new Map());
@@ -288,6 +311,16 @@ export function useVoiceChat({
     setVoiceConnectionState(isFailed ? 'reconnecting' : 'connecting');
   }, [isPeerP2pConnected]);
 
+  const syncRemoteVideoState = useCallback(() => {
+    const next: Record<string, MediaStream> = {};
+    for (const [uid, stream] of remoteVideoStreamsRef.current.entries()) {
+      if (stream.getVideoTracks().some((t) => t.readyState === 'live')) {
+        next[uid] = stream;
+      }
+    }
+    setRemoteVideoStreams(next);
+  }, []);
+
   const closePeer = useCallback(
     (peerUserId: string) => {
       const pc = peersRef.current.get(peerUserId);
@@ -301,6 +334,11 @@ export function useVoiceChat({
         peersRef.current.delete(peerUserId);
       }
       peerStateRef.current.delete(peerUserId);
+      videoSendersRef.current.delete(peerUserId);
+      remoteAudioStreamsRef.current.delete(peerUserId);
+      if (remoteVideoStreamsRef.current.delete(peerUserId)) {
+        syncRemoteVideoState();
+      }
       nextPlayTimeByPeerRef.current.delete(peerUserId);
       const audioEl = audioElsRef.current.get(peerUserId);
       if (audioEl) {
@@ -312,7 +350,7 @@ export function useVoiceChat({
       pendingIceRef.current.delete(peerUserId);
       recomputeConnectionState();
     },
-    [recomputeConnectionState],
+    [recomputeConnectionState, syncRemoteVideoState],
   );
 
   const stopLocalAudio = useCallback(() => {
@@ -349,6 +387,49 @@ export function useVoiceChat({
     lastSpeakingRef.current = false;
   }, []);
 
+  const stopLocalVideoStreamOnly = useCallback(() => {
+    for (const [peerId, senders] of videoSendersRef.current.entries()) {
+      const pc = peersRef.current.get(peerId);
+      if (pc) {
+        const st = peerStateRef.current.get(peerId);
+        if (st && pc.signalingState === 'stable') st.canNegotiate = true;
+        for (const sender of senders) {
+          try {
+            pc.removeTrack(sender);
+          } catch {
+            // Ignore already removed sender
+          }
+        }
+      }
+    }
+    videoSendersRef.current.clear();
+
+    if (localVideoStreamRef.current) {
+      for (const track of localVideoStreamRef.current.getTracks()) {
+        track.onended = null;
+        track.stop();
+      }
+      localVideoStreamRef.current = null;
+    }
+    setLocalVideoStream(null);
+    setIsStreaming(false);
+    setStreamTitle('');
+    setStreamSource(null);
+    setStreamStartedAt(null);
+  }, []);
+
+  const stopStream = useCallback(() => {
+    stopLocalVideoStreamOnly();
+    if (activeChannelRef.current) {
+      sendVoiceState({
+        isStreaming: false,
+        streamTitle: '',
+        streamSource: null,
+        streamStartedAt: null,
+      });
+    }
+  }, [sendVoiceState, stopLocalVideoStreamOnly]);
+
   const stopPlaybackContext = useCallback(() => {
     nextPlayTimeByPeerRef.current.clear();
     playbackGainRef.current = null;
@@ -365,6 +446,7 @@ export function useVoiceChat({
   }, [closePeer]);
 
   const leaveVoiceChannel = useCallback(() => {
+    stopLocalVideoStreamOnly();
     cleanupAllPeers();
     stopLocalAudio();
     stopPlaybackContext();
@@ -374,10 +456,11 @@ export function useVoiceChat({
     setActiveVoiceChannel(null);
     setListenOnly(false);
     setVoiceNotice(null);
+    setStreamError(null);
     setAudioPlaybackBlocked(false);
     setVoiceConnectionState('idle');
     setVoiceTransportMode('idle');
-  }, [cleanupAllPeers, sendVoiceLeave, stopLocalAudio, stopPlaybackContext]);
+  }, [cleanupAllPeers, sendVoiceLeave, stopLocalAudio, stopLocalVideoStreamOnly, stopPlaybackContext]);
 
   const ensurePlaybackContext = useCallback((): AudioContext | null => {
     if (playbackCtxRef.current) {
@@ -637,7 +720,33 @@ export function useVoiceChat({
       };
 
       pc.ontrack = (event) => {
-        const remoteStream = event.streams[0] || new MediaStream([event.track]);
+        if (event.track.kind === 'video') {
+          const videoStream = new MediaStream([event.track]);
+          remoteVideoStreamsRef.current.set(peerUserId, videoStream);
+          syncRemoteVideoState();
+          event.track.onended = () => {
+            const current = remoteVideoStreamsRef.current.get(peerUserId);
+            if (current && current.getVideoTracks().every((t) => t.readyState !== 'live')) {
+              remoteVideoStreamsRef.current.delete(peerUserId);
+              syncRemoteVideoState();
+            }
+          };
+          recomputeConnectionState();
+          return;
+        }
+
+        let remoteAudioStream = remoteAudioStreamsRef.current.get(peerUserId);
+        if (!remoteAudioStream) {
+          remoteAudioStream = new MediaStream();
+          remoteAudioStreamsRef.current.set(peerUserId, remoteAudioStream);
+        }
+        if (!remoteAudioStream.getTracks().some((t) => t.id === event.track.id)) {
+          remoteAudioStream.addTrack(event.track);
+        }
+        event.track.onended = () => {
+          remoteAudioStream?.removeTrack(event.track);
+        };
+
         let audioEl = audioElsRef.current.get(peerUserId);
         if (!audioEl) {
           audioEl = document.createElement('audio');
@@ -647,7 +756,7 @@ export function useVoiceChat({
           document.body.appendChild(audioEl);
           audioElsRef.current.set(peerUserId, audioEl);
         }
-        audioEl.srcObject = remoteStream;
+        audioEl.srcObject = remoteAudioStream;
         audioEl.muted = deafenedRef.current;
         audioEl.volume = clampVoiceVolume(voiceSettingsRef.current.outputVolume, 100) / 100;
         void applySinkId(audioEl, voiceSettingsRef.current.outputDeviceId);
@@ -684,19 +793,30 @@ export function useVoiceChat({
         pc.addTransceiver('audio', { direction: 'recvonly' });
       }
 
+      const activeBroadcastStream = localVideoStreamRef.current;
+      if (activeBroadcastStream && activeBroadcastStream.getTracks().length > 0) {
+        const addedSenders: RTCRtpSender[] = [];
+        for (const track of activeBroadcastStream.getTracks()) {
+          addedSenders.push(pc.addTrack(track, activeBroadcastStream));
+        }
+        videoSendersRef.current.set(peerUserId, addedSenders);
+      }
+
       recomputeConnectionState();
       return pc;
     },
-    [currentUserId, recomputeConnectionState, sendVoiceSignal],
+    [currentUserId, recomputeConnectionState, sendVoiceSignal, syncRemoteVideoState],
   );
 
   const joinVoiceChannel = useCallback(
-    async (channel: Channel, serverName: string) => {
-      if (channel.type !== 'voice') return;
-      if (activeChannelRef.current?.id === channel.id) return;
+    async (channel: Channel, serverName: string): Promise<boolean> => {
+      if (channel.type !== 'voice') return false;
+      if (activeChannelRef.current?.id === channel.id) return true;
 
+      stopLocalVideoStreamOnly();
       cleanupAllPeers();
       setVoiceNotice(null);
+      setStreamError(null);
       setAudioPlaybackBlocked(false);
       setVoiceConnectionState('connecting');
       setVoiceTransportMode('idle');
@@ -727,8 +847,136 @@ export function useVoiceChat({
       });
       sendVoiceJoin(channel.id, { muted: initialMuted, deafened: deafenedRef.current });
       recomputeConnectionState();
+      return true;
     },
-    [captureProcessedAudio, cleanupAllPeers, ensurePlaybackContext, recomputeConnectionState, sendVoiceJoin],
+    [
+      captureProcessedAudio,
+      cleanupAllPeers,
+      ensurePlaybackContext,
+      recomputeConnectionState,
+      sendVoiceJoin,
+      stopLocalVideoStreamOnly,
+    ],
+  );
+
+  const startStream = useCallback(
+    async (options: {
+      source: StreamSource;
+      title?: string;
+      quality?: StreamQualityPreset;
+      includeSystemAudio?: boolean;
+    }): Promise<boolean> => {
+      if (!activeChannelRef.current) {
+        setStreamError('Yayın başlatmak için önce bir ses kanalına bağlanmalısınız.');
+        return false;
+      }
+      if (!navigator.mediaDevices) {
+        setStreamError('Tarayıcınız medya akışı veya ekran paylaşımını desteklemiyor.');
+        return false;
+      }
+
+      setStreamError(null);
+      const q = getStreamQualityConfig(options.quality ?? '720p30');
+      let capturedStream: MediaStream;
+
+      try {
+        if (options.source === 'screen') {
+          if (typeof navigator.mediaDevices.getDisplayMedia !== 'function') {
+            setStreamError('Bu tarayıcı ekran paylaşımını desteklemiyor. Kamera yayınını deneyin.');
+            return false;
+          }
+          capturedStream = await navigator.mediaDevices.getDisplayMedia({
+            video: {
+              width: { ideal: q.width },
+              height: { ideal: q.height },
+              frameRate: { ideal: q.frameRate },
+            },
+            audio: options.includeSystemAudio !== false,
+          });
+        } else {
+          if (typeof navigator.mediaDevices.getUserMedia !== 'function') {
+            setStreamError('Kamera erişimi bu tarayıcıda desteklenmiyor.');
+            return false;
+          }
+          capturedStream = await navigator.mediaDevices.getUserMedia({
+            video: {
+              width: { ideal: q.width },
+              height: { ideal: q.height },
+              frameRate: { ideal: q.frameRate },
+              facingMode: 'user',
+            },
+            audio: false,
+          });
+        }
+      } catch (err) {
+        const name =
+          typeof err === 'object' && err !== null && 'name' in err
+            ? String((err as { name?: unknown }).name)
+            : '';
+        if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+          setStreamError(
+            options.source === 'screen'
+              ? 'Ekran paylaşımı izni verilmedi veya pencere seçimi iptal edildi.'
+              : 'Kamera izni verilmedi. Tarayıcı izinlerini kontrol edin.',
+          );
+        } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+          setStreamError(
+            options.source === 'screen'
+              ? 'Paylaşılacak ekran veya pencere bulunamadı.'
+              : 'Bağlı bir kamera cihazı bulunamadı.',
+          );
+        } else {
+          setStreamError(
+            err instanceof Error ? err.message : 'Canlı yayın başlatılamadı.',
+          );
+        }
+        return false;
+      }
+
+      stopLocalVideoStreamOnly();
+
+      const cleanTitle = sanitizeStreamTitle(
+        options.title,
+        options.source === 'screen' ? 'Ekran Yayını' : 'Kamera Yayını',
+      );
+      const startedAt = Date.now();
+
+      localVideoStreamRef.current = capturedStream;
+      setLocalVideoStream(capturedStream);
+      setIsStreaming(true);
+      setStreamTitle(cleanTitle);
+      setStreamSource(options.source);
+      setStreamStartedAt(startedAt);
+
+      const videoTrack = capturedStream.getVideoTracks()[0];
+      if (videoTrack) {
+        videoTrack.onended = () => {
+          stopStream();
+        };
+      }
+
+      for (const [peerId, pc] of peersRef.current.entries()) {
+        const st = peerStateRef.current.get(peerId);
+        if (st && pc.signalingState === 'stable') {
+          st.canNegotiate = true;
+        }
+        const addedSenders: RTCRtpSender[] = [];
+        for (const track of capturedStream.getTracks()) {
+          addedSenders.push(pc.addTrack(track, capturedStream));
+        }
+        videoSendersRef.current.set(peerId, addedSenders);
+      }
+
+      sendVoiceState({
+        isStreaming: true,
+        streamTitle: cleanTitle,
+        streamSource: options.source,
+        streamStartedAt: startedAt,
+      });
+
+      return true;
+    },
+    [sendVoiceState, stopLocalVideoStreamOnly, stopStream],
   );
 
   const retryMicrophone = useCallback(async () => {
@@ -1036,6 +1284,7 @@ export function useVoiceChat({
   // Cleanup when logging out or unmounting
   useEffect(() => {
     if (!currentUserId && activeChannelRef.current) {
+      stopLocalVideoStreamOnly();
       cleanupAllPeers();
       stopLocalAudio();
       stopPlaybackContext();
@@ -1043,15 +1292,16 @@ export function useVoiceChat({
       setVoiceConnectionState('idle');
       setVoiceTransportMode('idle');
     }
-  }, [cleanupAllPeers, currentUserId, stopLocalAudio, stopPlaybackContext]);
+  }, [cleanupAllPeers, currentUserId, stopLocalAudio, stopLocalVideoStreamOnly, stopPlaybackContext]);
 
   useEffect(() => {
     return () => {
+      stopLocalVideoStreamOnly();
       cleanupAllPeers();
       stopLocalAudio();
       stopPlaybackContext();
     };
-  }, [cleanupAllPeers, stopLocalAudio, stopPlaybackContext]);
+  }, [cleanupAllPeers, stopLocalAudio, stopLocalVideoStreamOnly, stopPlaybackContext]);
 
   return {
     activeVoiceChannel,
@@ -1064,13 +1314,23 @@ export function useVoiceChat({
     voiceTransportMode,
     voiceSettings,
     pttActive,
+    isStreaming,
+    streamTitle,
+    streamSource,
+    streamStartedAt,
+    localVideoStream,
+    remoteVideoStreams,
+    streamError,
     setPttActive,
     dismissVoiceNotice: () => setVoiceNotice(null),
+    dismissStreamError: () => setStreamError(null),
     unlockAudioPlayback,
     retryMicrophone,
     updateVoiceSettings,
     joinVoiceChannel,
     leaveVoiceChannel,
+    startStream,
+    stopStream,
     toggleMute,
     toggleDeafen,
     handleVoiceSignal,

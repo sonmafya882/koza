@@ -155,6 +155,8 @@ export interface ForumPost {
   updatedAt: number;
 }
 
+export type StreamSource = 'screen' | 'camera';
+
 export interface VoiceParticipant {
   userId: string;
   username: string;
@@ -165,6 +167,10 @@ export interface VoiceParticipant {
   muted: boolean;
   deafened: boolean;
   speaking: boolean;
+  isStreaming?: boolean;
+  streamTitle?: string;
+  streamSource?: StreamSource | null;
+  streamStartedAt?: number | null;
   joinedAt: number;
 }
 
@@ -195,6 +201,7 @@ export interface AppPreferences {
   mentionSound: boolean;
   voiceJoinSound: boolean;
   autoOpenVoiceStage: boolean;
+  showSpotifyEdgeHandle: boolean;
 }
 
 export interface WebRtcSignalPayload {

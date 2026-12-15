@@ -237,9 +237,13 @@ export function ChatHeader({
           <button
             type="button"
             onClick={onToggleMemberSidebar}
-            aria-label="Üye listesini aç veya kapat"
+            aria-label={
+              activeMode === 'server'
+                ? 'Sunucu üyelerini aç veya kapat'
+                : 'Sohbet bilgilerini aç veya kapat'
+            }
             aria-pressed={showMemberSidebar}
-            title="Üyeler ve Bilgiler"
+            title={activeMode === 'server' ? 'Sunucu Üyeleri' : 'Sohbet Bilgileri'}
             className={`p-2 rounded-xl transition-all active:scale-90 whitespace-nowrap shrink-0 ${
               showMemberSidebar
                 ? 'bg-[#21242D] text-[#F5C56B]'

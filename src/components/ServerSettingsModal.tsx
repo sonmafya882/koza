@@ -1,0 +1,577 @@
+import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
+import {
+  AudioLines,
+  BarChart3,
+  Check,
+  Copy,
+  Film,
+  Hash,
+  Megaphone,
+  MessagesSquare,
+  MessageSquareText,
+  Plus,
+  Settings,
+  Share2,
+  Shield,
+  Sparkles,
+  Trash2,
+  Upload,
+  Users,
+  X,
+} from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
+import type { ChannelType, ServerSummary, UserProfile } from '../types/chat';
+import { isAdminEmail, makeServerInitials } from '../utils/chatLogic';
+import { updateServerInFirestore } from '../utils/firebaseData';
+import { uploadProfileImageDataUrl } from '../utils/uploader';
+import { ServerRolesPanel } from './ServerRolesModal';
+
+export type ServerSettingsTab = 'overview' | 'roles' | 'channels' | 'invites';
+
+interface ServerSettingsModalProps {
+  open: boolean;
+  server: ServerSummary | null;
+  members: UserProfile[];
+  currentUser: UserProfile;
+  initialTab?: ServerSettingsTab;
+  onClose: () => void;
+  onServerUpdated?: (
+    serverId: string,
+    patch: { name: string; iconText: string; iconColor: string; avatarUrl: string | null },
+  ) => void;
+  onOpenCreateChannel?: (defaultType?: ChannelType) => void;
+  onSendInviteToCurrentChat?: (inviteCode: string) => Promise<void>;
+}
+
+const SERVER_COLOR_SWATCHES = [
+  '#E8A33D',
+  '#2EC486',
+  '#38BDF8',
+  '#5B6BFF',
+  '#A78BFA',
+  '#F43F5E',
+  '#FB923C',
+  '#14B8A6',
+];
+
+function renderChannelTypeIcon(type: ChannelType) {
+  if (type === 'voice') return <AudioLines className="w-4 h-4 text-[#2EC486]" />;
+  if (type === 'media') return <Film className="w-4 h-4 text-[#E8A33D]" />;
+  if (type === 'announcement') return <Megaphone className="w-4 h-4 text-[#E8A33D]" />;
+  if (type === 'poll') return <BarChart3 className="w-4 h-4 text-[#2EC486]" />;
+  if (type === 'forum') return <MessagesSquare className="w-4 h-4 text-[#38BDF8]" />;
+  return <MessageSquareText className="w-4 h-4 text-zinc-300" />;
+}
+
+export function ServerSettingsModal({
+  open,
+  server,
+  members,
+  currentUser,
+  initialTab = 'overview',
+  onClose,
+  onServerUpdated,
+  onOpenCreateChannel,
+  onSendInviteToCurrentChat,
+}: ServerSettingsModalProps) {
+  const [activeTab, setActiveTab] = useState<ServerSettingsTab>(initialTab);
+  const [name, setName] = useState('');
+  const [iconColor, setIconColor] = useState('#E8A33D');
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [copiedKey, setCopiedKey] = useState<'code' | 'link' | null>(null);
+  const [sendingInvite, setSendingInvite] = useState(false);
+
+  useEffect(() => {
+    if (open && server) {
+      setActiveTab(initialTab);
+      setName(server.name);
+      setIconColor(server.iconColor || '#E8A33D');
+      setAvatarUrl(server.avatarUrl || null);
+      setFeedback(null);
+      setCopiedKey(null);
+    }
+  }, [open, server?.id, initialTab]);
+
+  if (!open || !server) return null;
+
+  const canManageServer =
+    server.ownerId === currentUser.id ||
+    (server.id === 'srv_kora_topluluk' &&
+      isAdminEmail(currentUser.email, Boolean(currentUser.emailVerified)));
+
+  const handleIconFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !canManageServer) return;
+    setFeedback(null);
+    try {
+      const dataUrl = await uploadProfileImageDataUrl(file, 'avatar');
+      setAvatarUrl(dataUrl);
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Sunucu simgesi yüklenemedi.',
+      });
+    }
+  };
+
+  const handleSaveOverview = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!canManageServer || saving) return;
+    setSaving(true);
+    setFeedback(null);
+    try {
+      const updated = await updateServerInFirestore(server.id, {
+        name: name.trim(),
+        iconColor,
+        avatarUrl,
+      });
+      onServerUpdated?.(server.id, updated);
+      setFeedback({ type: 'ok', text: 'Sunucu ayarları başarıyla kaydedildi.' });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Ayarlar güncellenemedi.',
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const inviteUrl =
+    typeof window !== 'undefined'
+      ? `${window.location.origin}/?invite=${server.inviteCode}`
+      : `?invite=${server.inviteCode}`;
+
+  const handleCopy = async (kind: 'code' | 'link', text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(kind);
+      window.setTimeout(() => setCopiedKey(null), 1800);
+    } catch {
+      // Clipboard fallback ignored
+    }
+  };
+
+  const navItems: Array<{ id: ServerSettingsTab; label: string; icon: typeof Settings }> = [
+    { id: 'overview', label: 'Genel Bakış', icon: Settings },
+    { id: 'roles', label: 'Roller & Yetkiler', icon: Shield },
+    { id: 'channels', label: 'Kanallar', icon: Hash },
+    { id: 'invites', label: 'Davetler', icon: Share2 },
+  ];
+
+  const previewInitials = makeServerInitials(name || server.name);
+
+  return (
+    <AnimatePresence>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={`${server.name} Sunucu Ayarları`}
+        data-testid="server-settings-modal"
+        className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-2 sm:p-5"
+      >
+        <motion.div
+          initial={{ opacity: 0, scale: 0.96, y: 10 }}
+          animate={{ opacity: 1, scale: 1, y: 0 }}
+          exit={{ opacity: 0, scale: 0.96, y: 10 }}
+          transition={{ duration: 0.2 }}
+          className="w-full max-w-4xl h-[90vh] max-h-[680px] rounded-2xl bg-[#15171C] border border-white/10 shadow-2xl flex flex-col md:flex-row overflow-hidden"
+        >
+          {/* Left Navigation Rail (Desktop) */}
+          <aside className="w-full md:w-60 bg-[#101216] border-b md:border-b-0 md:border-r border-white/[0.08] p-4 flex flex-col justify-between shrink-0">
+            <div className="space-y-4">
+              {/* Server identity mini-header */}
+              <div className="flex items-center justify-between gap-2.5">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div
+                    className="w-10 h-10 rounded-xl overflow-hidden flex items-center justify-center font-display font-bold text-sm text-white shrink-0 border border-white/10"
+                    style={{ backgroundColor: iconColor }}
+                  >
+                    {avatarUrl ? (
+                      <img
+                        src={avatarUrl}
+                        alt={name || server.name}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <span>{previewInitials}</span>
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-[#F5C56B]">
+                      Sunucu Ayarları
+                    </div>
+                    <h2 className="font-display text-sm font-bold text-white truncate">
+                      {name || server.name}
+                    </h2>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  aria-label="Sunucu ayarlarını kapat"
+                  className="md:hidden p-1.5 rounded-xl text-zinc-400 hover:text-white hover:bg-white/10"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Tabs */}
+              <nav className="flex md:flex-col gap-1 overflow-x-auto no-scrollbar">
+                {navItems.map((item) => {
+                  const Icon = item.icon;
+                  const active = activeTab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setActiveTab(item.id)}
+                      className={`px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-2.5 transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                        active
+                          ? 'bg-[#E8A33D] text-[#0C0D10]'
+                          : 'text-zinc-400 hover:text-white hover:bg-white/[0.05]'
+                      }`}
+                    >
+                      <Icon className="w-4 h-4 shrink-0" />
+                      <span>{item.label}</span>
+                    </button>
+                  );
+                })}
+              </nav>
+            </div>
+
+            <div className="hidden md:block pt-4 border-t border-white/[0.06] space-y-2 text-[11px] text-zinc-400">
+              <div className="flex items-center justify-between">
+                <span>Üyeler</span>
+                <span className="font-mono-nums text-zinc-200">{members.length}</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span>Kanallar</span>
+                <span className="font-mono-nums text-zinc-200">{server.channels.length}</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span>Roller</span>
+                <span className="font-mono-nums text-zinc-200">{server.roles?.length ?? 0}</span>
+              </div>
+            </div>
+          </aside>
+
+          {/* Right Content Panel */}
+          <div className="flex-1 flex flex-col min-w-0 min-h-0">
+            <div className="hidden md:flex px-6 py-4 bg-[#121418] border-b border-white/[0.08] items-center justify-between shrink-0">
+              <div>
+                <h3 className="font-display text-base font-bold text-white">
+                  {navItems.find((i) => i.id === activeTab)?.label}
+                </h3>
+                <p className="text-xs text-zinc-400 mt-0.5">
+                  {activeTab === 'overview' && 'Sunucu adını, simgesini ve renk kimliğini düzenleyin.'}
+                  {activeTab === 'roles' && 'Özel roller tanımlayın ve üyelere yetki renkleri atayın.'}
+                  {activeTab === 'channels' && 'Sunucudaki metin, medya, duyuru ve ses kanallarını yönetin.'}
+                  {activeTab === 'invites' && 'Topluluğunuza yeni üyeler çağırmak için davet paylaşın.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Sunucu ayarlarını kapat"
+                className="p-2 rounded-xl text-zinc-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-5 sm:p-6">
+              {activeTab === 'overview' && (
+                <form onSubmit={handleSaveOverview} className="space-y-6 max-w-xl">
+                  {!canManageServer && (
+                    <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200 leading-relaxed">
+                      Bu sunucu için yönetici yetkiniz bulunmuyor. Yalnızca sunucu sahibi genel
+                      ayarları değiştirebilir.
+                    </div>
+                  )}
+
+                  {feedback && (
+                    <div
+                      role="status"
+                      className={`px-3.5 py-2.5 rounded-xl border text-xs ${
+                        feedback.type === 'ok'
+                          ? 'bg-[#2EC486]/15 border-[#2EC486]/35 text-[#7CE5B5]'
+                          : 'bg-rose-500/15 border-rose-500/30 text-rose-200'
+                      }`}
+                    >
+                      {feedback.text}
+                    </div>
+                  )}
+
+                  {/* Server Icon Preview & Upload */}
+                  <div className="p-4 rounded-2xl bg-[#0E1014] border border-white/10 flex flex-col sm:flex-row sm:items-center gap-4">
+                    <div
+                      className="w-20 h-20 rounded-2xl overflow-hidden flex items-center justify-center font-display font-bold text-2xl text-white shrink-0 border border-white/15 shadow-lg"
+                      style={{ backgroundColor: iconColor }}
+                    >
+                      {avatarUrl ? (
+                        <img
+                          src={avatarUrl}
+                          alt={name || server.name}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <span>{previewInitials}</span>
+                      )}
+                    </div>
+                    <div className="space-y-2.5 flex-1 min-w-0">
+                      <div>
+                        <div className="text-xs font-semibold text-white">Sunucu Simgesi</div>
+                        <p className="text-[11px] text-zinc-400">
+                          Özel logo yükleyin veya baş harf rozetini kullanın.
+                        </p>
+                      </div>
+                      {canManageServer && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <label className="px-3 py-1.5 rounded-xl bg-[#1E222C] hover:bg-[#272C38] border border-white/10 text-xs font-semibold text-zinc-200 flex items-center gap-1.5 cursor-pointer transition-colors">
+                            <Upload className="w-3.5 h-3.5 text-[#E8A33D]" />
+                            <span>Görsel Yükle</span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              onChange={handleIconFileChange}
+                              className="hidden"
+                            />
+                          </label>
+                          {avatarUrl && (
+                            <button
+                              type="button"
+                              onClick={() => setAvatarUrl(null)}
+                              className="px-3 py-1.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-xs font-medium text-rose-300 flex items-center gap-1.5 transition-colors"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>Kaldır</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Server Name */}
+                  <div>
+                    <label
+                      htmlFor="srv-settings-name"
+                      className="block text-xs font-semibold text-zinc-300 mb-1.5"
+                    >
+                      Sunucu Adı
+                    </label>
+                    <input
+                      id="srv-settings-name"
+                      type="text"
+                      maxLength={50}
+                      disabled={!canManageServer}
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#0C0D10] border border-white/10 text-sm text-white placeholder:text-zinc-500 disabled:opacity-60 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E8A33D]"
+                    />
+                  </div>
+
+                  {/* Color Swatches */}
+                  <div>
+                    <span className="block text-xs font-semibold text-zinc-300 mb-2">
+                      Tema ve Rozet Rengi
+                    </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {SERVER_COLOR_SWATCHES.map((c) => (
+                        <button
+                          key={c}
+                          type="button"
+                          disabled={!canManageServer}
+                          onClick={() => setIconColor(c)}
+                          aria-label={`Sunucu rengi ${c}`}
+                          style={{ backgroundColor: c }}
+                          className={`w-8 h-8 rounded-xl transition-transform ${
+                            iconColor === c ? 'ring-2 ring-white scale-105' : 'opacity-75 hover:opacity-100'
+                          } disabled:cursor-not-allowed`}
+                        />
+                      ))}
+                      <input
+                        type="color"
+                        disabled={!canManageServer}
+                        value={iconColor}
+                        onChange={(e) => setIconColor(e.target.value)}
+                        aria-label="Özel sunucu rengi"
+                        className="w-8 h-8 rounded-xl bg-transparent border border-white/15 cursor-pointer disabled:opacity-50"
+                      />
+                    </div>
+                  </div>
+
+                  {canManageServer && (
+                    <div className="pt-2 flex items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={onClose}
+                        className="px-4 py-2 rounded-xl bg-white/[0.06] hover:bg-white/10 text-xs font-semibold text-zinc-300 transition-colors"
+                      >
+                        Kapat
+                      </button>
+                      <motion.button
+                        type="submit"
+                        disabled={saving}
+                        whileHover={{ scale: 1.02 }}
+                        whileTap={{ scale: 0.96 }}
+                        className="px-5 py-2 rounded-xl bg-[#E8A33D] hover:bg-[#F2B452] disabled:opacity-55 text-xs font-bold text-[#0C0D10] flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Sparkles className="w-3.5 h-3.5" />
+                        <span>{saving ? 'Kaydediliyor...' : 'Değişiklikleri Kaydet'}</span>
+                      </motion.button>
+                    </div>
+                  )}
+                </form>
+              )}
+
+              {activeTab === 'roles' && (
+                <ServerRolesPanel
+                  server={server}
+                  members={members}
+                  currentUser={currentUser}
+                  resetKey={open}
+                />
+              )}
+
+              {activeTab === 'channels' && (
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-xs text-zinc-400">
+                      Toplam <strong className="text-white font-mono-nums">{server.channels.length}</strong> kanal aktif
+                    </span>
+                    {onOpenCreateChannel && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          onOpenCreateChannel('text');
+                        }}
+                        className="px-3 py-1.5 rounded-xl bg-[#E8A33D] hover:bg-[#F2B452] text-[#0C0D10] text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Yeni Kanal Oluştur</span>
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="space-y-2">
+                    {server.channels.map((ch) => (
+                      <div
+                        key={ch.id}
+                        className="p-3 rounded-xl bg-[#0E1014] border border-white/[0.07] flex items-center justify-between gap-3"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="w-8 h-8 rounded-lg bg-[#181B22] border border-white/[0.06] flex items-center justify-center shrink-0">
+                            {renderChannelTypeIcon(ch.type)}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-sm font-semibold text-white truncate">
+                              {ch.name}
+                            </div>
+                            <div className="text-xs text-zinc-400 truncate">
+                              {ch.topic || 'Konu açıklması eklenmemiş.'}
+                            </div>
+                          </div>
+                        </div>
+                        <span className="text-[11px] font-medium text-zinc-400 uppercase tracking-wide shrink-0">
+                          {ch.type === 'voice'
+                            ? 'Ses'
+                            : ch.type === 'media'
+                              ? 'Medya'
+                              : ch.type === 'announcement'
+                                ? 'Duyuru'
+                                : ch.type === 'poll'
+                                  ? 'Anket'
+                                  : ch.type === 'forum'
+                                    ? 'Forum'
+                                    : 'Metin'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {activeTab === 'invites' && (
+                <div className="space-y-4 max-w-xl">
+                  <div className="p-4 rounded-2xl bg-[#0E1014] border border-white/10 space-y-3">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-zinc-300">
+                      <Users className="w-4 h-4 text-[#2EC486]" />
+                      <span>Sunucu Davet Kodu</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <div className="flex-1 px-4 py-3 rounded-xl bg-[#15171C] border border-white/10 font-mono-nums text-lg font-bold tracking-widest text-[#F5C56B]">
+                        {server.inviteCode}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopy('code', server.inviteCode)}
+                        className="px-4 py-3 rounded-xl bg-[#E8A33D] hover:bg-[#F2B452] text-[#0C0D10] text-xs font-bold flex items-center gap-1.5 shrink-0 cursor-pointer"
+                      >
+                        {copiedKey === 'code' ? (
+                          <Check className="w-4 h-4" />
+                        ) : (
+                          <Copy className="w-4 h-4" />
+                        )}
+                        <span>{copiedKey === 'code' ? 'Kopyalandı' : 'Kopyala'}</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="p-4 rounded-2xl bg-[#0E1014] border border-white/10 space-y-3">
+                    <div className="text-xs font-semibold text-zinc-300">Doğrudan Katılım Linki</div>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        readOnly
+                        value={inviteUrl}
+                        aria-label="Sunucu davet bağlantısı"
+                        className="flex-1 px-3 py-2 rounded-xl bg-[#15171C] border border-white/10 text-xs text-zinc-300 font-mono-nums focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => void handleCopy('link', inviteUrl)}
+                        className="px-3.5 py-2 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] text-xs font-semibold text-white shrink-0 cursor-pointer"
+                      >
+                        {copiedKey === 'link' ? 'Kopyalandı' : 'Linki Kopyala'}
+                      </button>
+                    </div>
+                  </div>
+
+                  {onSendInviteToCurrentChat && (
+                    <button
+                      type="button"
+                      disabled={sendingInvite}
+                      onClick={async () => {
+                        setSendingInvite(true);
+                        try {
+                          await onSendInviteToCurrentChat(server.inviteCode);
+                          onClose();
+                        } finally {
+                          setSendingInvite(false);
+                        }
+                      }}
+                      className="w-full py-2.5 px-4 rounded-xl bg-[#2EC486] hover:bg-[#38D493] disabled:opacity-50 text-[#08120E] text-xs font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                    >
+                      <Share2 className="w-4 h-4" />
+                      <span>
+                        {sendingInvite
+                          ? 'Gönderiliyor...'
+                          : 'Aktif Sohbete Davet Kartı Gönder'}
+                      </span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        </motion.div>
+      </div>
+    </AnimatePresence>
+  );
+}

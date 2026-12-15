@@ -59,7 +59,8 @@ export function Avatar({
     setImgFailed(false);
   }, [avatarUrl]);
 
-  const resolvedSrc = useResolvedFileUrl(avatarUrl);
+  const safeAvatarUrl = typeof avatarUrl === 'string' && avatarUrl.trim() ? avatarUrl.trim() : null;
+  const resolvedSrc = useResolvedFileUrl(safeAvatarUrl);
 
   const radiusClass =
     size === 'xs' ? 'rounded-lg' : size === 'lg' || size === 'xl' ? 'rounded-2xl' : 'rounded-xl';
