@@ -8,12 +8,39 @@ import type {
 } from '../types/chat';
 import {
   clampVoiceVolume,
+  classifyScreenShareError,
   DEFAULT_VOICE_SETTINGS,
   getStreamQualityConfig,
   sanitizeStreamTitle,
   shouldInitiateWebRtcPeer,
   type StreamQualityPreset,
 } from '../utils/chatLogic';
+
+function isRunningInIframe(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
+function isDisplayCapturePolicyDisallowed(): boolean {
+  if (typeof document === 'undefined') return false;
+  try {
+    const doc = document as Document & {
+      permissionsPolicy?: { allowsFeature?: (feature: string) => boolean };
+      featurePolicy?: { allowsFeature?: (feature: string) => boolean };
+    };
+    const policy = doc.permissionsPolicy ?? doc.featurePolicy;
+    if (policy && typeof policy.allowsFeature === 'function') {
+      return policy.allowsFeature('display-capture') === false;
+    }
+  } catch {
+    // Ignore feature policy read error
+  }
+  return false;
+}
 
 export interface ActiveVoiceChannelInfo {
   id: string;
@@ -865,8 +892,9 @@ export function useVoiceChat({
       title?: string;
       quality?: StreamQualityPreset;
       includeSystemAudio?: boolean;
+      ensureJoined?: () => Promise<boolean>;
     }): Promise<boolean> => {
-      if (!activeChannelRef.current) {
+      if (!activeChannelRef.current && !options.ensureJoined) {
         setStreamError('Yayın başlatmak için önce bir ses kanalına bağlanmalısınız.');
         return false;
       }
@@ -879,20 +907,44 @@ export function useVoiceChat({
       const q = getStreamQualityConfig(options.quality ?? '720p30');
       let capturedStream: MediaStream;
 
+      // Capture screen/camera immediately on user click so transient user activation is preserved
       try {
         if (options.source === 'screen') {
           if (typeof navigator.mediaDevices.getDisplayMedia !== 'function') {
-            setStreamError('Bu tarayıcı ekran paylaşımını desteklemiyor. Kamera yayınını deneyin.');
+            setStreamError(
+              classifyScreenShareError(
+                Object.assign(new Error('getDisplayMedia unavailable'), { name: 'NotSupportedError' }),
+                { source: 'screen', inIframe: isRunningInIframe() },
+              ).message,
+            );
             return false;
           }
-          capturedStream = await navigator.mediaDevices.getDisplayMedia({
-            video: {
-              width: { ideal: q.width },
-              height: { ideal: q.height },
-              frameRate: { ideal: q.frameRate },
-            },
-            audio: options.includeSystemAudio !== false,
-          });
+          try {
+            capturedStream = await navigator.mediaDevices.getDisplayMedia({
+              video: {
+                width: { ideal: q.width },
+                height: { ideal: q.height },
+                frameRate: { ideal: q.frameRate },
+              },
+              audio: options.includeSystemAudio !== false,
+            });
+          } catch (primaryErr) {
+            const primaryName =
+              typeof primaryErr === 'object' && primaryErr !== null && 'name' in primaryErr
+                ? String((primaryErr as { name?: unknown }).name)
+                : '';
+            const shouldRetryBasic =
+              primaryName === 'OverconstrainedError' ||
+              primaryName === 'NotReadableError' ||
+              primaryName === 'TypeError';
+            if (!shouldRetryBasic) {
+              throw primaryErr;
+            }
+            capturedStream = await navigator.mediaDevices.getDisplayMedia({
+              video: true,
+              audio: false,
+            });
+          }
         } else {
           if (typeof navigator.mediaDevices.getUserMedia !== 'function') {
             setStreamError('Kamera erişimi bu tarayıcıda desteklenmiyor.');
@@ -909,28 +961,24 @@ export function useVoiceChat({
           });
         }
       } catch (err) {
-        const name =
-          typeof err === 'object' && err !== null && 'name' in err
-            ? String((err as { name?: unknown }).name)
-            : '';
-        if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
-          setStreamError(
-            options.source === 'screen'
-              ? 'Ekran paylaşımı izni verilmedi veya pencere seçimi iptal edildi.'
-              : 'Kamera izni verilmedi. Tarayıcı izinlerini kontrol edin.',
-          );
-        } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
-          setStreamError(
-            options.source === 'screen'
-              ? 'Paylaşılacak ekran veya pencere bulunamadı.'
-              : 'Bağlı bir kamera cihazı bulunamadı.',
-          );
-        } else {
-          setStreamError(
-            err instanceof Error ? err.message : 'Canlı yayın başlatılamadı.',
-          );
-        }
+        const classified = classifyScreenShareError(err, {
+          source: options.source,
+          inIframe: isRunningInIframe(),
+          policyDisallowed: options.source === 'screen' && isDisplayCapturePolicyDisallowed(),
+        });
+        setStreamError(classified.message);
         return false;
+      }
+
+      if (!activeChannelRef.current && options.ensureJoined) {
+        const joined = await options.ensureJoined();
+        if (!joined || !activeChannelRef.current) {
+          for (const track of capturedStream.getTracks()) {
+            track.stop();
+          }
+          setStreamError('Ses kanalına bağlanılamadığı için yayın başlatılamadı.');
+          return false;
+        }
       }
 
       stopLocalVideoStreamOnly();

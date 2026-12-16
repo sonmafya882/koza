@@ -954,14 +954,17 @@ service cloud.firestore {
         && (incoming().ownerId == request.auth.uid || (inviteCode == 'KORA2026' && incoming().serverId == 'srv_kora_topluluk'))
         && existsAfter(/databases/$(database)/documents/servers/$(incoming().serverId));
 
-      allow update, delete: if false;
+      allow update: if false;
+      allow delete: if isValidId(inviteCode)
+        && isApprovedUser()
+        && existing().ownerId == request.auth.uid;
     }
 
     // 9. Servers & Master Gate Subcollections
     match /servers/{serverId} {
       allow get: if isValidId(serverId)
         && isApprovedUser()
-        && (isServerMember(serverId) || serverId == 'srv_kora_topluluk');
+        && (resource == null || isServerMember(serverId) || serverId == 'srv_kora_topluluk');
       allow list: if false;
 
       allow create: if isValidId(serverId)
@@ -982,7 +985,10 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'iconText', 'iconColor', 'avatarUrl', 'updatedAt']);
 
-      allow delete: if false;
+      allow delete: if isValidId(serverId)
+        && isApprovedUser()
+        && serverId != 'srv_kora_topluluk'
+        && existing().ownerId == request.auth.uid;
 
       match /members/{memberId} {
         allow get: if isValidId(serverId)
@@ -1031,7 +1037,7 @@ service cloud.firestore {
         allow delete: if isValidId(serverId)
           && isValidId(memberId)
           && isApprovedUser()
-          && memberId == request.auth.uid;
+          && (memberId == request.auth.uid || isServerOwnerOrAdmin(serverId));
       }
 
       match /roles/{roleId} {
@@ -1069,7 +1075,11 @@ service cloud.firestore {
           && isValidChannelDoc(incoming(), serverId, channelId)
           && incoming().createdAt == request.time;
 
-        allow update, delete: if false;
+        allow update: if false;
+        allow delete: if isValidId(serverId)
+          && isValidId(channelId)
+          && isApprovedUser()
+          && isServerOwnerOrAdmin(serverId);
 
         match /messages/{messageId} {
           allow get: if isValidId(serverId) && isValidId(channelId) && isValidId(messageId) && isApprovedUser() && isServerMember(serverId);
@@ -1241,8 +1251,10 @@ service cloud.firestore {
         allow delete: if isValidId(serverId)
           && isValidId(participantId)
           && isApprovedUser()
-          && isServerMember(serverId)
-          && participantId == request.auth.uid;
+          && (
+            (isServerMember(serverId) && participantId == request.auth.uid)
+            || isServerOwnerOrAdmin(serverId)
+          );
       }
 
       match /voice_reactions/{reactionId} {
@@ -1318,7 +1330,9 @@ service cloud.firestore {
 
     // 10. Direct Messages
     match /dm_threads/{threadId} {
-      allow get: if isValidId(threadId) && isApprovedUser() && request.auth.uid in existing().participantIds;
+      allow get: if isValidId(threadId)
+        && isApprovedUser()
+        && (resource == null || request.auth.uid in existing().participantIds);
       allow list: if isApprovedUser() && request.auth.uid in resource.data.participantIds;
 
       allow create: if isValidId(threadId)
@@ -1436,7 +1450,9 @@ service cloud.firestore {
 
     // 11. Friendships
     match /friendships/{relationId} {
-      allow get: if isValidId(relationId) && isApprovedUser() && request.auth.uid in existing().participantIds;
+      allow get: if isValidId(relationId)
+        && isApprovedUser()
+        && (resource == null || request.auth.uid in existing().participantIds);
       allow list: if isApprovedUser() && request.auth.uid in resource.data.participantIds;
 
       allow create: if isValidId(relationId)

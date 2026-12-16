@@ -49,6 +49,7 @@ import type {
 } from '../types/chat';
 import {
   buildDeterministicPairId,
+  canDeleteServer,
   clampTextField,
   deriveUsernameFromEmail,
   generateAccessInviteCode,
@@ -680,11 +681,18 @@ export function subscribeUserServers(
         const srvId = mDoc.id;
         if (innerUnsubs.has(srvId)) continue;
 
+        let cleanupServerSubscriptions = () => {};
+
         const unsubSrv = onSnapshot(
           doc(firestoreDb, 'servers', srvId),
           (srvSnap) => {
             if (!srvSnap.exists()) {
               serverMap.delete(srvId);
+              channelsMap.delete(srvId);
+              rolesMap.delete(srvId);
+              cleanupServerSubscriptions();
+              innerUnsubs.delete(srvId);
+              deleteDoc(doc(firestoreDb, 'user_servers', uid, 'memberships', srvId)).catch(() => {});
             } else {
               const d = srvSnap.data() as Record<string, unknown>;
               serverMap.set(srvId, {
@@ -726,8 +734,28 @@ export function subscribeUserServers(
             channelsMap.set(srvId, chs);
             emit();
           },
-          (error) =>
-            handleFirestoreError(error, OperationType.LIST, `servers/${srvId}/channels`),
+          (error) => {
+            void getDoc(doc(firestoreDb, 'servers', srvId))
+              .then((srvSnap) => {
+                if (!srvSnap.exists()) {
+                  serverMap.delete(srvId);
+                  channelsMap.delete(srvId);
+                  rolesMap.delete(srvId);
+                  cleanupServerSubscriptions();
+                  innerUnsubs.delete(srvId);
+                  deleteDoc(doc(firestoreDb, 'user_servers', uid, 'memberships', srvId)).catch(
+                    () => {},
+                  );
+                  emit();
+                  return;
+                }
+                handleFirestoreError(error, OperationType.LIST, `servers/${srvId}/channels`);
+              })
+              .catch(() => {
+                channelsMap.delete(srvId);
+                emit();
+              });
+          },
         );
 
         const rolesQuery = query(collection(firestoreDb, 'servers', srvId, 'roles'), limit(50));
@@ -755,11 +783,13 @@ export function subscribeUserServers(
           },
         );
 
-        innerUnsubs.set(srvId, () => {
+        cleanupServerSubscriptions = () => {
           unsubSrv();
           unsubCh();
           unsubRoles();
-        });
+        };
+
+        innerUnsubs.set(srvId, cleanupServerSubscriptions);
       }
 
       emit();
@@ -789,7 +819,17 @@ export function subscribeServerMembers(
       members.sort((a, b) => a.displayName.localeCompare(b.displayName, 'tr'));
       onMembers(members);
     },
-    (error) => handleFirestoreError(error, OperationType.LIST, path),
+    (error) => {
+      void getDoc(doc(firestoreDb, 'servers', serverId))
+        .then((srvSnap) => {
+          if (!srvSnap.exists()) {
+            onMembers([]);
+            return;
+          }
+          handleFirestoreError(error, OperationType.LIST, path);
+        })
+        .catch(() => onMembers([]));
+    },
   );
 }
 
@@ -1071,6 +1111,75 @@ export async function updateServerInFirestore(
     iconColor: safeColor,
     avatarUrl: safeAvatarUrl,
   };
+}
+
+export async function deleteServerInFirestore(
+  user: UserProfile,
+  server: ServerSummary,
+): Promise<void> {
+  if (!canDeleteServer(server, user.id)) {
+    throw new Error(
+      server.id === DEFAULT_SERVER_ID
+        ? 'Ana topluluk sunucusu silinemez.'
+        : 'Bu sunucuyu yalnızca sunucu sahibi silebilir.',
+    );
+  }
+
+  const serverRef = doc(firestoreDb, 'servers', server.id);
+
+  // Clean up subcollections while the server and owner membership still exist
+  const [channelsSnap, rolesSnap, voiceSnap, membersSnap] = await Promise.all([
+    getDocs(query(collection(firestoreDb, 'servers', server.id, 'channels'), limit(200))).catch(
+      () => null,
+    ),
+    getDocs(query(collection(firestoreDb, 'servers', server.id, 'roles'), limit(100))).catch(
+      () => null,
+    ),
+    getDocs(
+      query(collection(firestoreDb, 'servers', server.id, 'voice_participants'), limit(100)),
+    ).catch(() => null),
+    getDocs(query(collection(firestoreDb, 'servers', server.id, 'members'), limit(200))).catch(
+      () => null,
+    ),
+  ]);
+
+  const refsToDelete = [
+    ...(channelsSnap?.docs.map((d) => d.ref) ?? []),
+    ...(rolesSnap?.docs.map((d) => d.ref) ?? []),
+    ...(voiceSnap?.docs.map((d) => d.ref) ?? []),
+    ...(membersSnap?.docs.filter((d) => d.id !== user.id).map((d) => d.ref) ?? []),
+  ];
+
+  for (let i = 0; i < refsToDelete.length; i += 400) {
+    const chunk = refsToDelete.slice(i, i + 400);
+    const batch = writeBatch(firestoreDb);
+    for (const ref of chunk) {
+      batch.delete(ref);
+    }
+    await batch.commit().catch(() => {});
+  }
+
+  // Remove caller's membership index first so active listeners detach cleanly
+  await deleteDoc(doc(firestoreDb, 'user_servers', user.id, 'memberships', server.id)).catch(
+    () => {},
+  );
+
+  if (server.inviteCode) {
+    const inviteRef = doc(firestoreDb, 'invites', normalizeInviteCode(server.inviteCode));
+    const inviteSnap = await getDoc(inviteRef).catch(() => null);
+    if (inviteSnap?.exists()) {
+      await deleteDoc(inviteRef).catch(() => {});
+    }
+  }
+
+  try {
+    const finalBatch = writeBatch(firestoreDb);
+    finalBatch.delete(doc(firestoreDb, 'servers', server.id, 'members', user.id));
+    finalBatch.delete(serverRef);
+    await finalBatch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, serverRef.path);
+  }
 }
 
 export async function joinServerByInviteCode(
@@ -2275,7 +2384,17 @@ export function subscribeServerVoiceParticipants(
       });
       onParticipants(serverId, list);
     },
-    (error) => handleFirestoreError(error, OperationType.LIST, path),
+    (error) => {
+      void getDoc(doc(firestoreDb, 'servers', serverId))
+        .then((srvSnap) => {
+          if (!srvSnap.exists()) {
+            onParticipants(serverId, []);
+            return;
+          }
+          handleFirestoreError(error, OperationType.LIST, path);
+        })
+        .catch(() => onParticipants(serverId, []));
+    },
   );
 }
 

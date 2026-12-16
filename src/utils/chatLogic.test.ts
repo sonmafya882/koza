@@ -575,5 +575,164 @@ test('screen share helpers handle quality presets, titles, durations, and voice 
   assert.equal(withStream.v1[0].streamSource, 'screen');
 });
 
+test('server deletion helpers enforce ownership, default server protection, confirmation match, and next server selection', async () => {
+  const {
+    DEFAULT_PROTECTED_SERVER_ID,
+    canDeleteServer,
+    matchesServerDeleteConfirmation,
+    pickNextActiveServerId,
+  } = await import('./chatLogic');
+
+  assert.equal(
+    canDeleteServer({ id: DEFAULT_PROTECTED_SERVER_ID, ownerId: 'u_owner' }, 'u_owner'),
+    false,
+  );
+  assert.equal(canDeleteServer({ id: 'srv_custom', ownerId: 'u_owner' }, 'u_other'), false);
+  assert.equal(canDeleteServer({ id: 'srv_custom', ownerId: 'u_owner' }, ''), false);
+  assert.equal(canDeleteServer(null, 'u_owner'), false);
+  assert.equal(canDeleteServer({ id: 'srv_custom', ownerId: 'u_owner' }, 'u_owner'), true);
+
+  assert.equal(matchesServerDeleteConfirmation('Test Sunucu', 'Test Sunucu'), true);
+  assert.equal(matchesServerDeleteConfirmation('  Test Sunucu  ', 'Test Sunucu'), true);
+  assert.equal(matchesServerDeleteConfirmation('test sunucu', 'Test Sunucu'), false);
+  assert.equal(matchesServerDeleteConfirmation('', 'Test Sunucu'), false);
+  assert.equal(matchesServerDeleteConfirmation('', ''), false);
+
+  assert.equal(
+    pickNextActiveServerId([{ id: 'srv_1' }, { id: 'srv_2' }, { id: 'srv_3' }], 'srv_2'),
+    'srv_1',
+  );
+  assert.equal(
+    pickNextActiveServerId([{ id: 'srv_1' }, { id: 'srv_2' }], 'srv_1'),
+    'srv_2',
+  );
+  assert.equal(pickNextActiveServerId([{ id: 'srv_1' }], 'srv_1'), null);
+});
+
+test('remembered account helpers sanitize, deduplicate, cap, sort, and remove accounts safely', async () => {
+  const {
+    MAX_REMEMBERED_ACCOUNTS,
+    parseRememberedAccounts,
+    removeRememberedAccount,
+    sanitizeRememberedAccount,
+    shouldRememberSession,
+    upsertRememberedAccount,
+  } = await import('./chatLogic');
+
+  assert.equal(shouldRememberSession(null), true);
+  assert.equal(shouldRememberSession('true'), true);
+  assert.equal(shouldRememberSession('false'), false);
+
+  const sanitized = sanitizeRememberedAccount({
+    uid: 'u_1',
+    email: 'test@example.com',
+    username: 'testuser',
+    displayName: 'Test Kullanici',
+    avatarUrl: null,
+    provider: 'google.com',
+    lastUsedAt: 5000,
+    password: 'must_be_stripped',
+    token: 'must_be_stripped',
+  });
+  assert.deepEqual(sanitized, {
+    uid: 'u_1',
+    email: 'test@example.com',
+    username: 'testuser',
+    displayName: 'Test Kullanici',
+    avatarUrl: null,
+    provider: 'google.com',
+    lastUsedAt: 5000,
+  });
+  assert.equal('password' in (sanitized as object), false);
+  assert.equal(sanitizeRememberedAccount({ uid: 'u_2', email: 'not-an-email' }), null);
+
+  assert.deepEqual(parseRememberedAccounts('corrupt-json{'), []);
+
+  const parsed = parseRememberedAccounts(
+    JSON.stringify([
+      { uid: 'u1', email: 'a@example.com', displayName: 'Bir', provider: 'password', lastUsedAt: 100 },
+      { uid: 'u1', email: 'a@example.com', displayName: 'Bir Guncel', provider: 'password', lastUsedAt: 300 },
+      { uid: 'u2', email: 'b@example.com', displayName: 'Iki', provider: 'google.com', lastUsedAt: 200 },
+      { uid: 'u3', email: 'c@example.com', displayName: 'Uc', provider: 'password', lastUsedAt: 250 },
+      { uid: 'u4', email: 'd@example.com', displayName: 'Dort', provider: 'password', lastUsedAt: 50 },
+    ]),
+  );
+  assert.equal(parsed.length, MAX_REMEMBERED_ACCOUNTS);
+  assert.deepEqual(
+    parsed.map((a) => [a.uid, a.displayName]),
+    [
+      ['u1', 'Bir Guncel'],
+      ['u3', 'Uc'],
+      ['u2', 'Iki'],
+    ],
+  );
+
+  const upserted = upsertRememberedAccount(parsed, {
+    uid: 'u4',
+    email: 'd@example.com',
+    username: 'd',
+    displayName: 'Dort',
+    avatarUrl: null,
+    provider: 'password',
+    lastUsedAt: 999,
+  });
+  assert.deepEqual(
+    upserted.map((a) => a.uid),
+    ['u4', 'u1', 'u3'],
+  );
+
+  const removed = removeRememberedAccount(upserted, 'u1');
+  assert.deepEqual(
+    removed.map((a) => a.uid),
+    ['u4', 'u3'],
+  );
+});
+
+test('classifyScreenShareError distinguishes permissions policy, user gesture, system permission, and cancel', async () => {
+  const { classifyScreenShareError } = await import('./chatLogic');
+
+  const policyErr = classifyScreenShareError(
+    new Error('Access to the feature "display-capture" is disallowed by permissions policy.'),
+    { source: 'screen', inIframe: true },
+  );
+  assert.equal(policyErr.reason, 'policy');
+  assert.equal(policyErr.showNewTabHint, true);
+
+  const policyFlagErr = classifyScreenShareError(
+    Object.assign(new Error('Permission denied'), { name: 'NotAllowedError' }),
+    { source: 'screen', inIframe: true, policyDisallowed: true },
+  );
+  assert.equal(policyFlagErr.reason, 'policy');
+  assert.equal(policyFlagErr.showNewTabHint, true);
+
+  const sysErr = classifyScreenShareError(
+    Object.assign(new Error('Permission denied by system'), { name: 'NotAllowedError' }),
+    { source: 'screen', inIframe: false },
+  );
+  assert.equal(sysErr.reason, 'system_permission');
+  assert.equal(sysErr.showNewTabHint, false);
+
+  const gestureErr = classifyScreenShareError(
+    Object.assign(new Error('getDisplayMedia() requires transient activation'), {
+      name: 'InvalidStateError',
+    }),
+    { source: 'screen', inIframe: false },
+  );
+  assert.equal(gestureErr.reason, 'gesture');
+
+  const cancelIframe = classifyScreenShareError(
+    Object.assign(new Error('Permission denied'), { name: 'NotAllowedError' }),
+    { source: 'screen', inIframe: true },
+  );
+  assert.equal(cancelIframe.reason, 'cancelled');
+  assert.equal(cancelIframe.showNewTabHint, true);
+
+  const cancelTop = classifyScreenShareError(
+    Object.assign(new Error('Permission denied'), { name: 'NotAllowedError' }),
+    { source: 'screen', inIframe: false },
+  );
+  assert.equal(cancelTop.reason, 'cancelled');
+  assert.equal(cancelTop.showNewTabHint, false);
+});
 
 

@@ -2,24 +2,56 @@ import { getApp, getApps, initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
 import {
   doc,
+  enableNetwork,
   getDoc,
   getDocFromServer,
   getFirestore,
+  initializeFirestore,
   serverTimestamp,
   setDoc,
   updateDoc,
+  type Firestore,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
+import {
+  getFirestoreTransportSettings,
+  isFirestoreOfflineError,
+  shouldDeferConnectionProbe,
+} from './utils/firebaseConnection';
 
 export const firebaseApp = getApps().length ? getApp() : initializeApp(firebaseConfig);
 export const auth = getAuth(firebaseApp);
-export const googleProvider = new GoogleAuthProvider();
-googleProvider.setCustomParameters({ prompt: 'select_account' });
 
-export const firestoreDb =
-  firebaseConfig.firestoreDatabaseId && firebaseConfig.firestoreDatabaseId !== '(default)'
-    ? getFirestore(firebaseApp, firebaseConfig.firestoreDatabaseId)
-    : getFirestore(firebaseApp);
+export function createGoogleAuthProvider(loginHint?: string): GoogleAuthProvider {
+  const provider = new GoogleAuthProvider();
+  const params: Record<string, string> = { prompt: 'select_account' };
+  if (loginHint && loginHint.trim()) {
+    params.login_hint = loginHint.trim();
+  }
+  provider.setCustomParameters(params);
+  return provider;
+}
+
+export const googleProvider = createGoogleAuthProvider();
+
+function createResilientFirestore(): Firestore {
+  const databaseId =
+    firebaseConfig.firestoreDatabaseId && firebaseConfig.firestoreDatabaseId !== '(default)'
+      ? firebaseConfig.firestoreDatabaseId
+      : undefined;
+
+  const transportSettings = getFirestoreTransportSettings();
+
+  try {
+    return databaseId
+      ? initializeFirestore(firebaseApp, transportSettings, databaseId)
+      : initializeFirestore(firebaseApp, transportSettings);
+  } catch {
+    return databaseId ? getFirestore(firebaseApp, databaseId) : getFirestore(firebaseApp);
+  }
+}
+
+export const firestoreDb = createResilientFirestore();
 
 export enum OperationType {
   CREATE = 'create',
@@ -73,12 +105,55 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
+let onlineProbeListenerAttached = false;
+
+function scheduleOnlineProbe(): void {
+  if (typeof window === 'undefined' || onlineProbeListenerAttached) return;
+  onlineProbeListenerAttached = true;
+  window.addEventListener(
+    'online',
+    () => {
+      onlineProbeListenerAttached = false;
+      void testConnection();
+    },
+    { once: true },
+  );
+}
+
 async function testConnection() {
+  if (typeof navigator !== 'undefined' && shouldDeferConnectionProbe(navigator.onLine)) {
+    scheduleOnlineProbe();
+    return;
+  }
+
   try {
     await getDocFromServer(doc(firestoreDb, 'test', 'connection'));
   } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+    if (!isFirestoreOfflineError(error)) {
+      return;
+    }
+
+    if (typeof navigator !== 'undefined' && shouldDeferConnectionProbe(navigator.onLine)) {
+      scheduleOnlineProbe();
+      return;
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    if (typeof navigator !== 'undefined' && shouldDeferConnectionProbe(navigator.onLine)) {
+      scheduleOnlineProbe();
+      return;
+    }
+
+    try {
+      await enableNetwork(firestoreDb).catch(() => {});
+      await getDocFromServer(doc(firestoreDb, 'test', 'connection'));
+    } catch (retryError) {
+      if (
+        isFirestoreOfflineError(retryError) &&
+        !(typeof navigator !== 'undefined' && shouldDeferConnectionProbe(navigator.onLine))
+      ) {
+        console.error('Please check your Firebase configuration.');
+      }
     }
   }
 }

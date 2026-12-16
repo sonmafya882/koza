@@ -5,6 +5,7 @@ import type {
   ChannelType,
   ChatMessage,
   PollOption,
+  RememberedAccount,
   VoiceParticipant,
   VoiceSettings,
 } from '../types/chat';
@@ -1148,4 +1149,234 @@ export function formatStreamDuration(startedAt: number | null | undefined, now =
   }
   return `${pad(mins)}:${pad(secs)}`;
 }
+
+export const DEFAULT_PROTECTED_SERVER_ID = 'srv_kora_topluluk';
+
+export function canDeleteServer(
+  server: { id: string; ownerId: string } | null | undefined,
+  currentUserId: string | null | undefined,
+): boolean {
+  if (!server || !currentUserId) return false;
+  if (server.id === DEFAULT_PROTECTED_SERVER_ID) return false;
+  return server.ownerId === currentUserId;
+}
+
+export function matchesServerDeleteConfirmation(input: string, serverName: string): boolean {
+  const expected = serverName.trim();
+  if (!expected) return false;
+  return input.trim() === expected;
+}
+
+export function pickNextActiveServerId<T extends { id: string }>(
+  servers: T[],
+  deletedServerId: string,
+): string | null {
+  const remaining = servers.filter((srv) => srv.id !== deletedServerId);
+  return remaining[0]?.id ?? null;
+}
+
+export const REMEMBER_SESSION_STORAGE_KEY = 'kora_remember_session';
+export const REMEMBERED_ACCOUNTS_STORAGE_KEY = 'kora_remembered_accounts';
+export const MAX_REMEMBERED_ACCOUNTS = 3;
+
+export function shouldRememberSession(rawValue: string | null | undefined): boolean {
+  return rawValue !== 'false';
+}
+
+export function sanitizeRememberedAccount(raw: unknown): RememberedAccount | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+
+  const uid = typeof obj.uid === 'string' ? obj.uid.trim().slice(0, 128) : '';
+  const email = typeof obj.email === 'string' ? obj.email.trim().slice(0, 254) : '';
+  if (!uid || !email || !isValidEmailAddress(email)) return null;
+
+  const username = deriveUsernameFromEmail(
+    email,
+    typeof obj.username === 'string' ? obj.username : undefined,
+  );
+  const rawDisplayName = typeof obj.displayName === 'string' ? obj.displayName.trim() : '';
+  const displayName = (rawDisplayName.length >= 2 ? rawDisplayName : username).slice(0, 40);
+  const avatarUrl =
+    typeof obj.avatarUrl === 'string' && obj.avatarUrl.trim().length > 0
+      ? obj.avatarUrl.trim().slice(0, 2048)
+      : null;
+  const provider = obj.provider === 'google.com' ? 'google.com' : 'password';
+  const lastUsedAt =
+    typeof obj.lastUsedAt === 'number' && Number.isFinite(obj.lastUsedAt) && obj.lastUsedAt > 0
+      ? obj.lastUsedAt
+      : 0;
+
+  return {
+    uid,
+    email,
+    username,
+    displayName,
+    avatarUrl,
+    provider,
+    lastUsedAt,
+  };
+}
+
+export function parseRememberedAccounts(rawJson: string | null | undefined): RememberedAccount[] {
+  if (!rawJson || typeof rawJson !== 'string') return [];
+  try {
+    const parsed = JSON.parse(rawJson);
+    if (!Array.isArray(parsed)) return [];
+    const byUid = new Map<string, RememberedAccount>();
+    for (const item of parsed) {
+      const clean = sanitizeRememberedAccount(item);
+      if (!clean) continue;
+      const existing = byUid.get(clean.uid);
+      if (!existing || clean.lastUsedAt >= existing.lastUsedAt) {
+        byUid.set(clean.uid, clean);
+      }
+    }
+    return Array.from(byUid.values())
+      .sort((a, b) => b.lastUsedAt - a.lastUsedAt)
+      .slice(0, MAX_REMEMBERED_ACCOUNTS);
+  } catch {
+    return [];
+  }
+}
+
+export function upsertRememberedAccount(
+  existing: RememberedAccount[],
+  incoming: RememberedAccount,
+  maxAccounts = MAX_REMEMBERED_ACCOUNTS,
+): RememberedAccount[] {
+  const cleanIncoming = sanitizeRememberedAccount(incoming);
+  if (!cleanIncoming) return existing;
+  const filtered = existing.filter((acc) => acc.uid !== cleanIncoming.uid);
+  return [cleanIncoming, ...filtered]
+    .sort((a, b) => b.lastUsedAt - a.lastUsedAt)
+    .slice(0, Math.max(1, maxAccounts));
+}
+
+export function removeRememberedAccount(
+  existing: RememberedAccount[],
+  uid: string,
+): RememberedAccount[] {
+  return existing.filter((acc) => acc.uid !== uid);
+}
+
+export type ScreenShareErrorReason =
+  | 'policy'
+  | 'system_permission'
+  | 'gesture'
+  | 'cancelled'
+  | 'not_found'
+  | 'unsupported'
+  | 'unknown';
+
+export interface ScreenShareErrorClassification {
+  reason: ScreenShareErrorReason;
+  message: string;
+  showNewTabHint: boolean;
+}
+
+export function classifyScreenShareError(
+  err: unknown,
+  options: {
+    source: 'screen' | 'camera';
+    inIframe: boolean;
+    policyDisallowed?: boolean;
+  },
+): ScreenShareErrorClassification {
+  const name =
+    typeof err === 'object' && err !== null && 'name' in err
+      ? String((err as { name?: unknown }).name)
+      : '';
+  const rawMessage =
+    err instanceof Error
+      ? err.message
+      : typeof err === 'object' && err !== null && 'message' in err
+        ? String((err as { message?: unknown }).message)
+        : '';
+
+  if (
+    options.policyDisallowed ||
+    /permissions?\s*policy|feature\s*policy|disallowed\s+by\s+(permissions|feature)\s*policy/i.test(
+      rawMessage,
+    )
+  ) {
+    return {
+      reason: 'policy',
+      message: options.inIframe
+        ? 'Tarayıcı gömülü önizleme çerçevesi (iframe) ekran paylaşımı iznini kısıtlıyor. "Uygulamayı Yeni Sekmede Aç" butonuna tıklayarak ekran paylaşımını başlatabilirsiniz.'
+        : 'Tarayıcı güvenlik politikası ekran paylaşımını engelliyor.',
+      showNewTabHint: options.inIframe,
+    };
+  }
+
+  if (/permission denied by system|system permission/i.test(rawMessage)) {
+    return {
+      reason: 'system_permission',
+      message:
+        options.source === 'screen'
+          ? 'İşletim sisteminizde tarayıcı ekran kaydı izni kapalı. Sistem Ayarları → Gizlilik ve Güvenlik → Ekran Kaydı bölümünden izin verin.'
+          : 'İşletim sisteminizde kamera izni kapalı. Sistem gizlilik ayarlarından izin verin.',
+      showNewTabHint: false,
+    };
+  }
+
+  if (/transient activation|user gesture/i.test(rawMessage)) {
+    return {
+      reason: 'gesture',
+      message:
+        'Tarayıcı ekran seçimi için doğrudan buton tıklaması istedi. Lütfen tekrar "Ekranı Paylaş" butonuna tıklayın.',
+      showNewTabHint: false,
+    };
+  }
+
+  if (
+    name === 'NotAllowedError' ||
+    name === 'PermissionDeniedError' ||
+    name === 'AbortError'
+  ) {
+    if (options.source === 'camera') {
+      return {
+        reason: 'cancelled',
+        message: 'Kamera izni verilmedi. Tarayıcı adres çubuğundan kamera iznini kontrol edin.',
+        showNewTabHint: options.inIframe,
+      };
+    }
+    return {
+      reason: 'cancelled',
+      message: options.inIframe
+        ? 'Ekran paylaşımı izni verilmedi, pencere seçimi iptal edildi veya gömülü çerçeve (iframe) paylaşımı engelledi. Sorun sürerse uygulamayı yeni sekmede açıp deneyin.'
+        : 'Ekran paylaşımı izni verilmedi veya pencere seçimi iptal edildi.',
+      showNewTabHint: options.inIframe,
+    };
+  }
+
+  if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+    return {
+      reason: 'not_found',
+      message:
+        options.source === 'screen'
+          ? 'Paylaşılacak ekran veya pencere bulunamadı.'
+          : 'Bağlı bir kamera cihazı bulunamadı.',
+      showNewTabHint: false,
+    };
+  }
+
+  if (name === 'NotSupportedError') {
+    return {
+      reason: 'unsupported',
+      message:
+        options.source === 'screen'
+          ? 'Bu tarayıcı ortamı ekran paylaşımını desteklemiyor.'
+          : 'Kamera erişimi bu tarayıcı ortamında desteklenmiyor.',
+      showNewTabHint: options.inIframe,
+    };
+  }
+
+  return {
+    reason: 'unknown',
+    message: rawMessage || 'Canlı yayın başlatılamadı.',
+    showNewTabHint: options.inIframe && options.source === 'screen',
+  };
+}
+
 

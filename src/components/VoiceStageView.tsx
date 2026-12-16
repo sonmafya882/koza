@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   AudioLines,
   Camera,
+  ExternalLink,
   HeadphoneOff,
   Headphones,
   Maximize2,
@@ -349,9 +350,22 @@ export function VoiceStageView({
         {streamError && (
           <div
             role="alert"
-            className="max-w-5xl mx-auto px-4 py-2.5 rounded-xl bg-rose-500/15 border border-rose-500/35 text-xs text-rose-200 flex items-center justify-between gap-3"
+            className="max-w-5xl mx-auto px-4 py-2.5 rounded-xl bg-rose-500/15 border border-rose-500/35 text-xs text-rose-200 flex flex-wrap items-center justify-between gap-3"
           >
-            <span>{streamError}</span>
+            <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+              <span>{streamError}</span>
+              {typeof window !== 'undefined' && window.self !== window.top && (
+                <a
+                  href={window.location.href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/12 hover:bg-white/20 text-white font-semibold whitespace-nowrap transition-colors"
+                >
+                  <ExternalLink className="w-3 h-3" />
+                  <span>Yeni Sekmede Aç</span>
+                </a>
+              )}
+            </div>
             {onDismissStreamError && (
               <button
                 type="button"

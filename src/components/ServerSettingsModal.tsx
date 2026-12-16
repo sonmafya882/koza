@@ -21,8 +21,14 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import type { ChannelType, ServerSummary, UserProfile } from '../types/chat';
-import { isAdminEmail, makeServerInitials } from '../utils/chatLogic';
-import { updateServerInFirestore } from '../utils/firebaseData';
+import {
+  canDeleteServer,
+  DEFAULT_PROTECTED_SERVER_ID,
+  isAdminEmail,
+  makeServerInitials,
+  matchesServerDeleteConfirmation,
+} from '../utils/chatLogic';
+import { deleteServerInFirestore, updateServerInFirestore } from '../utils/firebaseData';
 import { uploadProfileImageDataUrl } from '../utils/uploader';
 import { ServerRolesPanel } from './ServerRolesModal';
 
@@ -39,6 +45,7 @@ interface ServerSettingsModalProps {
     serverId: string,
     patch: { name: string; iconText: string; iconColor: string; avatarUrl: string | null },
   ) => void;
+  onServerDeleted?: (serverId: string) => void;
   onOpenCreateChannel?: (defaultType?: ChannelType) => void;
   onSendInviteToCurrentChat?: (inviteCode: string) => Promise<void>;
 }
@@ -71,6 +78,7 @@ export function ServerSettingsModal({
   initialTab = 'overview',
   onClose,
   onServerUpdated,
+  onServerDeleted,
   onOpenCreateChannel,
   onSendInviteToCurrentChat,
 }: ServerSettingsModalProps) {
@@ -82,6 +90,9 @@ export function ServerSettingsModal({
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [copiedKey, setCopiedKey] = useState<'code' | 'link' | null>(null);
   const [sendingInvite, setSendingInvite] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [deleteConfirmName, setDeleteConfirmName] = useState('');
+  const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
     if (open && server) {
@@ -91,6 +102,9 @@ export function ServerSettingsModal({
       setAvatarUrl(server.avatarUrl || null);
       setFeedback(null);
       setCopiedKey(null);
+      setConfirmDeleteOpen(false);
+      setDeleteConfirmName('');
+      setDeleting(false);
     }
   }, [open, server?.id, initialTab]);
 
@@ -98,8 +112,10 @@ export function ServerSettingsModal({
 
   const canManageServer =
     server.ownerId === currentUser.id ||
-    (server.id === 'srv_kora_topluluk' &&
+    (server.id === DEFAULT_PROTECTED_SERVER_ID &&
       isAdminEmail(currentUser.email, Boolean(currentUser.emailVerified)));
+  const allowDeleteServer = canDeleteServer(server, currentUser.id);
+  const deleteMatchesName = matchesServerDeleteConfirmation(deleteConfirmName, server.name);
 
   const handleIconFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -137,6 +153,24 @@ export function ServerSettingsModal({
       });
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleDeleteServer = async () => {
+    if (!allowDeleteServer || !deleteMatchesName || deleting) return;
+    setDeleting(true);
+    setFeedback(null);
+    try {
+      await deleteServerInFirestore(currentUser, server);
+      onServerDeleted?.(server.id);
+      onClose();
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Sunucu silinemedi.',
+      });
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -285,148 +319,234 @@ export function ServerSettingsModal({
 
             <div className="flex-1 overflow-y-auto p-5 sm:p-6">
               {activeTab === 'overview' && (
-                <form onSubmit={handleSaveOverview} className="space-y-6 max-w-xl">
-                  {!canManageServer && (
-                    <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200 leading-relaxed">
-                      Bu sunucu için yönetici yetkiniz bulunmuyor. Yalnızca sunucu sahibi genel
-                      ayarları değiştirebilir.
-                    </div>
-                  )}
-
-                  {feedback && (
-                    <div
-                      role="status"
-                      className={`px-3.5 py-2.5 rounded-xl border text-xs ${
-                        feedback.type === 'ok'
-                          ? 'bg-[#2EC486]/15 border-[#2EC486]/35 text-[#7CE5B5]'
-                          : 'bg-rose-500/15 border-rose-500/30 text-rose-200'
-                      }`}
-                    >
-                      {feedback.text}
-                    </div>
-                  )}
-
-                  {/* Server Icon Preview & Upload */}
-                  <div className="p-4 rounded-2xl bg-[#0E1014] border border-white/10 flex flex-col sm:flex-row sm:items-center gap-4">
-                    <div
-                      className="w-20 h-20 rounded-2xl overflow-hidden flex items-center justify-center font-display font-bold text-2xl text-white shrink-0 border border-white/15 shadow-lg"
-                      style={{ backgroundColor: iconColor }}
-                    >
-                      {avatarUrl ? (
-                        <img
-                          src={avatarUrl}
-                          alt={name || server.name}
-                          className="w-full h-full object-cover"
-                        />
-                      ) : (
-                        <span>{previewInitials}</span>
-                      )}
-                    </div>
-                    <div className="space-y-2.5 flex-1 min-w-0">
-                      <div>
-                        <div className="text-xs font-semibold text-white">Sunucu Simgesi</div>
-                        <p className="text-[11px] text-zinc-400">
-                          Özel logo yükleyin veya baş harf rozetini kullanın.
-                        </p>
+                <div className="space-y-6 max-w-xl">
+                  <form onSubmit={handleSaveOverview} className="space-y-6">
+                    {!canManageServer && (
+                      <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200 leading-relaxed">
+                        Bu sunucu için yönetici yetkiniz bulunmuyor. Yalnızca sunucu sahibi genel
+                        ayarları değiştirebilir.
                       </div>
-                      {canManageServer && (
-                        <div className="flex flex-wrap items-center gap-2">
-                          <label className="px-3 py-1.5 rounded-xl bg-[#1E222C] hover:bg-[#272C38] border border-white/10 text-xs font-semibold text-zinc-200 flex items-center gap-1.5 cursor-pointer transition-colors">
-                            <Upload className="w-3.5 h-3.5 text-[#E8A33D]" />
-                            <span>Görsel Yükle</span>
-                            <input
-                              type="file"
-                              accept="image/*"
-                              onChange={handleIconFileChange}
-                              className="hidden"
-                            />
-                          </label>
-                          {avatarUrl && (
+                    )}
+
+                    {feedback && (
+                      <div
+                        role="status"
+                        className={`px-3.5 py-2.5 rounded-xl border text-xs ${
+                          feedback.type === 'ok'
+                            ? 'bg-[#2EC486]/15 border-[#2EC486]/35 text-[#7CE5B5]'
+                            : 'bg-rose-500/15 border-rose-500/30 text-rose-200'
+                        }`}
+                      >
+                        {feedback.text}
+                      </div>
+                    )}
+
+                    {/* Server Icon Preview & Upload */}
+                    <div className="p-4 rounded-2xl bg-[#0E1014] border border-white/10 flex flex-col sm:flex-row sm:items-center gap-4">
+                      <div
+                        className="w-20 h-20 rounded-2xl overflow-hidden flex items-center justify-center font-display font-bold text-2xl text-white shrink-0 border border-white/15 shadow-lg"
+                        style={{ backgroundColor: iconColor }}
+                      >
+                        {avatarUrl ? (
+                          <img
+                            src={avatarUrl}
+                            alt={name || server.name}
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <span>{previewInitials}</span>
+                        )}
+                      </div>
+                      <div className="space-y-2.5 flex-1 min-w-0">
+                        <div>
+                          <div className="text-xs font-semibold text-white">Sunucu Simgesi</div>
+                          <p className="text-[11px] text-zinc-400">
+                            Özel logo yükleyin veya baş harf rozetini kullanın.
+                          </p>
+                        </div>
+                        {canManageServer && (
+                          <div className="flex flex-wrap items-center gap-2">
+                            <label className="px-3 py-1.5 rounded-xl bg-[#1E222C] hover:bg-[#272C38] border border-white/10 text-xs font-semibold text-zinc-200 flex items-center gap-1.5 cursor-pointer transition-colors">
+                              <Upload className="w-3.5 h-3.5 text-[#E8A33D]" />
+                              <span>Görsel Yükle</span>
+                              <input
+                                type="file"
+                                accept="image/*"
+                                onChange={handleIconFileChange}
+                                className="hidden"
+                              />
+                            </label>
+                            {avatarUrl && (
+                              <button
+                                type="button"
+                                onClick={() => setAvatarUrl(null)}
+                                className="px-3 py-1.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-xs font-medium text-rose-300 flex items-center gap-1.5 transition-colors"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                <span>Kaldır</span>
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Server Name */}
+                    <div>
+                      <label
+                        htmlFor="srv-settings-name"
+                        className="block text-xs font-semibold text-zinc-300 mb-1.5"
+                      >
+                        Sunucu Adı
+                      </label>
+                      <input
+                        id="srv-settings-name"
+                        type="text"
+                        maxLength={50}
+                        disabled={!canManageServer}
+                        value={name}
+                        onChange={(e) => setName(e.target.value)}
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-[#0C0D10] border border-white/10 text-sm text-white placeholder:text-zinc-500 disabled:opacity-60 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E8A33D]"
+                      />
+                    </div>
+
+                    {/* Color Swatches */}
+                    <div>
+                      <span className="block text-xs font-semibold text-zinc-300 mb-2">
+                        Tema ve Rozet Rengi
+                      </span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {SERVER_COLOR_SWATCHES.map((c) => (
+                          <button
+                            key={c}
+                            type="button"
+                            disabled={!canManageServer}
+                            onClick={() => setIconColor(c)}
+                            aria-label={`Sunucu rengi ${c}`}
+                            style={{ backgroundColor: c }}
+                            className={`w-8 h-8 rounded-xl transition-transform ${
+                              iconColor === c ? 'ring-2 ring-white scale-105' : 'opacity-75 hover:opacity-100'
+                            } disabled:cursor-not-allowed`}
+                          />
+                        ))}
+                        <input
+                          type="color"
+                          disabled={!canManageServer}
+                          value={iconColor}
+                          onChange={(e) => setIconColor(e.target.value)}
+                          aria-label="Özel sunucu rengi"
+                          className="w-8 h-8 rounded-xl bg-transparent border border-white/15 cursor-pointer disabled:opacity-50"
+                        />
+                      </div>
+                    </div>
+
+                    {canManageServer && (
+                      <div className="pt-2 flex items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={onClose}
+                          className="px-4 py-2 rounded-xl bg-white/[0.06] hover:bg-white/10 text-xs font-semibold text-zinc-300 transition-colors"
+                        >
+                          Kapat
+                        </button>
+                        <motion.button
+                          type="submit"
+                          disabled={saving || deleting}
+                          whileHover={{ scale: 1.02 }}
+                          whileTap={{ scale: 0.96 }}
+                          className="px-5 py-2 rounded-xl bg-[#E8A33D] hover:bg-[#F2B452] disabled:opacity-55 text-xs font-bold text-[#0C0D10] flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Sparkles className="w-3.5 h-3.5" />
+                          <span>{saving ? 'Kaydediliyor...' : 'Değişiklikleri Kaydet'}</span>
+                        </motion.button>
+                      </div>
+                    )}
+                  </form>
+
+                  {/* Server Deletion Section */}
+                  {(allowDeleteServer ||
+                    (canManageServer && server.id === DEFAULT_PROTECTED_SERVER_ID)) && (
+                    <div className="pt-6 border-t border-white/[0.08] space-y-3">
+                      {server.id === DEFAULT_PROTECTED_SERVER_ID ? (
+                        <div className="flex items-center justify-between gap-3 py-1">
+                          <div>
+                            <div className="text-xs font-semibold text-zinc-300">Sunucuyu Sil</div>
+                            <p className="text-[11px] text-zinc-500 mt-0.5">
+                              Ana topluluk sunucusu kalıcı koruma altındadır ve silinemez.
+                            </p>
+                          </div>
+                        </div>
+                      ) : !confirmDeleteOpen ? (
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                          <div>
+                            <div className="text-xs font-semibold text-rose-300">Sunucuyu Sil</div>
+                            <p className="text-[11px] text-zinc-400 mt-0.5">
+                              Sunucu, kanalları ve davet bağlantısı kalıcı olarak silinir.
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            data-testid="open-delete-server-confirm"
+                            onClick={() => {
+                              setConfirmDeleteOpen(true);
+                              setDeleteConfirmName('');
+                              setFeedback(null);
+                            }}
+                            className="px-3.5 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-xs font-semibold text-rose-200 flex items-center justify-center gap-1.5 shrink-0 transition-colors cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Sunucuyu Sil</span>
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="p-4 rounded-2xl bg-rose-500/[0.08] border border-rose-500/30 space-y-3">
+                          <div>
+                            <div className="text-xs font-bold text-rose-200">
+                              Sunucuyu kalıcı olarak silmek üzeresiniz
+                            </div>
+                            <p className="text-[11px] text-zinc-300 mt-1 leading-relaxed">
+                              Onaylamak için sunucu adını (<strong className="text-white">{server.name}</strong>) aşağıya yazın. Bu işlem geri alınamaz.
+                            </p>
+                          </div>
+                          <input
+                            id="srv-delete-confirm-name"
+                            data-testid="delete-server-confirm-input"
+                            type="text"
+                            value={deleteConfirmName}
+                            onChange={(e) => setDeleteConfirmName(e.target.value)}
+                            placeholder={server.name}
+                            disabled={deleting}
+                            aria-label="Silinecek sunucu adını onaylayın"
+                            className="w-full px-3.5 py-2 rounded-xl bg-[#0C0D10] border border-rose-500/35 text-sm text-white placeholder:text-zinc-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-400"
+                          />
+                          <div className="flex items-center justify-end gap-2">
                             <button
                               type="button"
-                              onClick={() => setAvatarUrl(null)}
-                              className="px-3 py-1.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-xs font-medium text-rose-300 flex items-center gap-1.5 transition-colors"
+                              disabled={deleting}
+                              onClick={() => {
+                                setConfirmDeleteOpen(false);
+                                setDeleteConfirmName('');
+                              }}
+                              className="px-3.5 py-2 rounded-xl bg-white/[0.06] hover:bg-white/10 text-xs font-semibold text-zinc-300 transition-colors cursor-pointer disabled:opacity-50"
+                            >
+                              Vazgeç
+                            </button>
+                            <button
+                              type="button"
+                              data-testid="confirm-delete-server-btn"
+                              disabled={!deleteMatchesName || deleting}
+                              onClick={() => void handleDeleteServer()}
+                              className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-45 disabled:cursor-not-allowed text-xs font-bold text-white flex items-center gap-1.5 transition-colors cursor-pointer"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
-                              <span>Kaldır</span>
+                              <span>{deleting ? 'Siliniyor...' : 'Evet, Sunucuyu Sil'}</span>
                             </button>
-                          )}
+                          </div>
                         </div>
                       )}
                     </div>
-                  </div>
-
-                  {/* Server Name */}
-                  <div>
-                    <label
-                      htmlFor="srv-settings-name"
-                      className="block text-xs font-semibold text-zinc-300 mb-1.5"
-                    >
-                      Sunucu Adı
-                    </label>
-                    <input
-                      id="srv-settings-name"
-                      type="text"
-                      maxLength={50}
-                      disabled={!canManageServer}
-                      value={name}
-                      onChange={(e) => setName(e.target.value)}
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#0C0D10] border border-white/10 text-sm text-white placeholder:text-zinc-500 disabled:opacity-60 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E8A33D]"
-                    />
-                  </div>
-
-                  {/* Color Swatches */}
-                  <div>
-                    <span className="block text-xs font-semibold text-zinc-300 mb-2">
-                      Tema ve Rozet Rengi
-                    </span>
-                    <div className="flex flex-wrap items-center gap-2">
-                      {SERVER_COLOR_SWATCHES.map((c) => (
-                        <button
-                          key={c}
-                          type="button"
-                          disabled={!canManageServer}
-                          onClick={() => setIconColor(c)}
-                          aria-label={`Sunucu rengi ${c}`}
-                          style={{ backgroundColor: c }}
-                          className={`w-8 h-8 rounded-xl transition-transform ${
-                            iconColor === c ? 'ring-2 ring-white scale-105' : 'opacity-75 hover:opacity-100'
-                          } disabled:cursor-not-allowed`}
-                        />
-                      ))}
-                      <input
-                        type="color"
-                        disabled={!canManageServer}
-                        value={iconColor}
-                        onChange={(e) => setIconColor(e.target.value)}
-                        aria-label="Özel sunucu rengi"
-                        className="w-8 h-8 rounded-xl bg-transparent border border-white/15 cursor-pointer disabled:opacity-50"
-                      />
-                    </div>
-                  </div>
-
-                  {canManageServer && (
-                    <div className="pt-2 flex items-center justify-end gap-2">
-                      <button
-                        type="button"
-                        onClick={onClose}
-                        className="px-4 py-2 rounded-xl bg-white/[0.06] hover:bg-white/10 text-xs font-semibold text-zinc-300 transition-colors"
-                      >
-                        Kapat
-                      </button>
-                      <motion.button
-                        type="submit"
-                        disabled={saving}
-                        whileHover={{ scale: 1.02 }}
-                        whileTap={{ scale: 0.96 }}
-                        className="px-5 py-2 rounded-xl bg-[#E8A33D] hover:bg-[#F2B452] disabled:opacity-55 text-xs font-bold text-[#0C0D10] flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <Sparkles className="w-3.5 h-3.5" />
-                        <span>{saving ? 'Kaydediliyor...' : 'Değişiklikleri Kaydet'}</span>
-                      </motion.button>
-                    </div>
                   )}
-                </form>
+                </div>
               )}
 
               {activeTab === 'roles' && (

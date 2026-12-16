@@ -1,7 +1,11 @@
 {
   "name": "Kora Sohbet",
   "description": "Discord ve Instagram esintili, sınırsız dosya ve video paylaşımlı gerçek zamanlı sohbet uygulaması.",
-  "requestFramePermissions": [],
+  "requestFramePermissions": [
+    "microphone",
+    "camera",
+    "display-capture"
+  ],
   "majorCapabilities": [
     "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
   ]

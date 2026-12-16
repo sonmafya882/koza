@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { Check, MessageSquare, Settings, UserCheck, UserPlus, X } from 'lucide-react';
 import { motion } from 'motion/react';
 import type { FriendRelation, ServerRole, UserProfile } from '../types/chat';
@@ -36,12 +37,32 @@ export function ProfileCardModal({
   onAcceptFriend,
 }: ProfileCardModalProps) {
   const resolvedBannerSrc = useResolvedFileUrl(profile?.bannerUrl);
+  const [actionBusy, setActionBusy] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setActionBusy(false);
+    setActionError(null);
+  }, [profile?.id]);
 
   if (!profile) return null;
 
   const isSelf = profile.id === currentUserId;
   const relation = friends.find((f) => f.peer.id === profile.id) ?? null;
   const memberRoles = resolveMemberRoles(profile.roleIds, serverRoles);
+
+  const handleFriendAction = async (fn: () => Promise<void> | void) => {
+    if (actionBusy) return;
+    setActionBusy(true);
+    setActionError(null);
+    try {
+      await fn();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'İşlem tamamlanamadı.');
+    } finally {
+      setActionBusy(false);
+    }
+  };
 
   const bannerColor = profile.bannerColor || '#1F2430';
   const accentColor = profile.accentColor || '#E8A33D';
@@ -184,11 +205,12 @@ export function ProfileCardModal({
                   <motion.button
                     type="button"
                     whileTap={{ scale: 0.96 }}
-                    onClick={() => void onAcceptFriend(relation.id)}
-                    className="px-3.5 py-2.5 rounded-xl bg-[#2EC486] hover:bg-[#38D493] text-[#08120E] text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+                    disabled={actionBusy}
+                    onClick={() => void handleFriendAction(() => onAcceptFriend(relation.id))}
+                    className="px-3.5 py-2.5 rounded-xl bg-[#2EC486] hover:bg-[#38D493] disabled:opacity-55 text-[#08120E] text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
                   >
                     <Check className="w-4 h-4" />
-                    <span>İsteği Kabul Et</span>
+                    <span>{actionBusy ? 'Kabul ediliyor...' : 'İsteği Kabul Et'}</span>
                   </motion.button>
                 ) : relation?.direction === 'outgoing' ? (
                   <div className="px-3.5 py-2.5 rounded-xl bg-[#1D2028] border border-white/10 text-zinc-300 text-xs font-medium">
@@ -198,16 +220,26 @@ export function ProfileCardModal({
                   <motion.button
                     type="button"
                     whileTap={{ scale: 0.96 }}
-                    onClick={() => void onSendFriendRequest(profile.id)}
-                    className="px-3.5 py-2.5 rounded-xl bg-[#1D2028] hover:bg-[#272B36] border border-white/10 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+                    disabled={actionBusy}
+                    onClick={() => void handleFriendAction(() => onSendFriendRequest(profile.id))}
+                    className="px-3.5 py-2.5 rounded-xl bg-[#1D2028] hover:bg-[#272B36] disabled:opacity-55 border border-white/10 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
                   >
                     <UserPlus className="w-4 h-4 text-[#2EC486]" />
-                    <span>Arkadaş Ekle</span>
+                    <span>{actionBusy ? 'Gönderiliyor...' : 'Arkadaş Ekle'}</span>
                   </motion.button>
                 )}
               </>
             )}
           </div>
+
+          {actionError && (
+            <div
+              role="status"
+              className="mt-3 px-3 py-2 rounded-xl bg-rose-500/15 border border-rose-500/30 text-xs text-rose-200"
+            >
+              {actionError}
+            </div>
+          )}
         </div>
       </motion.div>
     </div>

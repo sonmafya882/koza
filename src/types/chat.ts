@@ -20,6 +20,18 @@ export interface UserProfile {
   createdAt: number;
 }
 
+export type AuthProviderKind = 'password' | 'google.com';
+
+export interface RememberedAccount {
+  uid: string;
+  email: string;
+  username: string;
+  displayName: string;
+  avatarUrl: string | null;
+  provider: AuthProviderKind;
+  lastUsedAt: number;
+}
+
 export interface FriendRelation {
   id: string;
   status: 'pending' | 'accepted';

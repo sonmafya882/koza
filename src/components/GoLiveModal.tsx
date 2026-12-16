@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   Camera,
   Check,
+  ExternalLink,
   Monitor,
   MonitorUp,
   Volume2,
@@ -10,6 +11,32 @@ import {
 import { motion } from 'motion/react';
 import type { Channel, StreamSource } from '../types/chat';
 import { getStreamQualityConfig, type StreamQualityPreset } from '../utils/chatLogic';
+
+function isRunningInIframe(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
+function isDisplayCapturePolicyDisallowed(): boolean {
+  if (typeof document === 'undefined') return false;
+  try {
+    const doc = document as Document & {
+      permissionsPolicy?: { allowsFeature?: (feature: string) => boolean };
+      featurePolicy?: { allowsFeature?: (feature: string) => boolean };
+    };
+    const policy = doc.permissionsPolicy ?? doc.featurePolicy;
+    if (policy && typeof policy.allowsFeature === 'function') {
+      return policy.allowsFeature('display-capture') === false;
+    }
+  } catch {
+    // Ignore feature policy check error
+  }
+  return false;
+}
 
 interface GoLiveModalProps {
   open: boolean;
@@ -61,6 +88,11 @@ export function GoLiveModal({
   }, [open, activeVoiceChannelId, voiceChannels, onClearError]);
 
   if (!open) return null;
+
+  const inIframe = isRunningInIframe();
+  const displayCaptureBlockedInFrame =
+    source === 'screen' && inIframe && isDisplayCapturePolicyDisallowed();
+  const currentPageHref = typeof window !== 'undefined' ? window.location.href : '#';
 
   const targetRoomName =
     activeVoiceChannelName ||
@@ -225,12 +257,77 @@ export function GoLiveModal({
             </label>
           )}
 
+          {displayCaptureBlockedInFrame && !error && (
+            <div
+              role="status"
+              data-testid="go-live-policy-notice"
+              className="px-3.5 py-2.5 rounded-xl bg-amber-500/12 border border-amber-500/30 text-xs text-amber-100 space-y-2"
+            >
+              <p className="leading-relaxed">
+                Önizleme penceresi (iframe) tarayıcıda ekran paylaşımını kısıtlayabilir. Ekran
+                paylaşımı açılmazsa uygulamayı yeni sekmede açabilir veya Kamera ile devam
+                edebilirsiniz.
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <a
+                  href={currentPageHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/12 hover:bg-white/20 text-white font-semibold transition-colors whitespace-nowrap"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>Uygulamayı Yeni Sekmede Aç</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSource('camera');
+                    onClearError();
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#E8A33D]/20 hover:bg-[#E8A33D]/30 text-[#F4C476] font-semibold transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  <Camera className="w-3.5 h-3.5" />
+                  <span>Kamera ile Devam Et</span>
+                </button>
+              </div>
+            </div>
+          )}
+
           {error && (
             <div
               role="alert"
-              className="px-3.5 py-2.5 rounded-xl bg-rose-500/15 border border-rose-500/30 text-xs text-rose-200"
+              data-testid="go-live-error-alert"
+              className="px-3.5 py-2.5 rounded-xl bg-rose-500/15 border border-rose-500/30 text-xs text-rose-200 space-y-2"
             >
-              {error}
+              <p className="leading-relaxed">{error}</p>
+              {(inIframe || source === 'screen') && (
+                <div className="flex flex-wrap items-center gap-2">
+                  {inIframe && (
+                    <a
+                      href={currentPageHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/12 hover:bg-white/20 text-white font-semibold transition-colors whitespace-nowrap"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      <span>Uygulamayı Yeni Sekmede Aç</span>
+                    </a>
+                  )}
+                  {source === 'screen' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSource('camera');
+                        onClearError();
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#E8A33D]/20 hover:bg-[#E8A33D]/30 text-[#F4C476] font-semibold transition-colors whitespace-nowrap cursor-pointer"
+                    >
+                      <Camera className="w-3.5 h-3.5" />
+                      <span>Kamera ile Devam Et</span>
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           )}
 

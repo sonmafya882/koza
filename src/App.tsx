@@ -79,10 +79,16 @@ import {
   isAdminEmail,
   mergeServerCoMembers,
   normalizeInviteCode,
+  parseRememberedAccounts,
   parseSlashCommand,
+  pickNextActiveServerId,
+  REMEMBERED_ACCOUNTS_STORAGE_KEY,
+  REMEMBER_SESSION_STORAGE_KEY,
   shouldOpenPullDrawer,
+  shouldRememberSession,
   SIDEBAR_DEFAULT_WIDTH,
   upsertMessageIdempotent,
+  upsertRememberedAccount,
   type StreamQualityPreset,
 } from './utils/chatLogic';
 import {
@@ -179,6 +185,7 @@ function loadAppPreferences(): AppPreferences {
 export default function App() {
   const [authChecked, setAuthChecked] = useState(false);
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
+  const [sessionLocked, setSessionLocked] = useState(false);
   const [blockedAccess, setBlockedAccess] = useState<BlockedAccessInfo | null>(null);
   const [servers, setServers] = useState<ServerSummary[]>([]);
   const [rawDmThreads, setRawDmThreads] = useState<DmThread[]>([]);
@@ -547,6 +554,35 @@ export default function App() {
     };
   }, [currentUser?.id]);
 
+  // Keep remembered quick-login card synced when profile changes (displayName / avatarUrl)
+  useEffect(() => {
+    if (!currentUser || !currentUser.email) return;
+    try {
+      const rememberPref = shouldRememberSession(
+        window.localStorage.getItem(REMEMBER_SESSION_STORAGE_KEY),
+      );
+      if (!rememberPref) return;
+      const existing = parseRememberedAccounts(
+        window.localStorage.getItem(REMEMBERED_ACCOUNTS_STORAGE_KEY),
+      );
+      const provider = auth.currentUser?.providerData.some((p) => p.providerId === 'google.com')
+        ? 'google.com'
+        : 'password';
+      const next = upsertRememberedAccount(existing, {
+        uid: currentUser.id,
+        email: currentUser.email,
+        username: currentUser.username,
+        displayName: currentUser.displayName,
+        avatarUrl: currentUser.avatarUrl,
+        provider,
+        lastUsedAt: Date.now(),
+      });
+      window.localStorage.setItem(REMEMBERED_ACCOUNTS_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore storage error
+    }
+  }, [currentUser?.id, currentUser?.email, currentUser?.username, currentUser?.displayName, currentUser?.avatarUrl]);
+
   // Core Firestore real-time workspace subscriptions when logged in
   useEffect(() => {
     if (!currentUser) {
@@ -584,7 +620,39 @@ export default function App() {
 
     const unsubServers = subscribeUserServers(uid, (srvs) => {
       setServers(srvs);
-      if (srvs.length > 0 && !activeTargetRef.current.channelId && !activeTargetRef.current.dmThreadId) {
+      const currentSrvId = activeServerIdRef.current;
+      const currentTarget = activeTargetRef.current;
+
+      if (
+        activeVoiceChannelRef.current &&
+        !srvs.some((s) => s.id === activeVoiceChannelRef.current?.serverId)
+      ) {
+        setVoiceStageOpen(false);
+        leaveVoiceChannel();
+      }
+
+      if (currentSrvId && !srvs.some((s) => s.id === currentSrvId)) {
+        setServerSettingsId((prev) => (prev === currentSrvId ? null : prev));
+        if (srvs.length > 0) {
+          const fallback = srvs[0];
+          setActiveMode('server');
+          setActiveServerId(fallback.id);
+          const firstNonVoice =
+            fallback.channels.find((c) => c.type !== 'voice') ?? fallback.channels[0];
+          setActiveChannelId(firstNonVoice?.id ?? null);
+          setViewMode(firstNonVoice?.type === 'media' ? 'media' : 'chat');
+          setRawMessages([]);
+        } else {
+          setActiveMode('dm');
+          setDmSubView('friends');
+          setActiveServerId(null);
+          setActiveChannelId(null);
+          setRawMessages([]);
+        }
+        return;
+      }
+
+      if (srvs.length > 0 && !currentTarget.channelId && !currentTarget.dmThreadId) {
         const firstServer = srvs[0];
         setActiveMode('server');
         setActiveServerId(firstServer.id);
@@ -1189,6 +1257,52 @@ export default function App() {
     }
   };
 
+  const handleServerDeleted = (deletedServerId: string) => {
+    if (activeVoiceChannelRef.current?.serverId === deletedServerId) {
+      setVoiceStageOpen(false);
+      leaveVoiceChannel();
+    }
+
+    setServerSettingsId((prev) => (prev === deletedServerId ? null : prev));
+
+    const nextServerId = pickNextActiveServerId(serversRef.current, deletedServerId);
+    const nextServer = nextServerId
+      ? serversRef.current.find((s) => s.id === nextServerId) ?? null
+      : null;
+
+    setServers((prev) => prev.filter((s) => s.id !== deletedServerId));
+
+    if (activeServerIdRef.current === deletedServerId) {
+      setRolesModalOpen(false);
+      setInviteModalOpen(false);
+      setChannelModalOpen(false);
+      setReplyTo(null);
+      setTypingMap(new Map());
+      setRawMessages([]);
+
+      if (nextServer) {
+        setActiveMode('server');
+        setVoiceStageOpen(false);
+        setActiveServerId(nextServer.id);
+        setActiveDmThreadId(null);
+        const firstCh =
+          nextServer.channels.find((c) => c.type !== 'voice') ?? nextServer.channels[0];
+        if (firstCh) {
+          setActiveChannelId(firstCh.id);
+          setViewMode(firstCh.type === 'media' ? 'media' : 'chat');
+        } else {
+          setActiveChannelId(null);
+        }
+      } else {
+        setActiveMode('dm');
+        setDmSubView('friends');
+        setVoiceStageOpen(false);
+        setActiveServerId(null);
+        setActiveChannelId(null);
+      }
+    }
+  };
+
   const handleSelectChannel = (channel: Channel) => {
     setActiveMode('server');
     setVoiceStageOpen(false);
@@ -1248,17 +1362,18 @@ export default function App() {
     const targetChannel = targetServer?.channels.find((c) => c.id === options.channelId);
     if (!targetServer || !targetChannel) return false;
 
-    if (activeVoiceChannelRef.current?.id !== targetChannel.id) {
-      playUiCue('voice_join');
-      const joined = await joinVoiceChannel(targetChannel, targetServer.name);
-      if (!joined) return false;
-    }
-
     const ok = await startStream({
       source: options.source,
       title: options.source === 'camera' ? 'Kamera' : 'Ekran Paylaşımı',
       quality: options.quality,
       includeSystemAudio: options.includeSystemAudio,
+      ensureJoined: async () => {
+        if (activeVoiceChannelRef.current?.id === targetChannel.id) {
+          return true;
+        }
+        playUiCue('voice_join');
+        return joinVoiceChannel(targetChannel, targetServer.name);
+      },
     });
     if (!ok) return false;
 
@@ -1660,6 +1775,17 @@ export default function App() {
     }
   };
 
+  const handleLockSession = () => {
+    setQuickProfileOpen(false);
+    setSettingsModalOpen(false);
+    setFriendsModalOpen(false);
+    setInviteModalOpen(false);
+    setRolesModalOpen(false);
+    setServerSettingsId(null);
+    setProfileCardUser(null);
+    setSessionLocked(true);
+  };
+
   const handleLogout = async () => {
     const uid = currentUser?.id;
     const activeVoice = activeVoiceChannelRef.current;
@@ -1675,6 +1801,7 @@ export default function App() {
       ).catch(() => {});
     }
     await signOut(auth).catch(() => {});
+    setSessionLocked(false);
     setCurrentUser(null);
     setServers([]);
     setRawDmThreads([]);
@@ -1702,13 +1829,16 @@ export default function App() {
     );
   }
 
-  if (!currentUser) {
+  if (!currentUser || sessionLocked) {
     return (
       <AuthScreen
         blockedAccess={blockedAccess}
+        lockedUser={sessionLocked ? currentUser : null}
+        onUnlockSession={() => setSessionLocked(false)}
         onAccessCleared={() => setBlockedAccess(null)}
         onAuthenticated={(user) => {
           setBlockedAccess(null);
+          setSessionLocked(false);
           setCurrentUser(user);
           if (pendingUrlInviteCode) {
             setServerModalOpen(true);
@@ -2427,6 +2557,7 @@ export default function App() {
         onClose={() => setQuickProfileOpen(false)}
         onUserUpdated={(updated) => setCurrentUser(updated)}
         onOpenFullSettings={() => openSettingsModal('profile')}
+        onLockSession={handleLockSession}
         onLogout={handleLogout}
       />
 
@@ -2456,6 +2587,7 @@ export default function App() {
             prev.map((s) => (s.id === srvId ? { ...s, ...patch } : s)),
           );
         }}
+        onServerDeleted={handleServerDeleted}
         onOpenCreateChannel={(defaultType = 'text') => {
           if (serverSettingsId && serverSettingsId !== activeServerId) {
             handleSelectServer(serverSettingsId);
@@ -2481,6 +2613,7 @@ export default function App() {
         onUserUpdated={(updated) => setCurrentUser(updated)}
         onUpdateVoiceSettings={updateVoiceSettings}
         onUpdateAppPreferences={updateAppPreferences}
+        onLockSession={handleLockSession}
         onLogout={handleLogout}
       />
 
