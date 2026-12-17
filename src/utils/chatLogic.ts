@@ -5,7 +5,13 @@ import type {
   ChannelType,
   ChatMessage,
   PollOption,
+  PresenceStatus,
+  ReactionGroup,
   RememberedAccount,
+  RolePermissions,
+  ServerRole,
+  ServerVisibility,
+  UserProfile,
   VoiceParticipant,
   VoiceSettings,
 } from '../types/chat';
@@ -619,6 +625,9 @@ export const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
   vadSensitivity: 0.022,
   inputMode: 'vad',
   pttKey: 'Space',
+  selfMonitor: false,
+  selfMonitorVolume: 65,
+  voiceClarity: true,
 };
 
 export const DEFAULT_APP_PREFS: AppPreferences = {
@@ -631,16 +640,141 @@ export const DEFAULT_APP_PREFS: AppPreferences = {
   largeMediaPreview: true,
   sendTypingIndicator: true,
   themeSurface: 'obsidian',
+  sidebarLayout: 'discord',
   dmNotifications: true,
   mentionSound: true,
   voiceJoinSound: true,
   autoOpenVoiceStage: true,
-  showSpotifyEdgeHandle: true,
+  desktopNotifications: false,
+  messagePreviewNotification: true,
+  showOnlineStatus: true,
+  showStatusInServers: true,
+  allowDmFromNonFriends: true,
 };
 
 export function clampVoiceVolume(value: number, max = 200): number {
   if (!Number.isFinite(value)) return 100;
   return Math.max(0, Math.min(max, Math.round(value)));
+}
+
+export function sanitizeVoiceSettings(raw: unknown): VoiceSettings {
+  if (!raw || typeof raw !== 'object') {
+    return { ...DEFAULT_VOICE_SETTINGS };
+  }
+  const obj = raw as Record<string, unknown>;
+  const vad = typeof obj.vadSensitivity === 'number' && Number.isFinite(obj.vadSensitivity)
+    ? Math.max(0.005, Math.min(0.08, obj.vadSensitivity))
+    : DEFAULT_VOICE_SETTINGS.vadSensitivity;
+  return {
+    inputDeviceId:
+      typeof obj.inputDeviceId === 'string' && obj.inputDeviceId.trim()
+        ? obj.inputDeviceId.trim()
+        : DEFAULT_VOICE_SETTINGS.inputDeviceId,
+    outputDeviceId:
+      typeof obj.outputDeviceId === 'string' && obj.outputDeviceId.trim()
+        ? obj.outputDeviceId.trim()
+        : DEFAULT_VOICE_SETTINGS.outputDeviceId,
+    inputVolume:
+      typeof obj.inputVolume === 'number'
+        ? clampVoiceVolume(obj.inputVolume, 200)
+        : DEFAULT_VOICE_SETTINGS.inputVolume,
+    outputVolume:
+      typeof obj.outputVolume === 'number'
+        ? clampVoiceVolume(obj.outputVolume, 100)
+        : DEFAULT_VOICE_SETTINGS.outputVolume,
+    echoCancellation:
+      typeof obj.echoCancellation === 'boolean'
+        ? obj.echoCancellation
+        : DEFAULT_VOICE_SETTINGS.echoCancellation,
+    noiseSuppression:
+      typeof obj.noiseSuppression === 'boolean'
+        ? obj.noiseSuppression
+        : DEFAULT_VOICE_SETTINGS.noiseSuppression,
+    autoGainControl:
+      typeof obj.autoGainControl === 'boolean'
+        ? obj.autoGainControl
+        : DEFAULT_VOICE_SETTINGS.autoGainControl,
+    vadSensitivity: vad,
+    inputMode: obj.inputMode === 'ptt' ? 'ptt' : 'vad',
+    pttKey:
+      typeof obj.pttKey === 'string' && obj.pttKey.trim()
+        ? obj.pttKey.trim()
+        : DEFAULT_VOICE_SETTINGS.pttKey,
+    selfMonitor:
+      typeof obj.selfMonitor === 'boolean'
+        ? obj.selfMonitor
+        : DEFAULT_VOICE_SETTINGS.selfMonitor,
+    selfMonitorVolume:
+      typeof obj.selfMonitorVolume === 'number'
+        ? clampVoiceVolume(obj.selfMonitorVolume, 100)
+        : DEFAULT_VOICE_SETTINGS.selfMonitorVolume,
+    voiceClarity:
+      typeof obj.voiceClarity === 'boolean'
+        ? obj.voiceClarity
+        : DEFAULT_VOICE_SETTINGS.voiceClarity,
+  };
+}
+
+export function sanitizeAppPreferences(raw: unknown): AppPreferences {
+  if (!raw || typeof raw !== 'object') {
+    return { ...DEFAULT_APP_PREFS };
+  }
+  const obj = raw as Record<string, unknown>;
+  return {
+    soundEffects: typeof obj.soundEffects === 'boolean' ? obj.soundEffects : DEFAULT_APP_PREFS.soundEffects,
+    compactMode: typeof obj.compactMode === 'boolean' ? obj.compactMode : DEFAULT_APP_PREFS.compactMode,
+    enterToSend: typeof obj.enterToSend === 'boolean' ? obj.enterToSend : DEFAULT_APP_PREFS.enterToSend,
+    fontSize: obj.fontSize === 'sm' || obj.fontSize === 'lg' ? obj.fontSize : 'md',
+    timeFormat: obj.timeFormat === '12h' ? '12h' : '24h',
+    showAvatars: typeof obj.showAvatars === 'boolean' ? obj.showAvatars : DEFAULT_APP_PREFS.showAvatars,
+    largeMediaPreview:
+      typeof obj.largeMediaPreview === 'boolean'
+        ? obj.largeMediaPreview
+        : DEFAULT_APP_PREFS.largeMediaPreview,
+    sendTypingIndicator:
+      typeof obj.sendTypingIndicator === 'boolean'
+        ? obj.sendTypingIndicator
+        : DEFAULT_APP_PREFS.sendTypingIndicator,
+    themeSurface:
+      obj.themeSurface === 'midnight' || obj.themeSurface === 'charcoal'
+        ? obj.themeSurface
+        : 'obsidian',
+    sidebarLayout: obj.sidebarLayout === 'drawer' ? 'drawer' : 'discord',
+    dmNotifications:
+      typeof obj.dmNotifications === 'boolean'
+        ? obj.dmNotifications
+        : DEFAULT_APP_PREFS.dmNotifications,
+    mentionSound:
+      typeof obj.mentionSound === 'boolean' ? obj.mentionSound : DEFAULT_APP_PREFS.mentionSound,
+    voiceJoinSound:
+      typeof obj.voiceJoinSound === 'boolean'
+        ? obj.voiceJoinSound
+        : DEFAULT_APP_PREFS.voiceJoinSound,
+    autoOpenVoiceStage:
+      typeof obj.autoOpenVoiceStage === 'boolean'
+        ? obj.autoOpenVoiceStage
+        : DEFAULT_APP_PREFS.autoOpenVoiceStage,
+    desktopNotifications:
+      typeof obj.desktopNotifications === 'boolean'
+        ? obj.desktopNotifications
+        : DEFAULT_APP_PREFS.desktopNotifications,
+    messagePreviewNotification:
+      typeof obj.messagePreviewNotification === 'boolean'
+        ? obj.messagePreviewNotification
+        : DEFAULT_APP_PREFS.messagePreviewNotification,
+    showOnlineStatus:
+      typeof obj.showOnlineStatus === 'boolean'
+        ? obj.showOnlineStatus
+        : DEFAULT_APP_PREFS.showOnlineStatus,
+    showStatusInServers:
+      typeof obj.showStatusInServers === 'boolean'
+        ? obj.showStatusInServers
+        : DEFAULT_APP_PREFS.showStatusInServers,
+    allowDmFromNonFriends:
+      typeof obj.allowDmFromNonFriends === 'boolean'
+        ? obj.allowDmFromNonFriends
+        : DEFAULT_APP_PREFS.allowDmFromNonFriends,
+  };
 }
 
 export function buildDeterministicPairId(prefix: string, uidA: string, uidB: string): string {
@@ -764,7 +898,9 @@ export function resolveMemberRoles<T extends { id: string; position: number; cre
   return sortServerRoles(serverRoles.filter((role) => allowed.has(role.id)));
 }
 
-export function mergeServerCoMembers<T extends { id: string; displayName: string }>(
+export function mergeServerCoMembers<
+  T extends { id: string; displayName: string; lastSeenAt?: number; online?: boolean },
+>(
   selfUserId: string,
   membersByServer: Record<string, T[]>,
 ): T[] {
@@ -772,7 +908,14 @@ export function mergeServerCoMembers<T extends { id: string; displayName: string
   for (const memberList of Object.values(membersByServer)) {
     for (const member of memberList) {
       if (!member.id || member.id === selfUserId) continue;
-      if (!byId.has(member.id)) {
+      const prev = byId.get(member.id);
+      if (!prev) {
+        byId.set(member.id, member);
+        continue;
+      }
+      const prevSeen = typeof prev.lastSeenAt === 'number' ? prev.lastSeenAt : 0;
+      const nextSeen = typeof member.lastSeenAt === 'number' ? member.lastSeenAt : 0;
+      if (nextSeen > prevSeen || (nextSeen === prevSeen && Boolean(member.online) && !prev.online)) {
         byId.set(member.id, member);
       }
     }
@@ -780,26 +923,52 @@ export function mergeServerCoMembers<T extends { id: string; displayName: string
   return Array.from(byId.values()).sort((a, b) => a.displayName.localeCompare(b.displayName, 'tr'));
 }
 
+export interface StarterChannelDraft {
+  name: string;
+  topic: string;
+  type: ChannelType;
+  voiceLimit?: number | null;
+}
+
 export interface ServerTemplatePreset {
-  id: 'community' | 'gaming' | 'studio' | 'friends';
+  id: 'community' | 'tournament' | 'gaming' | 'studio' | 'friends';
   title: string;
   subtitle: string;
   defaultColor: string;
-  channels: Array<{ name: string; topic: string; type: ChannelType }>;
+  defaultMemberLimit: number | null;
+  channels: StarterChannelDraft[];
 }
 
 export const SERVER_TEMPLATES: ServerTemplatePreset[] = [
   {
     id: 'community',
     title: 'Topluluk Merkezi',
-    subtitle: 'Duyuru, anket, sohbet ve ses odalarıyla tam Kora düzeni.',
+    subtitle: 'Duyuru, anket, sohbet ve esnek ses odalarıyla tam Kora düzeni.',
     defaultColor: '#E8A33D',
+    defaultMemberLimit: 250,
     channels: [
       { name: 'duyurular', topic: 'Resmi topluluk duyuruları ve güncellemeler.', type: 'announcement' },
       { name: 'genel', topic: 'Sunucu genel sohbet kanalı.', type: 'text' },
       { name: 'oylamalar', topic: 'Topluluk kararları ve hızlı anketler.', type: 'poll' },
       { name: 'medya', topic: 'Fotoğraf, video ve ekran görüntüleri.', type: 'media' },
-      { name: 'sesli-sohbet', topic: 'Canlı sesli sohbet odası.', type: 'voice' },
+      { name: 'sesli-sohbet', topic: 'Canlı sesli sohbet odası.', type: 'voice', voiceLimit: null },
+    ],
+  },
+  {
+    id: 'tournament',
+    title: 'Turnuva & Espor',
+    subtitle: 'Fikstür, kayıt forumu, 5v5 takım odaları ve 250+ izleme sahnesi.',
+    defaultColor: '#F59E0B',
+    defaultMemberLimit: 500,
+    channels: [
+      { name: 'turnuva-duyuru', topic: 'Maç takvimi, kurallar ve resmi turnuva bildirimleri.', type: 'announcement' },
+      { name: 'fikstur-skorlar', topic: 'Eşleşmeler, skor ekran görüntüleri ve maç sonuçları.', type: 'text' },
+      { name: 'takim-kayit', topic: 'Takım başvuruları, yedek oyuncu ve hakem itirazları.', type: 'forum' },
+      { name: 'harita-oylama', topic: 'Turnuva harita ve format oylamaları.', type: 'poll' },
+      { name: 'turnuva-lobi', topic: 'Turnuva öncesi genel bekleme ve hakem alanı.', type: 'voice', voiceLimit: 100 },
+      { name: 'takim-a-ses', topic: 'A Takımı maç ses odası (5 kişi).', type: 'voice', voiceLimit: 5 },
+      { name: 'takim-b-ses', topic: 'B Takımı maç ses odası (5 kişi).', type: 'voice', voiceLimit: 5 },
+      { name: 'final-izleme', topic: 'Büyük final yayını ve kalabalık izleme odası (250 kişi).', type: 'voice', voiceLimit: 250 },
     ],
   },
   {
@@ -807,11 +976,12 @@ export const SERVER_TEMPLATES: ServerTemplatePreset[] = [
     title: 'Oyun & Yayın',
     subtitle: 'Ekip bulma, klip paylaşımı ve düşük gecikmeli ses lobisi.',
     defaultColor: '#2EC486',
+    defaultMemberLimit: 100,
     channels: [
       { name: 'genel-lobi', topic: 'Oyun sohbeti ve takım toplama alanı.', type: 'text' },
       { name: 'klipler', topic: 'En iyi anlar, videolar ve ekran görüntüleri.', type: 'media' },
       { name: 'turnuva-duyuru', topic: 'Etkinlik ve maç saatleri.', type: 'announcement' },
-      { name: 'oyun-sesi', topic: 'Takım içi canlı sesli iletişim.', type: 'voice' },
+      { name: 'oyun-sesi', topic: 'Takım içi canlı sesli iletişim.', type: 'voice', voiceLimit: 10 },
     ],
   },
   {
@@ -819,11 +989,12 @@ export const SERVER_TEMPLATES: ServerTemplatePreset[] = [
     title: 'Tasarım & Üretim',
     subtitle: 'Fikir forumu, medya vitrini ve ekip değerlendirme odaları.',
     defaultColor: '#38BDF8',
+    defaultMemberLimit: 50,
     channels: [
       { name: 'genel', topic: 'Günlük koordinasyon ve hızlı notlar.', type: 'text' },
       { name: 'fikir-forumu', topic: 'Başlık açıp proje kararlarını tartışın.', type: 'forum' },
       { name: 'vitrin', topic: 'Tasarımlar, çıktılar ve medya dosyaları.', type: 'media' },
-      { name: 'toplanti-sesi', topic: 'Hızlı sesli değerlendirme odası.', type: 'voice' },
+      { name: 'toplanti-sesi', topic: 'Hızlı sesli değerlendirme odası.', type: 'voice', voiceLimit: 25 },
     ],
   },
   {
@@ -831,10 +1002,11 @@ export const SERVER_TEMPLATES: ServerTemplatePreset[] = [
     title: 'Arkadaş Grubu',
     subtitle: 'Sade, samimi ve hızlı günlük sohbet alanı.',
     defaultColor: '#F43F5E',
+    defaultMemberLimit: 25,
     channels: [
       { name: 'sohbet', topic: 'Günlük muhabbet ve paylaşımlar.', type: 'text' },
       { name: 'ani-galerisi', topic: 'Fotoğraflar, GIFler ve videolar.', type: 'media' },
-      { name: 'muhabbet-sesi', topic: 'Takılmalık sesli oda.', type: 'voice' },
+      { name: 'muhabbet-sesi', topic: 'Takılmalık sesli oda.', type: 'voice', voiceLimit: 15 },
     ],
   },
 ];
@@ -1378,5 +1550,543 @@ export function classifyScreenShareError(
     showNewTabHint: options.inIframe && options.source === 'screen',
   };
 }
+
+export const EMPTY_ROLE_PERMISSIONS: RolePermissions = {
+  administrator: false,
+  manageServer: false,
+  manageRoles: false,
+  manageChannels: false,
+  kickVoice: false,
+  muteVoice: false,
+  banMembers: false,
+  manageMessages: false,
+  createInvites: false,
+};
+
+export const ALL_ROLE_PERMISSIONS: RolePermissions = {
+  administrator: true,
+  manageServer: true,
+  manageRoles: true,
+  manageChannels: true,
+  kickVoice: true,
+  muteVoice: true,
+  banMembers: true,
+  manageMessages: true,
+  createInvites: true,
+};
+
+export interface RolePermissionDef {
+  key: keyof RolePermissions;
+  label: string;
+  description: string;
+  group: 'moderation' | 'management' | 'general';
+}
+
+export const ROLE_PERMISSION_DEFINITIONS: RolePermissionDef[] = [
+  {
+    key: 'administrator',
+    label: 'Yönetici (Tüm Yetkiler)',
+    description: 'Sunucudaki tüm ses, üye, kanal ve rol yetkilerini otomatik olarak açar.',
+    group: 'general',
+  },
+  {
+    key: 'kickVoice',
+    label: 'Sesten At',
+    description: 'Üyeleri aktif sesli sohbet odalarından çıkarabilir.',
+    group: 'moderation',
+  },
+  {
+    key: 'muteVoice',
+    label: 'Seste Sustur (Mute)',
+    description: 'Üyelerin ses odasındaki mikrofonunu sunucu genelinde kapatıp açabilir.',
+    group: 'moderation',
+  },
+  {
+    key: 'banMembers',
+    label: 'Üyeyi Yasakla / At (Ban)',
+    description: 'Üyeleri sunucudan atabilir, kalıcı yasaklayabilir ve yasağı kaldırabilir.',
+    group: 'moderation',
+  },
+  {
+    key: 'manageMessages',
+    label: 'Mesajları Yönet',
+    description: 'Kanallardaki diğer üyelerin mesajlarını silebilir.',
+    group: 'moderation',
+  },
+  {
+    key: 'manageRoles',
+    label: 'Rolleri ve Yetkileri Yönet',
+    description: 'Yeni roller oluşturabilir, yetkilerini düzenleyebilir ve üyelere rol atayabilir.',
+    group: 'management',
+  },
+  {
+    key: 'manageChannels',
+    label: 'Kanalları Yönet',
+    description: 'Metin, medya ve ses kanallarını oluşturabilir veya silebilir.',
+    group: 'management',
+  },
+  {
+    key: 'manageServer',
+    label: 'Sunucu Ayarlarını Yönet',
+    description: 'Sunucu adını, simgesini ve temasını değiştirebilir.',
+    group: 'management',
+  },
+  {
+    key: 'createInvites',
+    label: 'Davet Oluştur',
+    description: 'Sunucu davet kodunu görüntüleyebilir ve paylaşabilir.',
+    group: 'general',
+  },
+];
+
+export interface DefaultServerRolePreset {
+  id: string;
+  name: string;
+  color: string;
+  position: number;
+  hoist: boolean;
+  permissions: RolePermissions;
+}
+
+export const DEFAULT_SERVER_ROLE_PRESETS: DefaultServerRolePreset[] = [
+  {
+    id: 'rol_kurucu',
+    name: 'Kurucu',
+    color: '#E8A33D',
+    position: 100,
+    hoist: true,
+    permissions: { ...ALL_ROLE_PERMISSIONS },
+  },
+  {
+    id: 'rol_admin',
+    name: 'Admin',
+    color: '#F43F5E',
+    position: 80,
+    hoist: true,
+    permissions: {
+      administrator: true,
+      manageServer: false,
+      manageRoles: true,
+      manageChannels: true,
+      kickVoice: true,
+      muteVoice: true,
+      banMembers: true,
+      manageMessages: true,
+      createInvites: true,
+    },
+  },
+  {
+    id: 'rol_yonetici',
+    name: 'Yönetici',
+    color: '#2EC486',
+    position: 60,
+    hoist: true,
+    permissions: {
+      administrator: false,
+      manageServer: false,
+      manageRoles: false,
+      manageChannels: true,
+      kickVoice: true,
+      muteVoice: true,
+      banMembers: true,
+      manageMessages: true,
+      createInvites: true,
+    },
+  },
+  {
+    id: 'rol_uye',
+    name: 'Üye',
+    color: '#94A3B8',
+    position: 10,
+    hoist: false,
+    permissions: {
+      ...EMPTY_ROLE_PERMISSIONS,
+      createInvites: true,
+    },
+  },
+];
+
+export function normalizeRolePermissions(raw: unknown): RolePermissions {
+  if (!raw || typeof raw !== 'object') {
+    return { ...EMPTY_ROLE_PERMISSIONS };
+  }
+  const obj = raw as Record<string, unknown>;
+  const admin = Boolean(obj.administrator);
+  if (admin) {
+    return {
+      administrator: true,
+      manageServer: Boolean(obj.manageServer ?? true),
+      manageRoles: true,
+      manageChannels: true,
+      kickVoice: true,
+      muteVoice: true,
+      banMembers: true,
+      manageMessages: true,
+      createInvites: true,
+    };
+  }
+  return {
+    administrator: false,
+    manageServer: Boolean(obj.manageServer),
+    manageRoles: Boolean(obj.manageRoles),
+    manageChannels: Boolean(obj.manageChannels),
+    kickVoice: Boolean(obj.kickVoice),
+    muteVoice: Boolean(obj.muteVoice),
+    banMembers: Boolean(obj.banMembers),
+    manageMessages: Boolean(obj.manageMessages),
+    createInvites: Boolean(obj.createInvites),
+  };
+}
+
+export function resolveMemberPermissions(params: {
+  memberId: string;
+  memberRoleIds?: string[];
+  serverOwnerId: string;
+  serverId: string;
+  roles?: ServerRole[];
+  memberEmail?: string | null;
+  memberEmailVerified?: boolean;
+}): RolePermissions {
+  if (
+    params.memberId &&
+    (params.memberId === params.serverOwnerId ||
+      (params.serverId === DEFAULT_PROTECTED_SERVER_ID &&
+        isAdminEmail(params.memberEmail, Boolean(params.memberEmailVerified))))
+  ) {
+    return { ...ALL_ROLE_PERMISSIONS };
+  }
+
+  const assigned = resolveMemberRoles(params.memberRoleIds, params.roles ?? []);
+  if (assigned.length === 0) {
+    return { ...EMPTY_ROLE_PERMISSIONS };
+  }
+
+  const merged: RolePermissions = { ...EMPTY_ROLE_PERMISSIONS };
+  for (const role of assigned) {
+    const perms = normalizeRolePermissions(role.permissions);
+    if (perms.administrator) {
+      merged.administrator = true;
+      merged.manageServer = merged.manageServer || perms.manageServer;
+      merged.manageRoles = true;
+      merged.manageChannels = true;
+      merged.kickVoice = true;
+      merged.muteVoice = true;
+      merged.banMembers = true;
+      merged.manageMessages = true;
+      merged.createInvites = true;
+    } else {
+      merged.manageServer = merged.manageServer || perms.manageServer;
+      merged.manageRoles = merged.manageRoles || perms.manageRoles;
+      merged.manageChannels = merged.manageChannels || perms.manageChannels;
+      merged.kickVoice = merged.kickVoice || perms.kickVoice;
+      merged.muteVoice = merged.muteVoice || perms.muteVoice;
+      merged.banMembers = merged.banMembers || perms.banMembers;
+      merged.manageMessages = merged.manageMessages || perms.manageMessages;
+      merged.createInvites = merged.createInvites || perms.createInvites;
+    }
+  }
+  return merged;
+}
+
+export function canModerateTargetMember(params: {
+  actorId: string;
+  targetId: string;
+  serverOwnerId: string;
+  actorPerms: RolePermissions;
+  action: 'kickVoice' | 'muteVoice' | 'banMembers';
+}): boolean {
+  if (!params.actorId || !params.targetId) return false;
+  if (params.actorId === params.targetId) return false;
+  if (params.targetId === params.serverOwnerId) return false;
+  return Boolean(params.actorPerms.administrator || params.actorPerms[params.action]);
+}
+
+const SEEDED_DEMO_UID_PREFIXES = ['demo_', 'seed_', 'bot_', 'sys_', 'mock_'];
+const SEEDED_DEMO_LABELS = new Set([
+  'deneme',
+  'deneme_kullanici',
+  'deneme_kullanicisi',
+  'deneme kullanici',
+  'deneme kullanıcısı',
+  'deneme kullanicisi',
+  'koreli',
+  'koreli_uye',
+  'kora_asistan',
+  'kora asistan',
+  'kora asistani',
+  'kora asistanı',
+  'kora_bot',
+  'kora bot',
+  'test_user',
+  'test kullanici',
+  'test kullanicisi',
+  'test kullanıcısı',
+  'ornek kullanici',
+  'örnek kullanıcı',
+]);
+
+export function isSeededOrDemoMemberRecord(member: {
+  id?: string | null;
+  uid?: string | null;
+  username?: string | null;
+  displayName?: string | null;
+}): boolean {
+  const uid = (member.id ?? member.uid ?? '').trim().toLowerCase();
+  if (uid && SEEDED_DEMO_UID_PREFIXES.some((prefix) => uid.startsWith(prefix))) {
+    return true;
+  }
+
+  const username = (member.username ?? '').trim().toLowerCase();
+  const displayName = (member.displayName ?? '').trim().toLowerCase();
+
+  if (username && SEEDED_DEMO_LABELS.has(username)) return true;
+  if (displayName && SEEDED_DEMO_LABELS.has(displayName)) return true;
+
+  return false;
+}
+
+export const STUDIO_BANNER_COLORS = [
+  { id: 'antrasit', label: 'Antrasit', color: '#171A21' },
+  { id: 'gece', label: 'Gece Mavisi', color: '#1B2230' },
+  { id: 'orman', label: 'Orman Yeşili', color: '#162621' },
+  { id: 'amber', label: 'Sıcak Amber', color: '#282018' },
+  { id: 'murdum', label: 'Mürdüm', color: '#241D2C' },
+  { id: 'bordo', label: 'Bordo', color: '#2A1A1E' },
+] as const;
+
+export const STUDIO_ACCENT_COLORS = [
+  { color: '#E8A33D', label: 'Kehribar' },
+  { color: '#2EC486', label: 'Zümrüt' },
+  { color: '#38BDF8', label: 'Buz Mavi' },
+  { color: '#A78BFA', label: 'Lavanta' },
+  { color: '#F472B6', label: 'Gül' },
+  { color: '#FB923C', label: 'Mercan' },
+] as const;
+
+export function shouldHideServerMembers(
+  mode: 'dm' | 'server',
+  serverId: string | null | undefined,
+): boolean {
+  return mode === 'server' && serverId === DEFAULT_PROTECTED_SERVER_ID;
+}
+
+export function sanitizeChannelNameSlug(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, '-')
+    .replace(/[^a-z0-9çğıöşü-]/gi, '')
+    .replace(/-+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 36);
+}
+
+export function canUserWriteToChannel(
+  channel: Pick<Channel, 'type' | 'readOnly'> | null | undefined,
+  permissions?: Partial<RolePermissions> | null,
+  isOwnerOrAdmin = false,
+): { allowed: boolean; reason: string | null } {
+  if (!channel) return { allowed: false, reason: null };
+  if (channel.type === 'voice') {
+    return { allowed: false, reason: 'Ses kanallarında yazılı mesaj gönderilemez.' };
+  }
+  if (!channel.readOnly) {
+    return { allowed: true, reason: null };
+  }
+  if (
+    isOwnerOrAdmin ||
+    permissions?.administrator ||
+    permissions?.manageChannels ||
+    permissions?.manageMessages
+  ) {
+    return { allowed: true, reason: null };
+  }
+  return {
+    allowed: false,
+    reason: 'Bu kanal salt okunur olarak kilitli. Yalnızca yetkililer mesaj gönderebilir.',
+  };
+}
+
+export const PRESENCE_HEARTBEAT_INTERVAL_MS = 45_000;
+export const PRESENCE_IDLE_TIMEOUT_MS = 90_000;
+export const PRESENCE_BLUR_OFFLINE_DELAY_MS = 4_000;
+export const PRESENCE_STALE_AFTER_MS = 120_000;
+
+export function isUserEffectivelyOnline(
+  user:
+    | {
+        online?: boolean;
+        presenceStatus?: PresenceStatus;
+        lastSeenAt?: number;
+      }
+    | null
+    | undefined,
+  nowMs: number,
+  staleAfterMs = PRESENCE_STALE_AFTER_MS,
+): boolean {
+  if (!user) return false;
+  if (!user.online || user.presenceStatus === 'invisible') return false;
+  const lastSeenAt = user.lastSeenAt;
+  if (typeof lastSeenAt !== 'number' || !Number.isFinite(lastSeenAt) || lastSeenAt <= 0) {
+    return false;
+  }
+  return nowMs - lastSeenAt <= staleAfterMs;
+}
+
+export function toggleReactionInList(
+  existing: ReactionGroup[] | undefined | null,
+  emoji: string,
+  userId: string,
+  maxGroups = 25,
+): ReactionGroup[] {
+  const cleanEmoji = emoji.trim();
+  const cleanUserId = userId.trim();
+  const source = Array.isArray(existing) ? existing : [];
+  const next: ReactionGroup[] = source.map((r) => ({
+    emoji: r.emoji,
+    count: Array.isArray(r.userIds) ? r.userIds.length : Number(r.count) || 0,
+    userIds: Array.isArray(r.userIds) ? [...r.userIds] : [],
+  }));
+  if (!cleanEmoji || !cleanUserId) {
+    return next.slice(0, maxGroups);
+  }
+  const idx = next.findIndex((r) => r.emoji === cleanEmoji);
+  if (idx === -1) {
+    if (next.length < maxGroups) {
+      next.push({ emoji: cleanEmoji, count: 1, userIds: [cleanUserId] });
+    }
+  } else {
+    const group = next[idx];
+    const hasUser = group.userIds.includes(cleanUserId);
+    if (hasUser) {
+      group.userIds = group.userIds.filter((id) => id !== cleanUserId);
+      group.count = group.userIds.length;
+      if (group.count === 0) {
+        next.splice(idx, 1);
+      }
+    } else {
+      group.userIds.push(cleanUserId);
+      group.count = group.userIds.length;
+    }
+  }
+  return next.slice(0, maxGroups);
+}
+
+export function computeSelfMonitorGain(volumePercent: number, active: boolean): number {
+  if (!active) return 0;
+  const clamped = clampVoiceVolume(volumePercent, 100);
+  if (clamped <= 0) return 0;
+  return Number((0.45 + (clamped / 100) * 2.15).toFixed(3));
+}
+
+export const VOICE_LIMIT_MIN = 1;
+export const VOICE_LIMIT_MAX = 500;
+export const VOICE_LIMIT_PRESETS = [2, 5, 10, 16, 25, 50, 100, 250] as const;
+
+export function sanitizeVoiceLimit(raw: unknown): number | null {
+  if (raw === null || raw === undefined || raw === '') return null;
+  const parsed = typeof raw === 'number' ? raw : Number.parseInt(String(raw).trim(), 10);
+  if (!Number.isFinite(parsed) || parsed <= 0) return null;
+  return Math.max(VOICE_LIMIT_MIN, Math.min(VOICE_LIMIT_MAX, Math.round(parsed)));
+}
+
+export function isVoiceChannelFull(
+  currentCount: number,
+  voiceLimit: number | null | undefined,
+  alreadyConnected = false,
+): boolean {
+  if (alreadyConnected) return false;
+  const limit = sanitizeVoiceLimit(voiceLimit);
+  if (limit === null) return false;
+  return currentCount >= limit;
+}
+
+export function formatVoiceCapacityBadge(
+  currentCount: number,
+  voiceLimit: number | null | undefined,
+): string | null {
+  const limit = sanitizeVoiceLimit(voiceLimit);
+  const safeCount = Math.max(0, Math.round(currentCount));
+  if (limit === null) {
+    return safeCount > 0 ? String(safeCount) : null;
+  }
+  return `${safeCount}/${limit}`;
+}
+
+export const PUBLIC_DIRECTORY_MIN_MEMBERS = 250;
+export const SERVER_MEMBER_LIMIT_MIN = 2;
+export const SERVER_MEMBER_LIMIT_MAX = 5000;
+export const SERVER_MEMBER_LIMIT_PRESETS = [25, 50, 100, 250, 500, 1000] as const;
+
+export function normalizeServerVisibility(raw: unknown): ServerVisibility {
+  return raw === 'public' ? 'public' : 'private';
+}
+
+export function sanitizeServerMemberLimit(raw: unknown): number | null {
+  if (raw === null || raw === undefined || raw === '') return null;
+  const parsed = typeof raw === 'number' ? raw : Number.parseInt(String(raw).trim(), 10);
+  if (!Number.isFinite(parsed) || parsed <= 0) return null;
+  return Math.max(SERVER_MEMBER_LIMIT_MIN, Math.min(SERVER_MEMBER_LIMIT_MAX, Math.round(parsed)));
+}
+
+export function isPublicCommunityThresholdMet(
+  memberLimit: number | null | undefined,
+  memberCount = 0,
+): boolean {
+  if (memberCount >= PUBLIC_DIRECTORY_MIN_MEMBERS) return true;
+  if (memberLimit === null || memberLimit === undefined) return true;
+  return memberLimit >= PUBLIC_DIRECTORY_MIN_MEMBERS;
+}
+
+export const PROFILE_CACHE_STORAGE_PREFIX = 'kora_profile_cache_v1_';
+
+export function buildProfileCacheKey(uid: string): string {
+  return `${PROFILE_CACHE_STORAGE_PREFIX}${uid.trim()}`;
+}
+
+export function parseCachedUserProfile(
+  rawJson: string | null | undefined,
+  expectedUid: string,
+): UserProfile | null {
+  if (!rawJson || typeof rawJson !== 'string' || !expectedUid) return null;
+  try {
+    const obj = JSON.parse(rawJson) as Record<string, unknown>;
+    if (!obj || typeof obj !== 'object') return null;
+    if (obj.id !== expectedUid) return null;
+    const username = typeof obj.username === 'string' ? obj.username.trim() : '';
+    const displayName = typeof obj.displayName === 'string' ? obj.displayName.trim() : '';
+    if (username.length < 3 || displayName.length < 2) return null;
+    return {
+      id: expectedUid,
+      username,
+      displayName,
+      avatarUrl: typeof obj.avatarUrl === 'string' ? obj.avatarUrl : null,
+      bio: typeof obj.bio === 'string' ? obj.bio : '',
+      bannerColor: sanitizeHexColor(obj.bannerColor, '#171A21'),
+      bannerUrl: typeof obj.bannerUrl === 'string' ? obj.bannerUrl : null,
+      customStatus: typeof obj.customStatus === 'string' ? obj.customStatus : '',
+      statusEmoji: typeof obj.statusEmoji === 'string' ? obj.statusEmoji : '',
+      profileTitle: typeof obj.profileTitle === 'string' ? obj.profileTitle : '',
+      presenceStatus:
+        obj.presenceStatus === 'busy' ||
+        obj.presenceStatus === 'dnd' ||
+        obj.presenceStatus === 'invisible'
+          ? obj.presenceStatus
+          : 'online',
+      accentColor: sanitizeHexColor(obj.accentColor, '#E8A33D'),
+      email: typeof obj.email === 'string' ? obj.email : null,
+      emailVerified: Boolean(obj.emailVerified),
+      online: Boolean(obj.online),
+      lastSeenAt: typeof obj.lastSeenAt === 'number' ? obj.lastSeenAt : Date.now(),
+      createdAt: typeof obj.createdAt === 'number' ? obj.createdAt : Date.now(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+
+
+
 
 

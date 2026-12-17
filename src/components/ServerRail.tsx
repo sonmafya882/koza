@@ -7,6 +7,7 @@ interface ServerRailProps {
   servers: ServerSummary[];
   activeMode: 'dm' | 'server';
   activeServerId: string | null;
+  orientation?: 'horizontal' | 'vertical';
   onSelectDmHome: () => void;
   onSelectServer: (serverId: string) => void;
   onOpenServerModal: () => void;
@@ -17,13 +18,15 @@ interface ServerRailProps {
 const LONG_PRESS_MS = 450;
 
 /**
- * Horizontal Kora Workspace Switcher placed inside the top of the unified drawer.
+ * Kora Workspace Switcher supporting both classic horizontal drawer strip
+ * and Discord-style docked 72px vertical left rail.
  * Tap to switch servers; press-and-hold (450ms) or right-click to open Server Settings.
  */
 export function ServerRail({
   servers,
   activeMode,
   activeServerId,
+  orientation = 'horizontal',
   onSelectDmHome,
   onSelectServer,
   onOpenServerModal,
@@ -55,6 +58,128 @@ export function ServerRail({
       onOpenServerSettings?.(serverId);
     }, LONG_PRESS_MS);
   };
+
+  if (orientation === 'vertical') {
+    return (
+      <nav
+        aria-label="Sunucular ve Direkt Mesajlar"
+        data-testid="discord-server-rail"
+        className="w-[72px] shrink-0 bg-[#0D0F13] border-r border-white/[0.08] py-3 flex flex-col items-center gap-2.5 h-full select-none"
+      >
+        {/* DM Home */}
+        <div className="relative flex items-center justify-center w-full">
+          {activeMode === 'dm' && (
+            <span
+              aria-hidden="true"
+              className="absolute left-0 w-1 h-7 rounded-r-full bg-[#E8A33D]"
+            />
+          )}
+          <motion.button
+            type="button"
+            whileHover={{ scale: 1.05 }}
+            whileTap={{ scale: 0.92 }}
+            onClick={onSelectDmHome}
+            aria-label="Direkt Mesajlar"
+            title="Direkt Mesajlar"
+            aria-pressed={activeMode === 'dm'}
+            className={`w-11 h-11 flex items-center justify-center transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E8A33D] cursor-pointer ${
+              activeMode === 'dm'
+                ? 'rounded-2xl bg-[#E8A33D] text-[#0C0D10]'
+                : 'rounded-[22px] hover:rounded-2xl bg-[#191C24] text-zinc-300 hover:bg-[#232733] hover:text-white border border-white/[0.06]'
+            }`}
+          >
+            <MessageCircle className="w-5 h-5" />
+          </motion.button>
+        </div>
+
+        <span className="w-8 h-px bg-white/10 shrink-0" aria-hidden="true" />
+
+        {/* Server List */}
+        <div className="flex-1 w-full overflow-y-auto no-scrollbar flex flex-col items-center gap-2.5 px-1">
+          {servers.map((server) => {
+            const isActive = activeMode === 'server' && activeServerId === server.id;
+            const isHolding = holdingServerId === server.id;
+            return (
+              <div key={server.id} className="relative flex items-center justify-center w-full">
+                {isActive && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute left-0 w-1 h-8 rounded-r-full bg-[#E8A33D]"
+                  />
+                )}
+                <motion.button
+                  type="button"
+                  data-testid={`server-tile-${server.id}`}
+                  whileHover={{ scale: 1.05 }}
+                  whileTap={{ scale: 0.92 }}
+                  onPointerDown={(e) => {
+                    if (e.pointerType === 'mouse' && e.button !== 0) return;
+                    startHold(server.id);
+                  }}
+                  onPointerUp={() => clearHoldTimer()}
+                  onPointerLeave={() => clearHoldTimer()}
+                  onPointerCancel={() => clearHoldTimer()}
+                  onContextMenu={(e) => {
+                    if (!onOpenServerSettings) return;
+                    e.preventDefault();
+                    clearHoldTimer();
+                    onOpenServerSettings(server.id);
+                  }}
+                  onClick={(e) => {
+                    if (longPressedServerRef.current === server.id) {
+                      longPressedServerRef.current = null;
+                      e.preventDefault();
+                      return;
+                    }
+                    onSelectServer(server.id);
+                  }}
+                  aria-label={`Sunucu: ${server.name}`}
+                  title={`${server.name} · Ayarlar için basılı tut veya sağ tıkla`}
+                  aria-pressed={isActive}
+                  className={`w-11 h-11 overflow-hidden shrink-0 flex items-center justify-center font-display font-bold text-sm transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E8A33D] cursor-pointer ${
+                    isHolding
+                      ? 'rounded-2xl ring-2 ring-[#2EC486] scale-95 text-white'
+                      : isActive
+                        ? 'rounded-2xl ring-2 ring-[#E8A33D] bg-[#22252F] text-white'
+                        : 'rounded-[22px] hover:rounded-2xl bg-[#191C24] hover:bg-[#232733] text-zinc-300 border border-white/[0.06]'
+                  }`}
+                  style={
+                    !server.avatarUrl
+                      ? { backgroundColor: isActive ? server.iconColor : undefined }
+                      : undefined
+                  }
+                >
+                  {server.avatarUrl ? (
+                    <img
+                      src={server.avatarUrl}
+                      alt={server.name}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover pointer-events-none"
+                    />
+                  ) : (
+                    <span className={isActive ? 'text-[#0C0D10]' : ''}>{server.iconText}</span>
+                  )}
+                </motion.button>
+              </div>
+            );
+          })}
+
+          {/* Create / Join Server Tile */}
+          <motion.button
+            type="button"
+            whileHover={{ scale: 1.06, rotate: 90 }}
+            whileTap={{ scale: 0.92 }}
+            onClick={onOpenServerModal}
+            aria-label="Sunucu Oluştur veya Katıl"
+            title="Sunucu Oluştur veya Katıl"
+            className="w-11 h-11 rounded-[22px] hover:rounded-2xl shrink-0 bg-[#191B22] hover:bg-[#2EC486]/15 border border-dashed border-white/15 hover:border-[#2EC486]/60 text-zinc-400 hover:text-[#7CE5B5] flex items-center justify-center transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E8A33D] cursor-pointer"
+          >
+            <Plus className="w-5 h-5" />
+          </motion.button>
+        </div>
+      </nav>
+    );
+  }
 
   return (
     <nav

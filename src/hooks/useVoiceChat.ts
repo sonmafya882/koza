@@ -9,9 +9,11 @@ import type {
 import {
   clampVoiceVolume,
   classifyScreenShareError,
+  computeSelfMonitorGain,
   DEFAULT_VOICE_SETTINGS,
   getStreamQualityConfig,
   sanitizeStreamTitle,
+  sanitizeVoiceSettings,
   shouldInitiateWebRtcPeer,
   type StreamQualityPreset,
 } from '../utils/chatLogic';
@@ -47,6 +49,7 @@ export interface ActiveVoiceChannelInfo {
   name: string;
   serverId: string;
   serverName: string;
+  voiceLimit?: number | null;
 }
 
 export type VoiceConnectionState = 'idle' | 'connecting' | 'connected' | 'reconnecting';
@@ -80,7 +83,71 @@ interface UseVoiceChatOptions {
 }
 
 const VOICE_SETTINGS_STORAGE_KEY = 'kora_voice_settings';
-const RELAY_TARGET_SAMPLE_RATE = 16000;
+const RELAY_TARGET_SAMPLE_RATE = 24000;
+
+function tuneOpusSdp(sdp?: string): string | undefined {
+  if (!sdp) return sdp;
+  const lines = sdp.split('\r\n');
+  let opusPayload: string | null = null;
+  for (const line of lines) {
+    const match = /^a=rtpmap:(\d+)\s+opus\/48000\/2/i.exec(line);
+    if (match) {
+      opusPayload = match[1];
+      break;
+    }
+  }
+  if (!opusPayload) return sdp;
+  const fmtpPrefix = `a=fmtp:${opusPayload} `;
+  let foundFmtp = false;
+  const updated = lines.map((line) => {
+    if (!line.startsWith(fmtpPrefix)) return line;
+    foundFmtp = true;
+    let params = line.slice(fmtpPrefix.length);
+    const setParam = (key: string, val: string) => {
+      const re = new RegExp(`(^|;)${key}=[^;]*`, 'i');
+      if (re.test(params)) {
+        params = params.replace(re, `$1${key}=${val}`);
+      } else {
+        params = params ? `${params};${key}=${val}` : `${key}=${val}`;
+      }
+    };
+    setParam('useinbandfec', '1');
+    setParam('usedtx', '0');
+    setParam('maxaveragebitrate', '64000');
+    setParam('stereo', '0');
+    return `${fmtpPrefix}${params}`;
+  });
+  if (!foundFmtp) {
+    const rtpmapIdx = updated.findIndex((l) => l.startsWith(`a=rtpmap:${opusPayload} `));
+    if (rtpmapIdx !== -1) {
+      updated.splice(
+        rtpmapIdx + 1,
+        0,
+        `${fmtpPrefix}minptime=10;useinbandfec=1;usedtx=0;maxaveragebitrate=64000;stereo=0`,
+      );
+    }
+  }
+  return updated.join('\r\n');
+}
+
+async function applyAudioSenderBitrate(sender: RTCRtpSender) {
+  if (typeof sender.getParameters !== 'function' || typeof sender.setParameters !== 'function') {
+    return;
+  }
+  try {
+    const params = sender.getParameters();
+    if (!params.encodings || params.encodings.length === 0) {
+      params.encodings = [{}];
+    }
+    params.encodings[0] = {
+      ...params.encodings[0],
+      maxBitrate: 64000,
+    };
+    await sender.setParameters(params);
+  } catch {
+    // Ignore unsupported bitrate tuning
+  }
+}
 
 const RTC_CONFIG: RTCConfiguration = {
   iceServers: [
@@ -138,43 +205,7 @@ function loadSavedVoiceSettings(): VoiceSettings {
   try {
     const raw = window.localStorage.getItem(VOICE_SETTINGS_STORAGE_KEY);
     if (!raw) return DEFAULT_VOICE_SETTINGS;
-    const parsed = JSON.parse(raw) as Partial<VoiceSettings>;
-    return {
-      inputDeviceId:
-        typeof parsed.inputDeviceId === 'string' && parsed.inputDeviceId
-          ? parsed.inputDeviceId
-          : 'default',
-      outputDeviceId:
-        typeof parsed.outputDeviceId === 'string' && parsed.outputDeviceId
-          ? parsed.outputDeviceId
-          : 'default',
-      inputVolume: clampVoiceVolume(parsed.inputVolume ?? DEFAULT_VOICE_SETTINGS.inputVolume, 200),
-      outputVolume: clampVoiceVolume(parsed.outputVolume ?? DEFAULT_VOICE_SETTINGS.outputVolume, 100),
-      echoCancellation:
-        typeof parsed.echoCancellation === 'boolean'
-          ? parsed.echoCancellation
-          : DEFAULT_VOICE_SETTINGS.echoCancellation,
-      noiseSuppression:
-        typeof parsed.noiseSuppression === 'boolean'
-          ? parsed.noiseSuppression
-          : DEFAULT_VOICE_SETTINGS.noiseSuppression,
-      autoGainControl:
-        typeof parsed.autoGainControl === 'boolean'
-          ? parsed.autoGainControl
-          : DEFAULT_VOICE_SETTINGS.autoGainControl,
-      vadSensitivity:
-        typeof parsed.vadSensitivity === 'number' &&
-        Number.isFinite(parsed.vadSensitivity) &&
-        parsed.vadSensitivity >= 0.005 &&
-        parsed.vadSensitivity <= 0.08
-          ? parsed.vadSensitivity
-          : DEFAULT_VOICE_SETTINGS.vadSensitivity,
-      inputMode: parsed.inputMode === 'ptt' ? 'ptt' : 'vad',
-      pttKey:
-        typeof parsed.pttKey === 'string' && parsed.pttKey
-          ? parsed.pttKey
-          : DEFAULT_VOICE_SETTINGS.pttKey,
-    };
+    return sanitizeVoiceSettings(JSON.parse(raw));
   } catch {
     return DEFAULT_VOICE_SETTINGS;
   }
@@ -206,6 +237,7 @@ export function useVoiceChat({
 }: UseVoiceChatOptions) {
   const [activeVoiceChannel, setActiveVoiceChannel] = useState<ActiveVoiceChannelInfo | null>(null);
   const [muted, setMuted] = useState(false);
+  const [serverMuted, setServerMuted] = useState(false);
   const [deafened, setDeafened] = useState(false);
   const [listenOnly, setListenOnly] = useState(false);
   const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
@@ -221,12 +253,15 @@ export function useVoiceChat({
   const [localVideoStream, setLocalVideoStream] = useState<MediaStream | null>(null);
   const [remoteVideoStreams, setRemoteVideoStreams] = useState<Record<string, MediaStream>>({});
   const [streamError, setStreamError] = useState<string | null>(null);
+  const [localMicLevel, setLocalMicLevel] = useState(0);
 
   const activeChannelRef = useRef<ActiveVoiceChannelInfo | null>(null);
   activeChannelRef.current = activeVoiceChannel;
 
   const mutedRef = useRef(muted);
   mutedRef.current = muted;
+  const serverMutedRef = useRef(serverMuted);
+  serverMutedRef.current = serverMuted;
   const deafenedRef = useRef(deafened);
   deafenedRef.current = deafened;
   const pttActiveRef = useRef(pttActive);
@@ -245,6 +280,9 @@ export function useVoiceChat({
   const remoteAudioStreamsRef = useRef<Map<string, MediaStream>>(new Map());
   const remoteVideoStreamsRef = useRef<Map<string, MediaStream>>(new Map());
   const gainNodeRef = useRef<GainNode | null>(null);
+  const selfMonitorGainRef = useRef<GainNode | null>(null);
+  const clarityFilterRef = useRef<BiquadFilterNode | null>(null);
+  const presenceFilterRef = useRef<BiquadFilterNode | null>(null);
   const scriptNodeRef = useRef<ScriptProcessorNode | null>(null);
   const peersRef = useRef<Map<string, RTCPeerConnection>>(new Map());
   const peerStateRef = useRef<Map<string, PeerNegotiationState>>(new Map());
@@ -395,6 +433,9 @@ export function useVoiceChat({
       scriptNodeRef.current = null;
     }
     gainNodeRef.current = null;
+    selfMonitorGainRef.current = null;
+    clarityFilterRef.current = null;
+    presenceFilterRef.current = null;
     if (audioCtxRef.current) {
       audioCtxRef.current.close().catch(() => {});
       audioCtxRef.current = null;
@@ -412,6 +453,7 @@ export function useVoiceChat({
       rawStreamRef.current = null;
     }
     lastSpeakingRef.current = false;
+    setLocalMicLevel(0);
   }, []);
 
   const stopLocalVideoStreamOnly = useCallback(() => {
@@ -472,22 +514,27 @@ export function useVoiceChat({
     }
   }, [closePeer]);
 
-  const leaveVoiceChannel = useCallback(() => {
-    stopLocalVideoStreamOnly();
-    cleanupAllPeers();
-    stopLocalAudio();
-    stopPlaybackContext();
-    if (activeChannelRef.current) {
-      sendVoiceLeave();
-    }
-    setActiveVoiceChannel(null);
-    setListenOnly(false);
-    setVoiceNotice(null);
-    setStreamError(null);
-    setAudioPlaybackBlocked(false);
-    setVoiceConnectionState('idle');
-    setVoiceTransportMode('idle');
-  }, [cleanupAllPeers, sendVoiceLeave, stopLocalAudio, stopLocalVideoStreamOnly, stopPlaybackContext]);
+  const leaveVoiceChannel = useCallback(
+    (options?: { skipFirestoreDelete?: boolean; reasonNotice?: string | null }) => {
+      stopLocalVideoStreamOnly();
+      cleanupAllPeers();
+      stopLocalAudio();
+      stopPlaybackContext();
+      if (activeChannelRef.current && !options?.skipFirestoreDelete) {
+        sendVoiceLeave();
+      }
+      setActiveVoiceChannel(null);
+      setListenOnly(false);
+      setServerMuted(false);
+      serverMutedRef.current = false;
+      setVoiceNotice(options?.reasonNotice ?? null);
+      setStreamError(null);
+      setAudioPlaybackBlocked(false);
+      setVoiceConnectionState('idle');
+      setVoiceTransportMode('idle');
+    },
+    [cleanupAllPeers, sendVoiceLeave, stopLocalAudio, stopLocalVideoStreamOnly, stopPlaybackContext],
+  );
 
   const ensurePlaybackContext = useCallback((): AudioContext | null => {
     if (playbackCtxRef.current) {
@@ -518,16 +565,46 @@ export function useVoiceChat({
     }
   }, []);
 
+  const syncSelfMonitorGain = useCallback(() => {
+    const monitorGain = selfMonitorGainRef.current;
+    if (!monitorGain) return;
+    const settings = voiceSettingsRef.current;
+    const canHearSelf =
+      Boolean(settings.selfMonitor) &&
+      !mutedRef.current &&
+      !serverMutedRef.current &&
+      !deafenedRef.current &&
+      (settings.inputMode !== 'ptt' || pttActiveRef.current);
+    const targetValue = computeSelfMonitorGain(settings.selfMonitorVolume ?? 65, canHearSelf);
+    if (canHearSelf && audioCtxRef.current?.state === 'suspended') {
+      void audioCtxRef.current.resume().catch(() => {});
+    }
+    try {
+      const ctx = audioCtxRef.current;
+      if (ctx) {
+        monitorGain.gain.setTargetAtTime(targetValue, ctx.currentTime, 0.015);
+      } else {
+        monitorGain.gain.value = targetValue;
+      }
+    } catch {
+      monitorGain.gain.value = targetValue;
+    }
+  }, []);
+
   const captureProcessedAudio = useCallback(
     async (settings: VoiceSettings): Promise<MediaStream> => {
       if (!navigator.mediaDevices?.getUserMedia) {
         throw new Error('Tarayıcı mikrofon erişimini desteklemiyor.');
       }
 
+      // Disable browser AEC while own-voice sidetone is active so Chromium does not cancel the user's own voice
+      const effectiveEchoCancellation = settings.selfMonitor ? false : settings.echoCancellation;
       const audioConstraints: MediaTrackConstraints = {
-        echoCancellation: settings.echoCancellation,
+        echoCancellation: effectiveEchoCancellation,
         noiseSuppression: settings.noiseSuppression,
         autoGainControl: settings.autoGainControl,
+        sampleRate: { ideal: 48000 },
+        channelCount: { ideal: 1 },
       };
       if (settings.inputDeviceId && settings.inputDeviceId !== 'default') {
         audioConstraints.deviceId = { exact: settings.inputDeviceId };
@@ -539,7 +616,7 @@ export function useVoiceChat({
       } catch {
         rawStream = await navigator.mediaDevices.getUserMedia({
           audio: {
-            echoCancellation: settings.echoCancellation,
+            echoCancellation: effectiveEchoCancellation,
             noiseSuppression: settings.noiseSuppression,
             autoGainControl: settings.autoGainControl,
           },
@@ -551,6 +628,7 @@ export function useVoiceChat({
 
       const enabled =
         !mutedRef.current &&
+        !serverMutedRef.current &&
         !deafenedRef.current &&
         (settings.inputMode !== 'ptt' || pttActiveRef.current);
       for (const t of rawStream.getAudioTracks()) {
@@ -567,12 +645,39 @@ export function useVoiceChat({
       }
 
       try {
-        const ctx = new AudioCtx();
+        let ctx: AudioContext;
+        try {
+          ctx = new AudioCtx({ latencyHint: 'interactive', sampleRate: 48000 });
+        } catch {
+          ctx = new AudioCtx({ latencyHint: 'interactive' });
+        }
         if (ctx.state === 'suspended') {
           await ctx.resume().catch(() => {});
         }
         audioCtxRef.current = ctx;
         const source = ctx.createMediaStreamSource(rawStream);
+
+        // Vocal clarity chain: 85Hz high-pass cuts rumble, 2.8kHz presence improves consonant intelligibility, gentle compressor evens loud/quiet speech
+        const highpass = ctx.createBiquadFilter();
+        highpass.type = 'highpass';
+        highpass.frequency.value = settings.voiceClarity ? 85 : 20;
+        highpass.Q.value = 0.7;
+        clarityFilterRef.current = highpass;
+
+        const presence = ctx.createBiquadFilter();
+        presence.type = 'peaking';
+        presence.frequency.value = 2800;
+        presence.Q.value = 1.1;
+        presence.gain.value = settings.voiceClarity ? 3.2 : 0;
+        presenceFilterRef.current = presence;
+
+        const compressor = ctx.createDynamicsCompressor();
+        compressor.threshold.value = -24;
+        compressor.knee.value = 16;
+        compressor.ratio.value = 4;
+        compressor.attack.value = 0.003;
+        compressor.release.value = 0.16;
+
         const gainNode = ctx.createGain();
         gainNode.gain.value = clampVoiceVolume(settings.inputVolume, 200) / 100;
         gainNodeRef.current = gainNode;
@@ -580,12 +685,34 @@ export function useVoiceChat({
         const analyser = ctx.createAnalyser();
         analyser.fftSize = 512;
 
-        source.connect(gainNode);
+        // Live own-voice sidetone monitoring chain with soft limiter to keep boosted speech crisp & distortion-free
+        const selfMonitorGain = ctx.createGain();
+        const canHearSelf = Boolean(settings.selfMonitor) && enabled;
+        selfMonitorGain.gain.value = computeSelfMonitorGain(
+          settings.selfMonitorVolume ?? 65,
+          canHearSelf,
+        );
+        selfMonitorGainRef.current = selfMonitorGain;
+
+        const sidetoneLimiter = ctx.createDynamicsCompressor();
+        sidetoneLimiter.threshold.value = -6;
+        sidetoneLimiter.knee.value = 6;
+        sidetoneLimiter.ratio.value = 12;
+        sidetoneLimiter.attack.value = 0.002;
+        sidetoneLimiter.release.value = 0.08;
+
+        source.connect(highpass);
+        highpass.connect(presence);
+        presence.connect(compressor);
+        compressor.connect(gainNode);
         gainNode.connect(analyser);
+        gainNode.connect(selfMonitorGain);
+        selfMonitorGain.connect(sidetoneLimiter);
+        sidetoneLimiter.connect(ctx.destination);
 
         // Attach optional WS PCM16 relay tap (runs only when relaySupported is true and relay fallback is active)
         if (relaySupportedRef.current && sendVoiceAudio && typeof ctx.createScriptProcessor === 'function') {
-          const scriptNode = ctx.createScriptProcessor(2048, 1, 1);
+          const scriptNode = ctx.createScriptProcessor(1024, 1, 1);
           const silentSink = ctx.createGain();
           silentSink.gain.value = 0;
           scriptNode.onaudioprocess = (ev) => {
@@ -603,10 +730,10 @@ export function useVoiceChat({
             }
             const samples = ev.inputBuffer.getChannelData(0);
             let sumSq = 0;
-            for (let i = 0; i < samples.length; i += 4) {
+            for (let i = 0; i < samples.length; i += 2) {
               sumSq += samples[i] * samples[i];
             }
-            const rms = Math.sqrt(sumSq / Math.max(1, samples.length / 4));
+            const rms = Math.sqrt(sumSq / Math.max(1, samples.length / 2));
             if (rms < 0.002 && !lastSpeakingRef.current) return;
             const pcmB64 = downsampleFloat32ToInt16Base64(
               samples,
@@ -623,7 +750,7 @@ export function useVoiceChat({
 
         let outboundStream = rawStream;
         if (
-          settings.inputVolume !== 100 &&
+          (settings.voiceClarity || settings.inputVolume !== 100) &&
           ctx.state === 'running' &&
           typeof ctx.createMediaStreamDestination === 'function'
         ) {
@@ -648,7 +775,8 @@ export function useVoiceChat({
           }
           const pttBlocked =
             voiceSettingsRef.current.inputMode === 'ptt' && !pttActiveRef.current;
-          if (mutedRef.current || deafenedRef.current || pttBlocked) {
+          if (mutedRef.current || serverMutedRef.current || deafenedRef.current || pttBlocked) {
+            setLocalMicLevel(0);
             if (lastSpeakingRef.current) {
               lastSpeakingRef.current = false;
               sendVoiceState({ speaking: false });
@@ -663,6 +791,7 @@ export function useVoiceChat({
             sumSq += norm * norm;
           }
           const rms = Math.sqrt(sumSq / data.length);
+          setLocalMicLevel(Math.min(100, Math.round(rms * 360)));
           const threshold = voiceSettingsRef.current.vadSensitivity || 0.022;
           const loud = rms > threshold;
 
@@ -800,7 +929,10 @@ export function useVoiceChat({
           st.makingOffer = true;
           const offer = await pc.createOffer();
           if (pc.signalingState !== 'stable') return;
-          await pc.setLocalDescription(offer);
+          await pc.setLocalDescription({
+            type: offer.type,
+            sdp: tuneOpusSdp(offer.sdp),
+          });
           if (pc.localDescription) {
             sendVoiceSignal(peerUserId, channelId, { sdp: pc.localDescription.toJSON() });
           }
@@ -814,7 +946,8 @@ export function useVoiceChat({
       const stream = localStreamRef.current;
       if (stream && stream.getAudioTracks().length > 0) {
         for (const track of stream.getAudioTracks()) {
-          pc.addTrack(track, stream);
+          const sender = pc.addTrack(track, stream);
+          void applyAudioSenderBitrate(sender);
         }
       } else {
         pc.addTransceiver('audio', { direction: 'recvonly' });
@@ -871,6 +1004,7 @@ export function useVoiceChat({
         name: channel.name,
         serverId: channel.serverId,
         serverName,
+        voiceLimit: channel.voiceLimit ?? null,
       });
       sendVoiceJoin(channel.id, { muted: initialMuted, deafened: deafenedRef.current });
       recomputeConnectionState();
@@ -1069,12 +1203,10 @@ export function useVoiceChat({
   const updateVoiceSettings = useCallback(
     async (partial: Partial<VoiceSettings>) => {
       const prev = voiceSettingsRef.current;
-      const next: VoiceSettings = {
+      const next: VoiceSettings = sanitizeVoiceSettings({
         ...prev,
         ...partial,
-        inputVolume: clampVoiceVolume(partial.inputVolume ?? prev.inputVolume, 200),
-        outputVolume: clampVoiceVolume(partial.outputVolume ?? prev.outputVolume, 100),
-      };
+      });
       setVoiceSettings(next);
       voiceSettingsRef.current = next;
       try {
@@ -1086,6 +1218,16 @@ export function useVoiceChat({
       if (gainNodeRef.current) {
         gainNodeRef.current.gain.value = next.inputVolume / 100;
       }
+      if (clarityFilterRef.current) {
+        clarityFilterRef.current.frequency.value = next.voiceClarity ? 85 : 20;
+      }
+      if (presenceFilterRef.current) {
+        presenceFilterRef.current.gain.value = next.voiceClarity ? 3.2 : 0;
+      }
+      if (partial.selfMonitor === true && audioCtxRef.current?.state === 'suspended') {
+        await audioCtxRef.current.resume().catch(() => {});
+      }
+      syncSelfMonitorGain();
       if (playbackGainRef.current && !deafenedRef.current) {
         playbackGainRef.current.gain.value = next.outputVolume / 100;
       }
@@ -1097,12 +1239,33 @@ export function useVoiceChat({
         }
       }
 
+      if (partial.selfMonitor === true && activeChannelRef.current) {
+        if (listenOnly || !rawStreamRef.current) {
+          await retryMicrophone();
+          return;
+        }
+        if (deafenedRef.current) {
+          setVoiceNotice('Sesimi Duy açık — duymak için kulaklık (sağır) modunu kapatın.');
+        } else if (mutedRef.current || serverMutedRef.current) {
+          setVoiceNotice('Sesimi Duy açık — sesinizi duymak için mikrofonunuzu açın.');
+        } else if (next.inputMode === 'ptt' && !pttActiveRef.current) {
+          setVoiceNotice('Sesimi Duy açık — Bas-Konuş tuşuna basarken kendi sesinizi duyacaksınız.');
+        }
+      }
+
+      const sidetoneEchoModeChanged =
+        partial.selfMonitor !== undefined &&
+        prev.echoCancellation &&
+        prev.selfMonitor !== next.selfMonitor;
+
       const captureChanged =
         partial.inputDeviceId !== undefined ||
         partial.inputVolume !== undefined ||
+        partial.voiceClarity !== undefined ||
         partial.echoCancellation !== undefined ||
         partial.noiseSuppression !== undefined ||
-        partial.autoGainControl !== undefined;
+        partial.autoGainControl !== undefined ||
+        sidetoneEchoModeChanged;
 
       if (captureChanged && activeChannelRef.current && !listenOnly) {
         try {
@@ -1113,6 +1276,7 @@ export function useVoiceChat({
               const audioSender = pc.getSenders().find((s) => s.track?.kind === 'audio');
               if (audioSender) {
                 await audioSender.replaceTrack(nextTrack).catch(() => {});
+                void applyAudioSenderBitrate(audioSender);
               }
             }
           }
@@ -1121,12 +1285,13 @@ export function useVoiceChat({
         }
       }
     },
-    [captureProcessedAudio, listenOnly],
+    [captureProcessedAudio, listenOnly, retryMicrophone, syncSelfMonitorGain],
   );
 
   const syncLocalTrackEnabled = useCallback(() => {
     const enabled =
       !mutedRef.current &&
+      !serverMutedRef.current &&
       !deafenedRef.current &&
       (voiceSettingsRef.current.inputMode !== 'ptt' || pttActiveRef.current);
     if (localStreamRef.current) {
@@ -1139,7 +1304,28 @@ export function useVoiceChat({
         track.enabled = enabled;
       }
     }
-  }, []);
+    syncSelfMonitorGain();
+  }, [syncSelfMonitorGain]);
+
+  const syncExternalServerMute = useCallback(
+    (nextServerMuted: boolean) => {
+      if (serverMutedRef.current === nextServerMuted) return;
+      serverMutedRef.current = nextServerMuted;
+      setServerMuted(nextServerMuted);
+      if (nextServerMuted) {
+        mutedRef.current = true;
+        setMuted(true);
+        syncLocalTrackEnabled();
+        setVoiceNotice('Bir yetkili tarafından seste susturuldunuz.');
+      } else {
+        mutedRef.current = false;
+        setMuted(false);
+        syncLocalTrackEnabled();
+        setVoiceNotice('Yetkili susturmanız kaldırıldı.');
+      }
+    },
+    [syncLocalTrackEnabled],
+  );
 
   const setPttActive = useCallback(
     (active: boolean) => {
@@ -1156,6 +1342,10 @@ export function useVoiceChat({
   );
 
   const toggleMute = useCallback(() => {
+    if (serverMutedRef.current) {
+      setVoiceNotice('Yetkili tarafından seste susturuldunuz — yalnızca yetkili açabilir.');
+      return;
+    }
     if (listenOnly) {
       void retryMicrophone();
       return;
@@ -1219,7 +1409,10 @@ export function useVoiceChat({
 
           if (sdp.type === 'offer') {
             const answer = await pc.createAnswer();
-            await pc.setLocalDescription(answer);
+            await pc.setLocalDescription({
+              type: answer.type,
+              sdp: tuneOpusSdp(answer.sdp),
+            });
             st.canNegotiate = true;
             if (pc.localDescription) {
               sendVoiceSignal(payload.fromUserId, payload.channelId, {
@@ -1354,6 +1547,7 @@ export function useVoiceChat({
   return {
     activeVoiceChannel,
     muted,
+    serverMuted,
     deafened,
     listenOnly,
     voiceNotice,
@@ -1369,7 +1563,9 @@ export function useVoiceChat({
     localVideoStream,
     remoteVideoStreams,
     streamError,
+    localMicLevel,
     setPttActive,
+    syncExternalServerMute,
     dismissVoiceNotice: () => setVoiceNotice(null),
     dismissStreamError: () => setStreamError(null),
     unlockAudioPlayback,

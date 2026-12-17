@@ -6,10 +6,11 @@ import {
   shouldDeferConnectionProbe,
 } from './firebaseConnection';
 
-test('getFirestoreTransportSettings forces long polling without auto-detect conflict', () => {
+test('getFirestoreTransportSettings forces long polling with 25s timeout and no auto-detect conflict', () => {
   const settings = getFirestoreTransportSettings();
   assert.equal(settings.experimentalForceLongPolling, true);
   assert.equal(settings.experimentalAutoDetectLongPolling, undefined);
+  assert.equal(settings.experimentalLongPollingOptions?.timeoutSeconds, 25);
 });
 
 test('isFirestoreOfflineError detects offline errors accurately', () => {

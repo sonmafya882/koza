@@ -21,9 +21,9 @@ import {
   Search,
   Settings,
   Share2,
-  Shield,
   UserPlus,
   Users,
+  Volume2,
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import type { ActiveVoiceChannelInfo } from '../hooks/useVoiceChat';
@@ -36,7 +36,12 @@ import type {
   UserProfile,
   VoiceParticipant,
 } from '../types/chat';
-import { categorizeChannels, isAdminEmail } from '../utils/chatLogic';
+import {
+  categorizeChannels,
+  formatVoiceCapacityBadge,
+  isAdminEmail,
+  isVoiceChannelFull,
+} from '../utils/chatLogic';
 import { Avatar } from './Avatar';
 import { ServerRail } from './ServerRail';
 import type { SettingsTabId } from './SettingsModal';
@@ -57,11 +62,26 @@ interface ChannelSidebarProps {
   voiceParticipantsByChannel: Record<string, VoiceParticipant[]>;
   activeVoiceChannel: ActiveVoiceChannelInfo | null;
   voiceMuted: boolean;
+  voiceServerMuted?: boolean;
   voiceDeafened: boolean;
   voiceListenOnly: boolean;
   isStreaming?: boolean;
+  canKickVoice?: boolean;
+  canMuteVoice?: boolean;
+  canModerateVoiceUser?: (serverId: string, targetUserId: string) => boolean;
+  onKickFromVoice?: (serverId: string, userId: string) => Promise<void> | void;
+  onToggleVoiceServerMute?: (
+    serverId: string,
+    userId: string,
+    nextServerMuted: boolean,
+  ) => Promise<void> | void;
   width?: number;
   isResizing?: boolean;
+  hideServerRail?: boolean;
+  canManageChannels?: boolean;
+  selfMonitor?: boolean;
+  localMicLevel?: number;
+  onToggleSelfMonitor?: () => void;
   onResizeStart?: (e: PointerEvent<HTMLDivElement>) => void;
   onCollapsePanel?: () => void;
   onSelectDmHome: () => void;
@@ -71,6 +91,7 @@ interface ChannelSidebarProps {
   onOpenInviteModal: () => void;
   onOpenFriendsModal?: () => void;
   onSelectChannel: (channel: Channel) => void;
+  onOpenChannelSettings?: (channel: Channel) => void;
   onJoinVoiceChannel: (channel: Channel) => void;
   onOpenVoiceStage?: () => void;
   onOpenGoLive?: () => void;
@@ -83,7 +104,6 @@ interface ChannelSidebarProps {
   onStartDmWithUser: (userId: string) => void;
   onStartDmByUsername?: (username: string) => Promise<void> | void;
   onOpenCreateChannel: (defaultType?: ChannelType) => void;
-  onOpenRolesModal?: () => void;
   onOpenServerSettings?: (serverId: string) => void;
   onOpenQuickProfile?: () => void;
   onOpenSettingsModal: (tab?: SettingsTabId) => void;
@@ -105,11 +125,22 @@ export function ChannelSidebar({
   voiceParticipantsByChannel,
   activeVoiceChannel,
   voiceMuted,
+  voiceServerMuted = false,
   voiceDeafened,
   voiceListenOnly,
   isStreaming = false,
+  canKickVoice = false,
+  canMuteVoice = false,
+  canModerateVoiceUser,
+  onKickFromVoice,
+  onToggleVoiceServerMute,
   width,
   isResizing = false,
+  hideServerRail = false,
+  canManageChannels = false,
+  selfMonitor = false,
+  localMicLevel = 0,
+  onToggleSelfMonitor,
   onResizeStart,
   onCollapsePanel,
   onSelectDmHome,
@@ -119,6 +150,7 @@ export function ChannelSidebar({
   onOpenInviteModal,
   onOpenFriendsModal,
   onSelectChannel,
+  onOpenChannelSettings,
   onJoinVoiceChannel,
   onOpenVoiceStage,
   onOpenGoLive,
@@ -131,7 +163,6 @@ export function ChannelSidebar({
   onStartDmWithUser,
   onStartDmByUsername,
   onOpenCreateChannel,
-  onOpenRolesModal,
   onOpenServerSettings,
   onOpenQuickProfile,
   onOpenSettingsModal,
@@ -209,19 +240,42 @@ export function ChannelSidebar({
   const renderChannelRow = (ch: Channel) => {
     const active = ch.id === activeChannelId;
     return (
-      <button
+      <div
         key={ch.id}
-        type="button"
-        onClick={() => onSelectChannel(ch)}
-        className={`group relative w-full px-2.5 py-2 rounded-xl flex items-center gap-2.5 text-sm transition-all duration-150 active:scale-[0.98] text-left ${
+        className={`group relative w-full rounded-xl flex items-center gap-1 transition-all duration-150 ${
           active
             ? 'bg-[#E8A33D]/14 text-[#F8D082] font-semibold'
             : 'text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-100'
         }`}
       >
-        {renderChannelIcon(ch, active)}
-        <span className="truncate flex-1">{ch.name}</span>
-      </button>
+        <button
+          type="button"
+          onClick={() => onSelectChannel(ch)}
+          className="flex-1 min-w-0 px-2.5 py-2 flex items-center gap-2.5 text-sm text-left cursor-pointer"
+        >
+          {renderChannelIcon(ch, active)}
+          <span className="truncate flex-1">{ch.name}</span>
+          {ch.readOnly && (
+            <span title="Salt Okunur">
+              <Lock className="w-3 h-3 text-amber-400/80 shrink-0" />
+            </span>
+          )}
+        </button>
+        {canManageChannels && onOpenChannelSettings && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenChannelSettings(ch);
+            }}
+            aria-label={`${ch.name} kanal ayarları`}
+            title="Kanal Ayarları"
+            className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 mr-1.5 p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10 transition-all shrink-0 cursor-pointer"
+          >
+            <Settings className="w-3.5 h-3.5" />
+          </button>
+        )}
+      </div>
     );
   };
 
@@ -229,85 +283,164 @@ export function ChannelSidebar({
     const isConnectedHere = activeVoiceChannel?.id === ch.id;
     const speakers = voiceParticipantsByChannel[ch.id] ?? [];
     const hasLiveStream = speakers.some((p) => p.isStreaming);
+    const capacityBadge = formatVoiceCapacityBadge(speakers.length, ch.voiceLimit);
+    const roomFull = isVoiceChannelFull(speakers.length, ch.voiceLimit, isConnectedHere);
 
     return (
       <div key={ch.id} className="space-y-1">
-        <button
-          type="button"
-          onClick={() => (hasLiveStream && onWatchStream ? onWatchStream(ch) : onJoinVoiceChannel(ch))}
-          aria-label={`Ses kanalına katıl: ${ch.name}`}
-          className={`group relative w-full px-2.5 py-2 rounded-xl flex items-center gap-2.5 text-sm transition-colors text-left ${
+        <div
+          className={`group relative w-full rounded-xl flex items-center gap-1 transition-colors ${
             isConnectedHere
               ? 'bg-[#2EC486]/15 text-[#7CE5B5] font-semibold'
-              : 'text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-100'
+              : roomFull
+                ? 'text-zinc-500 hover:bg-rose-500/[0.06]'
+                : 'text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-100'
           }`}
         >
-          <AudioLines
-            className={`w-4 h-4 shrink-0 ${
-              isConnectedHere
-                ? 'text-[#2EC486]'
-                : 'text-zinc-500 group-hover:text-[#2EC486]'
-            }`}
-          />
-          <span className="truncate flex-1">{ch.name}</span>
-          {hasLiveStream && (
-            <span className="px-1.5 py-0.5 rounded bg-[#2EC486]/20 border border-[#2EC486]/40 text-[#7CE5B5] text-[10px] font-semibold inline-flex items-center gap-1 shrink-0">
-              <Monitor className="w-3 h-3" />
-              <span>Ekran</span>
-            </span>
+          <button
+            type="button"
+            onClick={() => (hasLiveStream && onWatchStream ? onWatchStream(ch) : onJoinVoiceChannel(ch))}
+            aria-label={`Ses kanalına katıl: ${ch.name}`}
+            title={roomFull ? `Oda dolu (${capacityBadge})` : undefined}
+            className="flex-1 min-w-0 px-2.5 py-2 flex items-center gap-2.5 text-sm text-left cursor-pointer"
+          >
+            <AudioLines
+              className={`w-4 h-4 shrink-0 ${
+                isConnectedHere
+                  ? 'text-[#2EC486]'
+                  : roomFull
+                    ? 'text-rose-400/70'
+                    : 'text-zinc-500 group-hover:text-[#2EC486]'
+              }`}
+            />
+            <span className="truncate flex-1">{ch.name}</span>
+            {hasLiveStream && (
+              <span className="px-1.5 py-0.5 rounded bg-[#2EC486]/20 border border-[#2EC486]/40 text-[#7CE5B5] text-[10px] font-semibold inline-flex items-center gap-1 shrink-0">
+                <Monitor className="w-3 h-3" />
+                <span>Ekran</span>
+              </span>
+            )}
+            {roomFull && (
+              <span className="px-1.5 py-0.5 rounded bg-rose-500/15 border border-rose-500/35 text-rose-300 text-[10px] font-semibold shrink-0">
+                Dolu
+              </span>
+            )}
+            {capacityBadge && (
+              <span
+                className={`text-[11px] font-mono-nums shrink-0 ${
+                  roomFull ? 'text-rose-300 font-semibold' : 'text-zinc-400'
+                }`}
+              >
+                {capacityBadge}
+              </span>
+            )}
+          </button>
+          {canManageChannels && onOpenChannelSettings && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenChannelSettings(ch);
+              }}
+              aria-label={`${ch.name} kanal ayarları`}
+              title="Kanal Ayarları"
+              className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 mr-1.5 p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10 transition-all shrink-0 cursor-pointer"
+            >
+              <Settings className="w-3.5 h-3.5" />
+            </button>
           )}
-          {speakers.length > 0 && (
-            <span className="text-[11px] font-mono-nums text-zinc-400 shrink-0">
-              {speakers.length}
-            </span>
-          )}
-        </button>
+        </div>
 
         {speakers.length > 0 && (
           <div className="pl-4 pr-1 space-y-1">
-            {speakers.map((p) => (
-              <div
-                key={p.userId}
-                className="flex items-center gap-2 px-2 py-1 rounded-lg bg-white/[0.02]"
-              >
+            {speakers.map((p) => {
+              const canMod =
+                p.userId !== currentUser.id && Boolean(canModerateVoiceUser?.(ch.serverId, p.userId));
+              return (
                 <div
-                  className={`rounded-lg transition-shadow ${
-                    p.speaking && !p.muted && !p.deafened ? 'ring-2 ring-[#2EC486]' : ''
-                  }`}
+                  key={p.userId}
+                  className="group/vp flex items-center gap-2 px-2 py-1 rounded-lg bg-white/[0.02] hover:bg-white/[0.04]"
                 >
-                  <Avatar name={p.displayName} avatarUrl={p.avatarUrl} size="xs" />
+                  <div
+                    className={`rounded-lg transition-shadow ${
+                      p.speaking && !p.muted && !p.deafened ? 'ring-2 ring-[#2EC486]' : ''
+                    }`}
+                  >
+                    <Avatar name={p.displayName} avatarUrl={p.avatarUrl} size="xs" />
+                  </div>
+                  <span
+                    className={`text-xs truncate flex-1 ${
+                      p.speaking && !p.muted && !p.deafened
+                        ? 'text-[#7CE5B5] font-medium'
+                        : 'text-zinc-300'
+                    }`}
+                  >
+                    {p.displayName}
+                  </span>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {p.isStreaming && (
+                      <span
+                        title="Ekran paylaşıyor"
+                        className="px-1.5 py-0.5 rounded bg-[#2EC486]/15 border border-[#2EC486]/35 text-[9px] font-semibold text-[#7CE5B5] inline-flex items-center gap-0.5"
+                      >
+                        <Monitor className="w-2.5 h-2.5" />
+                        <span>Ekran</span>
+                      </span>
+                    )}
+                    {(p.muted || p.serverMuted) && (
+                      <span title={p.serverMuted ? 'Yetkili tarafından susturuldu' : 'Mikrofon kapalı'}>
+                        <MicOff
+                          aria-label={p.serverMuted ? 'Yetkili tarafından susturuldu' : 'Mikrofon kapalı'}
+                          className="w-3.5 h-3.5 text-rose-400"
+                        />
+                      </span>
+                    )}
+                    {p.deafened && (
+                      <HeadphoneOff
+                        aria-label="Kulaklık kapalı"
+                        className="w-3.5 h-3.5 text-rose-400"
+                      />
+                    )}
+                    {canMod && canMuteVoice && onToggleVoiceServerMute && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void onToggleVoiceServerMute(ch.serverId, p.userId, !p.serverMuted);
+                        }}
+                        aria-label={
+                          p.serverMuted
+                            ? `${p.displayName} susturmasını kaldır`
+                            : `${p.displayName} üyesini seste sustur`
+                        }
+                        title={p.serverMuted ? 'Susturmayı kaldır' : 'Seste sustur (Mute)'}
+                        className="opacity-0 group-hover/vp:opacity-100 focus-visible:opacity-100 p-1 rounded text-zinc-400 hover:text-amber-300 hover:bg-white/10 transition-all cursor-pointer"
+                      >
+                        {p.serverMuted ? (
+                          <Mic className="w-3 h-3 text-[#7CE5B5]" />
+                        ) : (
+                          <MicOff className="w-3 h-3" />
+                        )}
+                      </button>
+                    )}
+                    {canMod && canKickVoice && onKickFromVoice && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void onKickFromVoice(ch.serverId, p.userId);
+                        }}
+                        aria-label={`${p.displayName} üyesini sesten at`}
+                        title="Sesten At"
+                        className="opacity-0 group-hover/vp:opacity-100 focus-visible:opacity-100 p-1 rounded text-zinc-400 hover:text-rose-300 hover:bg-rose-500/15 transition-all cursor-pointer"
+                      >
+                        <PhoneOff className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
                 </div>
-                <span
-                  className={`text-xs truncate flex-1 ${
-                    p.speaking && !p.muted && !p.deafened
-                      ? 'text-[#7CE5B5] font-medium'
-                      : 'text-zinc-300'
-                  }`}
-                >
-                  {p.displayName}
-                </span>
-                <div className="flex items-center gap-1 shrink-0">
-                  {p.isStreaming && (
-                    <span
-                      title="Ekran paylaşıyor"
-                      className="px-1.5 py-0.5 rounded bg-[#2EC486]/15 border border-[#2EC486]/35 text-[9px] font-semibold text-[#7CE5B5] inline-flex items-center gap-0.5"
-                    >
-                      <Monitor className="w-2.5 h-2.5" />
-                      <span>Ekran</span>
-                    </span>
-                  )}
-                  {p.muted && (
-                    <MicOff aria-label="Mikrofon kapalı" className="w-3.5 h-3.5 text-rose-400" />
-                  )}
-                  {p.deafened && (
-                    <HeadphoneOff
-                      aria-label="Kulaklık kapalı"
-                      className="w-3.5 h-3.5 text-rose-400"
-                    />
-                  )}
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>
@@ -322,24 +455,33 @@ export function ChannelSidebar({
         width ? '' : 'w-[296px]'
       }`}
     >
-      {/* Top horizontal workspace switcher */}
-      <ServerRail
-        servers={servers}
-        activeMode={activeMode}
-        activeServerId={activeServerId}
-        onSelectDmHome={onSelectDmHome}
-        onSelectServer={onSelectServer}
-        onOpenServerModal={onOpenServerModal}
-        onOpenServerSettings={onOpenServerSettings}
-        onCollapsePanel={onCollapsePanel}
-      />
+      {/* Top horizontal workspace switcher (hidden in Discord docked rail mode) */}
+      {!hideServerRail && (
+        <ServerRail
+          servers={servers}
+          activeMode={activeMode}
+          activeServerId={activeServerId}
+          onSelectDmHome={onSelectDmHome}
+          onSelectServer={onSelectServer}
+          onOpenServerModal={onOpenServerModal}
+          onOpenServerSettings={onOpenServerSettings}
+          onCollapsePanel={onCollapsePanel}
+        />
+      )}
 
       {/* Active Workspace Subheader */}
       {activeMode === 'server' && activeServer ? (
         <div className="px-3.5 py-2.5 border-b border-white/[0.07] flex items-center justify-between gap-2 shrink-0 bg-[#13151A]">
-          <h2 className="font-display text-sm font-bold text-white truncate flex-1">
-            {activeServer.name}
-          </h2>
+          <div className="min-w-0 flex-1">
+            <h2 className="font-display text-sm font-bold text-white truncate">
+              {activeServer.name}
+            </h2>
+            <div className="text-[10px] text-zinc-400 truncate">
+              {activeServer.visibility === 'public'
+                ? `Açık Topluluk${activeServer.memberLimit ? ` · ${activeServer.memberLimit}+` : ''}`
+                : 'Özel · Davet Kodlu'}
+            </div>
+          </div>
           <div className="flex items-center gap-1 shrink-0">
             {onOpenServerSettings && (
               <motion.button
@@ -348,24 +490,10 @@ export function ChannelSidebar({
                 whileTap={{ scale: 0.94 }}
                 onClick={() => onOpenServerSettings(activeServer.id)}
                 aria-label="Sunucu ayarları"
-                title="Sunucu Ayarları (veya sunucu simgesine basılı tutun)"
+                title="Sunucu Ayarları ve Roller"
                 className="p-1.5 rounded-lg bg-[#1C2029] hover:bg-[#252A36] border border-white/10 text-zinc-300 hover:text-white transition-colors shrink-0 cursor-pointer"
               >
                 <Settings className="w-3.5 h-3.5" />
-              </motion.button>
-            )}
-            {onOpenRolesModal && (
-              <motion.button
-                type="button"
-                whileHover={{ scale: 1.03 }}
-                whileTap={{ scale: 0.95 }}
-                onClick={onOpenRolesModal}
-                aria-label="Sunucu rolleri"
-                title="Roller ve Yetkiler"
-                className="px-2 py-1 rounded-lg bg-[#1C2029] hover:bg-[#252A36] border border-white/10 text-[11px] font-semibold text-zinc-200 flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Shield className="w-3 h-3 text-[#2EC486]" />
-                <span>Roller</span>
               </motion.button>
             )}
             <motion.button
@@ -763,19 +891,27 @@ export function ChannelSidebar({
               type="button"
               onClick={onToggleVoiceMute}
               aria-pressed={voiceMuted}
-              title={voiceMuted ? 'Mikrofonu Aç' : 'Mikrofonu Kapat'}
+              title={
+                voiceServerMuted
+                  ? 'Yetkili tarafından seste susturuldunuz'
+                  : voiceMuted
+                    ? 'Mikrofonu Aç'
+                    : 'Mikrofonu Kapat'
+              }
               className={`py-1.5 px-2 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors ${
-                voiceMuted
-                  ? 'bg-rose-500/20 text-rose-200 hover:bg-rose-500/30'
-                  : 'bg-[#1B1E26] text-zinc-200 hover:bg-[#242832]'
+                voiceServerMuted
+                  ? 'bg-rose-500/25 text-rose-200 cursor-not-allowed'
+                  : voiceMuted
+                    ? 'bg-rose-500/20 text-rose-200 hover:bg-rose-500/30'
+                    : 'bg-[#1B1E26] text-zinc-200 hover:bg-[#242832]'
               }`}
             >
-              {voiceMuted ? (
+              {voiceMuted || voiceServerMuted ? (
                 <MicOff className="w-3.5 h-3.5 shrink-0" />
               ) : (
                 <Mic className="w-3.5 h-3.5 shrink-0" />
               )}
-              <span>{voiceMuted ? 'Sessiz' : 'Mikrofon'}</span>
+              <span>{voiceServerMuted ? 'Susturuldu' : voiceMuted ? 'Sessiz' : 'Mikrofon'}</span>
             </button>
 
             <button
@@ -797,6 +933,37 @@ export function ChannelSidebar({
               <span>{voiceDeafened ? 'Sağır' : 'Kulaklık'}</span>
             </button>
           </div>
+
+          {onToggleSelfMonitor && (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={onToggleSelfMonitor}
+                  aria-pressed={selfMonitor}
+                  data-testid="sidebar-self-monitor-btn"
+                  title="Kendi sesini kulaklıktan canlı duy"
+                  className={`flex-1 py-1.5 px-2.5 rounded-lg text-[11px] font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer ${
+                    selfMonitor
+                      ? 'bg-[#E8A33D] text-[#0C0D10]'
+                      : 'bg-[#1B1E26] text-zinc-300 hover:bg-[#242832] hover:text-white'
+                  }`}
+                >
+                  <Volume2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>{selfMonitor ? 'Sesimi Duy: Açık' : 'Sesimi Duy'}</span>
+                </button>
+              </div>
+              <div
+                aria-label="Mikrofon seviyesi"
+                className="h-1.5 w-full rounded-full bg-white/[0.06] overflow-hidden"
+              >
+                <div
+                  className="h-full rounded-full bg-[#2EC486] transition-all duration-75"
+                  style={{ width: `${Math.min(100, Math.max(0, localMicLevel))}%` }}
+                />
+              </div>
+            </div>
+          )}
 
           {(onOpenGoLive || onStopStream) && (
             <button
@@ -846,7 +1013,11 @@ export function ChannelSidebar({
               {currentUser.displayName}
             </div>
             <div className="text-[11px] text-zinc-400 truncate">
-              {currentUser.customStatus ? currentUser.customStatus : `@${currentUser.username}`}
+              {currentUser.customStatus
+                ? `${currentUser.statusEmoji ? `${currentUser.statusEmoji} ` : ''}${currentUser.customStatus}`
+                : currentUser.profileTitle
+                  ? currentUser.profileTitle
+                  : `@${currentUser.username}`}
             </div>
           </div>
         </motion.button>

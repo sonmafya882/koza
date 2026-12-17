@@ -1,7 +1,19 @@
 import { useEffect, useState } from 'react';
-import { Check, MessageSquare, Settings, UserCheck, UserPlus, X } from 'lucide-react';
+import {
+  Ban,
+  Check,
+  MessageSquare,
+  Mic,
+  MicOff,
+  PhoneOff,
+  Settings,
+  UserCheck,
+  UserMinus,
+  UserPlus,
+  X,
+} from 'lucide-react';
 import { motion } from 'motion/react';
-import type { FriendRelation, ServerRole, UserProfile } from '../types/chat';
+import type { FriendRelation, ServerRole, UserProfile, VoiceParticipant } from '../types/chat';
 import { useResolvedFileUrl } from '../utils/blobCache';
 import { resolveMemberRoles } from '../utils/chatLogic';
 import { Avatar } from './Avatar';
@@ -11,6 +23,15 @@ interface ProfileCardModalProps {
   serverRoles?: ServerRole[];
   currentUserId: string;
   friends: FriendRelation[];
+  voiceParticipant?: VoiceParticipant | null;
+  canModerate?: boolean;
+  canKickVoice?: boolean;
+  canMuteVoice?: boolean;
+  canBanMembers?: boolean;
+  onKickFromVoice?: (userId: string) => Promise<void> | void;
+  onToggleVoiceServerMute?: (userId: string, nextServerMuted: boolean) => Promise<void> | void;
+  onKickFromServer?: (userId: string) => Promise<void> | void;
+  onRequestBan?: (user: UserProfile) => void;
   onClose: () => void;
   onStartDm: (userId: string) => void;
   onEditOwnProfile: () => void;
@@ -30,6 +51,15 @@ export function ProfileCardModal({
   serverRoles = [],
   currentUserId,
   friends,
+  voiceParticipant = null,
+  canModerate = false,
+  canKickVoice = false,
+  canMuteVoice = false,
+  canBanMembers = false,
+  onKickFromVoice,
+  onToggleVoiceServerMute,
+  onKickFromServer,
+  onRequestBan,
   onClose,
   onStartDm,
   onEditOwnProfile,
@@ -64,7 +94,7 @@ export function ProfileCardModal({
     }
   };
 
-  const bannerColor = profile.bannerColor || '#1F2430';
+  const bannerColor = profile.bannerColor || '#171A21';
   const accentColor = profile.accentColor || '#E8A33D';
 
   const statusText = profile.online
@@ -89,12 +119,10 @@ export function ProfileCardModal({
       >
         {/* Banner */}
         <div
-          className="h-28 relative"
+          className="h-28 relative border-b border-white/[0.06]"
           style={{
             backgroundColor: bannerColor,
-            backgroundImage: resolvedBannerSrc
-              ? `url(${resolvedBannerSrc})`
-              : `linear-gradient(135deg, ${bannerColor} 0%, ${accentColor}38 100%)`,
+            backgroundImage: resolvedBannerSrc ? `url(${resolvedBannerSrc})` : undefined,
             backgroundSize: 'cover',
             backgroundPosition: 'center',
           }}
@@ -132,12 +160,23 @@ export function ProfileCardModal({
           </div>
 
           <div className="space-y-1.5">
-            <h2 className="font-display text-lg font-bold text-white">{profile.displayName}</h2>
+            <div className="flex items-center gap-2 flex-wrap">
+              <h2 className="font-display text-lg font-bold text-white">{profile.displayName}</h2>
+              {profile.profileTitle && (
+                <span
+                  className="px-2 py-0.5 rounded-md bg-[#111319] border border-white/10 text-[11px] font-semibold"
+                  style={{ color: accentColor }}
+                >
+                  {profile.profileTitle}
+                </span>
+              )}
+            </div>
             <p className="text-xs text-zinc-400">@{profile.username}</p>
             {profile.customStatus && (
-              <p className="text-xs font-medium pt-0.5" style={{ color: accentColor }}>
-                “{profile.customStatus}”
-              </p>
+              <div className="mt-1.5 px-3 py-2 rounded-xl bg-[#0E1014] border border-white/[0.07] flex items-center gap-2 text-xs">
+                {profile.statusEmoji && <span className="text-sm shrink-0">{profile.statusEmoji}</span>}
+                <span className="font-medium text-zinc-200">{profile.customStatus}</span>
+              </div>
             )}
           </div>
 
@@ -231,6 +270,85 @@ export function ProfileCardModal({
               </>
             )}
           </div>
+
+          {!isSelf && canModerate && (canKickVoice || canMuteVoice || canBanMembers) && (
+            <div className="mt-3 p-3 rounded-xl bg-[#0E1014] border border-white/[0.08] space-y-2">
+              <div className="text-[11px] font-semibold text-zinc-400">Yetkili İşlemleri</div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {voiceParticipant && canMuteVoice && onToggleVoiceServerMute && (
+                  <button
+                    type="button"
+                    disabled={actionBusy}
+                    onClick={() =>
+                      void handleFriendAction(() =>
+                        onToggleVoiceServerMute(profile.id, !voiceParticipant.serverMuted),
+                      )
+                    }
+                    className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
+                      voiceParticipant.serverMuted
+                        ? 'bg-[#2EC486]/15 hover:bg-[#2EC486]/25 border-[#2EC486]/35 text-[#7CE5B5]'
+                        : 'bg-[#1A1D25] hover:bg-white/10 border-white/10 text-zinc-200'
+                    }`}
+                  >
+                    {voiceParticipant.serverMuted ? (
+                      <Mic className="w-3.5 h-3.5" />
+                    ) : (
+                      <MicOff className="w-3.5 h-3.5 text-amber-300" />
+                    )}
+                    <span>
+                      {voiceParticipant.serverMuted ? 'Seste Susturmayı Kaldır' : 'Seste Sustur'}
+                    </span>
+                  </button>
+                )}
+
+                {voiceParticipant && canKickVoice && onKickFromVoice && (
+                  <button
+                    type="button"
+                    disabled={actionBusy}
+                    onClick={() =>
+                      void handleFriendAction(() => onKickFromVoice(profile.id))
+                    }
+                    className="px-2.5 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-200 text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <PhoneOff className="w-3.5 h-3.5" />
+                    <span>Sesten At</span>
+                  </button>
+                )}
+
+                {canBanMembers && onKickFromServer && (
+                  <button
+                    type="button"
+                    disabled={actionBusy}
+                    onClick={() =>
+                      void handleFriendAction(async () => {
+                        await onKickFromServer(profile.id);
+                        onClose();
+                      })
+                    }
+                    className="px-2.5 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/12 border border-white/10 text-zinc-200 text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <UserMinus className="w-3.5 h-3.5" />
+                    <span>Sunucudan At</span>
+                  </button>
+                )}
+
+                {canBanMembers && onRequestBan && (
+                  <button
+                    type="button"
+                    disabled={actionBusy}
+                    onClick={() => {
+                      onClose();
+                      onRequestBan(profile);
+                    }}
+                    className="px-2.5 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-200 text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Ban className="w-3.5 h-3.5" />
+                    <span>Yasakla</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
 
           {actionError && (
             <div

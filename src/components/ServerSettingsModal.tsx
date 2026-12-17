@@ -1,15 +1,19 @@
 import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   AudioLines,
+  Ban,
   BarChart3,
   Check,
   Copy,
   Film,
+  Globe,
   Hash,
+  Lock,
   Megaphone,
   MessagesSquare,
   MessageSquareText,
   Plus,
+  RotateCcw,
   Settings,
   Share2,
   Shield,
@@ -20,41 +24,70 @@ import {
   X,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import type { ChannelType, ServerSummary, UserProfile } from '../types/chat';
+import type {
+  Channel,
+  ChannelType,
+  RolePermissions,
+  ServerBan,
+  ServerSummary,
+  ServerVisibility,
+  UserProfile,
+} from '../types/chat';
 import {
   canDeleteServer,
   DEFAULT_PROTECTED_SERVER_ID,
   isAdminEmail,
+  isPublicCommunityThresholdMet,
   makeServerInitials,
   matchesServerDeleteConfirmation,
+  normalizeServerVisibility,
+  PUBLIC_DIRECTORY_MIN_MEMBERS,
+  sanitizeServerMemberLimit,
+  SERVER_MEMBER_LIMIT_PRESETS,
 } from '../utils/chatLogic';
 import { deleteServerInFirestore, updateServerInFirestore } from '../utils/firebaseData';
 import { uploadProfileImageDataUrl } from '../utils/uploader';
+import { Avatar } from './Avatar';
 import { ServerRolesPanel } from './ServerRolesModal';
 
-export type ServerSettingsTab = 'overview' | 'roles' | 'channels' | 'invites';
+export type ServerSettingsTab = 'overview' | 'roles' | 'channels' | 'bans' | 'invites';
 
 interface ServerSettingsModalProps {
   open: boolean;
   server: ServerSummary | null;
   members: UserProfile[];
   currentUser: UserProfile;
+  actorPermissions?: RolePermissions;
+  bannedMembers?: ServerBan[];
+  voiceParticipantIds?: Set<string>;
   initialTab?: ServerSettingsTab;
   onClose: () => void;
   onServerUpdated?: (
     serverId: string,
-    patch: { name: string; iconText: string; iconColor: string; avatarUrl: string | null },
+    patch: {
+      name: string;
+      iconText: string;
+      iconColor: string;
+      avatarUrl: string | null;
+      visibility?: ServerVisibility;
+      memberLimit?: number | null;
+    },
   ) => void;
   onServerDeleted?: (serverId: string) => void;
   onOpenCreateChannel?: (defaultType?: ChannelType) => void;
+  onOpenChannelSettings?: (channel: Channel) => void;
   onSendInviteToCurrentChat?: (inviteCode: string) => Promise<void>;
+  onKickFromVoice?: (targetUserId: string) => Promise<void> | void;
+  onKickFromServer?: (targetUserId: string) => Promise<void> | void;
+  onRequestBan?: (targetUser: UserProfile) => void;
+  onUnbanMember?: (targetUserId: string) => Promise<void> | void;
+  onCleanupDemoMembers?: () => Promise<{ removedMembers: number; removedMessages: number }>;
 }
 
 const SERVER_COLOR_SWATCHES = [
   '#E8A33D',
   '#2EC486',
   '#38BDF8',
-  '#5B6BFF',
   '#A78BFA',
   '#F43F5E',
   '#FB923C',
@@ -75,17 +108,28 @@ export function ServerSettingsModal({
   server,
   members,
   currentUser,
+  actorPermissions,
+  bannedMembers = [],
+  voiceParticipantIds,
   initialTab = 'overview',
   onClose,
   onServerUpdated,
   onServerDeleted,
   onOpenCreateChannel,
+  onOpenChannelSettings,
   onSendInviteToCurrentChat,
+  onKickFromVoice,
+  onKickFromServer,
+  onRequestBan,
+  onUnbanMember,
+  onCleanupDemoMembers,
 }: ServerSettingsModalProps) {
   const [activeTab, setActiveTab] = useState<ServerSettingsTab>(initialTab);
   const [name, setName] = useState('');
   const [iconColor, setIconColor] = useState('#E8A33D');
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
+  const [visibility, setVisibility] = useState<ServerVisibility>('private');
+  const [memberLimit, setMemberLimit] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [copiedKey, setCopiedKey] = useState<'code' | 'link' | null>(null);
@@ -93,6 +137,7 @@ export function ServerSettingsModal({
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [deleteConfirmName, setDeleteConfirmName] = useState('');
   const [deleting, setDeleting] = useState(false);
+  const [unbanningUid, setUnbanningUid] = useState<string | null>(null);
 
   useEffect(() => {
     if (open && server) {
@@ -100,20 +145,35 @@ export function ServerSettingsModal({
       setName(server.name);
       setIconColor(server.iconColor || '#E8A33D');
       setAvatarUrl(server.avatarUrl || null);
+      setVisibility(normalizeServerVisibility(server.visibility));
+      setMemberLimit(sanitizeServerMemberLimit(server.memberLimit));
       setFeedback(null);
       setCopiedKey(null);
       setConfirmDeleteOpen(false);
       setDeleteConfirmName('');
       setDeleting(false);
+      setUnbanningUid(null);
     }
   }, [open, server?.id, initialTab]);
 
   if (!open || !server) return null;
 
-  const canManageServer =
+  const isRootOwnerOrAdmin =
     server.ownerId === currentUser.id ||
     (server.id === DEFAULT_PROTECTED_SERVER_ID &&
       isAdminEmail(currentUser.email, Boolean(currentUser.emailVerified)));
+  const canManageServer =
+    isRootOwnerOrAdmin ||
+    Boolean(actorPermissions?.administrator) ||
+    Boolean(actorPermissions?.manageServer);
+  const canManageChannels =
+    isRootOwnerOrAdmin ||
+    Boolean(actorPermissions?.administrator) ||
+    Boolean(actorPermissions?.manageChannels);
+  const canBanMembers =
+    isRootOwnerOrAdmin ||
+    Boolean(actorPermissions?.administrator) ||
+    Boolean(actorPermissions?.banMembers);
   const allowDeleteServer = canDeleteServer(server, currentUser.id);
   const deleteMatchesName = matchesServerDeleteConfirmation(deleteConfirmName, server.name);
 
@@ -143,6 +203,8 @@ export function ServerSettingsModal({
         name: name.trim(),
         iconColor,
         avatarUrl,
+        visibility,
+        memberLimit,
       });
       onServerUpdated?.(server.id, updated);
       setFeedback({ type: 'ok', text: 'Sunucu ayarları başarıyla kaydedildi.' });
@@ -193,6 +255,7 @@ export function ServerSettingsModal({
     { id: 'overview', label: 'Genel Bakış', icon: Settings },
     { id: 'roles', label: 'Roller & Yetkiler', icon: Shield },
     { id: 'channels', label: 'Kanallar', icon: Hash },
+    ...(canBanMembers ? [{ id: 'bans' as const, label: `Yasaklılar (${bannedMembers.length})`, icon: Ban }] : []),
     { id: 'invites', label: 'Davetler', icon: Share2 },
   ];
 
@@ -302,8 +365,9 @@ export function ServerSettingsModal({
                 </h3>
                 <p className="text-xs text-zinc-400 mt-0.5">
                   {activeTab === 'overview' && 'Sunucu adını, simgesini ve renk kimliğini düzenleyin.'}
-                  {activeTab === 'roles' && 'Özel roller tanımlayın ve üyelere yetki renkleri atayın.'}
+                  {activeTab === 'roles' && 'Kurucu, Admin, Yönetici rolleri ve sesten atma / susturma / yasaklama yetkilerini ayarlayın.'}
                   {activeTab === 'channels' && 'Sunucudaki metin, medya, duyuru ve ses kanallarını yönetin.'}
+                  {activeTab === 'bans' && 'Sunucudan yasaklanmış üyeleri görüntüleyin ve isterseniz yasağını kaldırın.'}
                   {activeTab === 'invites' && 'Topluluğunuza yeni üyeler çağırmak için davet paylaşın.'}
                 </p>
               </div>
@@ -440,6 +504,113 @@ export function ServerSettingsModal({
                       </div>
                     </div>
 
+                    {/* Server Visibility & 250+ Community Threshold */}
+                    <div className="p-4 rounded-2xl bg-[#0E1014] border border-white/10 space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-white">
+                          Erişim, Gizlilik ve Üye Limiti
+                        </span>
+                        <span
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold ${
+                            visibility === 'public'
+                              ? 'bg-[#2EC486]/15 text-[#7CE5B5] border border-[#2EC486]/35'
+                              : 'bg-white/[0.06] text-zinc-300 border border-white/10'
+                          }`}
+                        >
+                          {visibility === 'public' ? (
+                            <Globe className="w-3 h-3" />
+                          ) : (
+                            <Lock className="w-3 h-3" />
+                          )}
+                          <span>
+                            {visibility === 'public' ? 'Açık Topluluk (250+)' : 'Özel · Davet Koduyla'}
+                          </span>
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          disabled={!canManageServer}
+                          onClick={() => setVisibility('private')}
+                          className={`p-2.5 rounded-xl border text-left transition-colors disabled:opacity-60 cursor-pointer ${
+                            visibility === 'private'
+                              ? 'bg-[#E8A33D]/14 border-[#E8A33D] text-white'
+                              : 'bg-[#15171C] border-white/10 text-zinc-300'
+                          }`}
+                        >
+                          <div className="flex items-center gap-1.5 text-xs font-bold">
+                            <Lock className="w-3.5 h-3.5 text-[#E8A33D]" />
+                            <span>Özel (Davet Koduyla)</span>
+                          </div>
+                          <p className="text-[10px] text-zinc-400 mt-1">
+                            Sadece davet bağlantısı veya kodu olan kullanıcılar girebilir.
+                          </p>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!canManageServer}
+                          onClick={() => {
+                            setVisibility('public');
+                            if (!isPublicCommunityThresholdMet(memberLimit, members.length)) {
+                              setMemberLimit(PUBLIC_DIRECTORY_MIN_MEMBERS);
+                            }
+                          }}
+                          className={`p-2.5 rounded-xl border text-left transition-colors disabled:opacity-60 cursor-pointer ${
+                            visibility === 'public'
+                              ? 'bg-[#2EC486]/14 border-[#2EC486] text-white'
+                              : 'bg-[#15171C] border-white/10 text-zinc-300'
+                          }`}
+                        >
+                          <div className="flex items-center gap-1.5 text-xs font-bold">
+                            <Globe className="w-3.5 h-3.5 text-[#2EC486]" />
+                            <span>Normal / Açık (250+ Kişi)</span>
+                          </div>
+                          <p className="text-[10px] text-zinc-400 mt-1">
+                            250+ kişilik açık topluluk ve büyük turnuva modu.
+                          </p>
+                        </button>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between text-[11px] text-zinc-300">
+                          <span>Maksimum Üye Kapasitesi</span>
+                          <span className="font-mono-nums text-[#F8D082] font-semibold">
+                            {memberLimit ? `${memberLimit} kişi` : 'Sınırsız'}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {SERVER_MEMBER_LIMIT_PRESETS.map((preset) => (
+                            <button
+                              key={preset}
+                              type="button"
+                              disabled={!canManageServer}
+                              onClick={() => setMemberLimit(preset)}
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-mono-nums font-semibold disabled:opacity-50 cursor-pointer ${
+                                memberLimit === preset
+                                  ? 'bg-[#E8A33D] text-[#0C0D10]'
+                                  : 'bg-[#15171C] border border-white/10 text-zinc-300'
+                              }`}
+                            >
+                              {preset}
+                            </button>
+                          ))}
+                          <button
+                            type="button"
+                            disabled={!canManageServer}
+                            onClick={() => setMemberLimit(null)}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold disabled:opacity-50 cursor-pointer ${
+                              memberLimit === null
+                                ? 'bg-[#2EC486] text-[#08120E]'
+                                : 'bg-[#15171C] border border-white/10 text-zinc-300'
+                            }`}
+                          >
+                            Sınırsız
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
                     {canManageServer && (
                       <div className="pt-2 flex items-center justify-end gap-2">
                         <button
@@ -554,8 +725,64 @@ export function ServerSettingsModal({
                   server={server}
                   members={members}
                   currentUser={currentUser}
+                  actorPermissions={actorPermissions}
+                  voiceParticipantIds={voiceParticipantIds}
+                  onKickFromVoice={onKickFromVoice}
+                  onKickFromServer={onKickFromServer}
+                  onRequestBan={onRequestBan}
+                  onCleanupDemoMembers={onCleanupDemoMembers}
                   resetKey={open}
                 />
+              )}
+
+              {activeTab === 'bans' && canBanMembers && (
+                <div className="space-y-3 max-w-2xl">
+                  {bannedMembers.length === 0 ? (
+                    <div className="py-12 text-center rounded-2xl bg-[#0E1014] border border-white/[0.07] text-xs text-zinc-400">
+                      Bu sunucuda yasaklı üye bulunmuyor.
+                    </div>
+                  ) : (
+                    bannedMembers.map((ban) => (
+                      <div
+                        key={ban.uid}
+                        className="p-3.5 rounded-xl bg-[#0E1014] border border-white/[0.08] flex flex-wrap items-center justify-between gap-3"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <Avatar name={ban.displayName} avatarUrl={ban.avatarUrl} size="sm" />
+                          <div className="min-w-0">
+                            <div className="text-xs font-bold text-white truncate">
+                              {ban.displayName}{' '}
+                              <span className="font-normal text-zinc-400">@{ban.username}</span>
+                            </div>
+                            <div className="text-[11px] text-zinc-400 truncate mt-0.5">
+                              {ban.reason ? `Sebep: ${ban.reason}` : 'Sebep belirtilmedi'} · Yasaklayan:{' '}
+                              {ban.bannedByName}
+                            </div>
+                          </div>
+                        </div>
+
+                        {onUnbanMember && (
+                          <button
+                            type="button"
+                            disabled={unbanningUid === ban.uid}
+                            onClick={async () => {
+                              setUnbanningUid(ban.uid);
+                              try {
+                                await onUnbanMember(ban.uid);
+                              } finally {
+                                setUnbanningUid(null);
+                              }
+                            }}
+                            className="px-3 py-1.5 rounded-xl bg-[#2EC486]/15 hover:bg-[#2EC486]/25 border border-[#2EC486]/35 text-[#7CE5B5] text-xs font-semibold flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-50"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            <span>{unbanningUid === ban.uid ? 'Kaldırılıyor...' : 'Yasağı Kaldır'}</span>
+                          </button>
+                        )}
+                      </div>
+                    ))
+                  )}
+                </div>
               )}
 
               {activeTab === 'channels' && (
@@ -590,27 +817,49 @@ export function ServerSettingsModal({
                             {renderChannelTypeIcon(ch.type)}
                           </div>
                           <div className="min-w-0">
-                            <div className="text-sm font-semibold text-white truncate">
-                              {ch.name}
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="text-sm font-semibold text-white truncate">
+                                {ch.name}
+                              </span>
+                              {ch.readOnly && (
+                                <Lock className="w-3 h-3 text-amber-400 shrink-0" />
+                              )}
                             </div>
                             <div className="text-xs text-zinc-400 truncate">
-                              {ch.topic || 'Konu açıklması eklenmemiş.'}
+                              {ch.topic || 'Konu açıklaması eklenmemiş.'}
                             </div>
                           </div>
                         </div>
-                        <span className="text-[11px] font-medium text-zinc-400 uppercase tracking-wide shrink-0">
-                          {ch.type === 'voice'
-                            ? 'Ses'
-                            : ch.type === 'media'
-                              ? 'Medya'
-                              : ch.type === 'announcement'
-                                ? 'Duyuru'
-                                : ch.type === 'poll'
-                                  ? 'Anket'
-                                  : ch.type === 'forum'
-                                    ? 'Forum'
-                                    : 'Metin'}
-                        </span>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span className="text-[11px] font-medium text-zinc-400 uppercase tracking-wide">
+                            {ch.type === 'voice'
+                              ? ch.voiceLimit
+                                ? `Ses · ${ch.voiceLimit} kişi`
+                                : 'Ses · Sınırsız'
+                              : ch.type === 'media'
+                                ? 'Medya'
+                                : ch.type === 'announcement'
+                                  ? 'Duyuru'
+                                  : ch.type === 'poll'
+                                    ? 'Anket'
+                                    : ch.type === 'forum'
+                                      ? 'Forum'
+                                      : 'Normal'}
+                          </span>
+                          {canManageChannels && onOpenChannelSettings && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onClose();
+                                onOpenChannelSettings(ch);
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-[#1A1D25] hover:bg-[#252A36] border border-white/10 text-[11px] font-semibold text-zinc-200 flex items-center gap-1 cursor-pointer"
+                            >
+                              <Settings className="w-3 h-3" />
+                              <span>Ayarlar</span>
+                            </button>
+                          )}
+                        </div>
                       </div>
                     ))}
                   </div>

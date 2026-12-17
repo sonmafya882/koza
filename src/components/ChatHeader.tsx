@@ -2,13 +2,13 @@ import {
   AudioLines,
   BarChart3,
   Film,
-  LayoutGrid,
+  Lock,
   Megaphone,
-  MessageSquare,
   MessagesSquare,
   MessageSquareText,
   PanelLeft,
   Search,
+  Settings,
   Users,
   X,
 } from 'lucide-react';
@@ -22,15 +22,16 @@ interface ChatHeaderProps {
   dmSubView?: 'friends' | 'thread';
   channel: Channel | null;
   dmThread: DmThread | null;
-  viewMode: 'chat' | 'media';
-  onChangeViewMode: (mode: 'chat' | 'media') => void;
   searchQuery: string;
   onChangeSearchQuery: (q: string) => void;
   showMemberSidebar: boolean;
   onToggleMemberSidebar: () => void;
+  hideMemberToggle?: boolean;
   leftPanelOpen: boolean;
   onToggleLeftPanel: () => void;
-  mediaCount: number;
+  discordDockedDesktop?: boolean;
+  canManageChannels?: boolean;
+  onOpenChannelSettings?: () => void;
   activeVoiceChannel?: ActiveVoiceChannelInfo | null;
   voiceStageOpen?: boolean;
   onOpenVoiceStage?: () => void;
@@ -49,25 +50,20 @@ export function ChatHeader({
   dmSubView = 'thread',
   channel,
   dmThread,
-  viewMode,
-  onChangeViewMode,
   searchQuery,
   onChangeSearchQuery,
   showMemberSidebar,
   onToggleMemberSidebar,
+  hideMemberToggle = false,
   leftPanelOpen,
   onToggleLeftPanel,
-  mediaCount,
+  discordDockedDesktop = false,
+  canManageChannels = false,
+  onOpenChannelSettings,
   activeVoiceChannel,
   voiceStageOpen = false,
   onOpenVoiceStage,
 }: ChatHeaderProps) {
-  const showServerMediaToggle =
-    activeMode === 'server' &&
-    !voiceStageOpen &&
-    Boolean(channel) &&
-    (channel?.type === 'text' || channel?.type === 'media' || channel?.type === 'announcement');
-
   const showSearchInput =
     !voiceStageOpen &&
     ((activeMode === 'server' &&
@@ -85,7 +81,9 @@ export function ChatHeader({
             aria-label="Sunucu ve kanal panelini aç"
             aria-expanded={false}
             title="Sunucu ve kanalları aç (Ctrl+B)"
-            className="p-2 -ml-2 rounded-xl transition-all active:scale-90 shrink-0 text-zinc-300 hover:text-white hover:bg-white/10"
+            className={`p-2 -ml-2 rounded-xl transition-all active:scale-90 shrink-0 text-zinc-300 hover:text-white hover:bg-white/10 ${
+              discordDockedDesktop ? 'md:hidden' : ''
+            }`}
           >
             <PanelLeft className="w-4 h-4 sm:w-5 sm:h-5" />
           </button>
@@ -99,6 +97,15 @@ export function ChatHeader({
             <h1 className="font-display text-sm sm:text-base font-bold text-white truncate max-w-[160px] sm:max-w-[220px] shrink-0">
               {channel.name}
             </h1>
+            {channel.readOnly && channel.type !== 'voice' && (
+              <span
+                title="Bu kanal salt okunur olarak kilitli"
+                className="px-2 py-0.5 rounded-md bg-amber-500/12 border border-amber-500/30 text-[11px] font-medium text-amber-300 inline-flex items-center gap-1 shrink-0"
+              >
+                <Lock className="w-3 h-3" />
+                <span className="hidden sm:inline">Salt Okunur</span>
+              </span>
+            )}
             {channel.topic && (
               <>
                 <span className="hidden xl:inline text-zinc-600 shrink-0" aria-hidden="true">
@@ -156,54 +163,6 @@ export function ChatHeader({
           </button>
         )}
 
-        {/* View mode toggle: ONLY in server text/media/announcement channels (never in DM) */}
-        {showServerMediaToggle && (
-          <div
-            role="tablist"
-            aria-label="Görünüm modu"
-            className="flex items-center gap-1 p-1 bg-[#0C0D10] rounded-xl border border-white/[0.08]"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={viewMode === 'chat'}
-              onClick={() => onChangeViewMode('chat')}
-              className={`px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all active:scale-95 whitespace-nowrap shrink-0 ${
-                viewMode === 'chat'
-                  ? 'bg-[#E8A33D] text-[#0C0D10]'
-                  : 'text-zinc-400 hover:text-zinc-100'
-              }`}
-            >
-              <MessageSquare className="w-3.5 h-3.5" />
-              <span>Sohbet</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={viewMode === 'media'}
-              onClick={() => onChangeViewMode('media')}
-              className={`px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all active:scale-95 whitespace-nowrap shrink-0 ${
-                viewMode === 'media'
-                  ? 'bg-[#E8A33D] text-[#0C0D10]'
-                  : 'text-zinc-400 hover:text-zinc-100'
-              }`}
-            >
-              <LayoutGrid className="w-3.5 h-3.5" />
-              <span className="sm:hidden">Medya</span>
-              <span className="hidden sm:inline">Medya Akışı</span>
-              {mediaCount > 0 && (
-                <span
-                  className={`font-mono-nums text-[11px] ${
-                    viewMode === 'media' ? 'text-[#0C0D10]/80' : 'text-zinc-400'
-                  }`}
-                >
-                  ({mediaCount})
-                </span>
-              )}
-            </button>
-          </div>
-        )}
-
         {/* Search input */}
         {showSearchInput && (
           <div className="hidden lg:flex items-center relative">
@@ -229,30 +188,50 @@ export function ChatHeader({
           </div>
         )}
 
+        {/* Channel Settings button for authorized server managers */}
+        {activeMode === 'server' &&
+          channel &&
+          !voiceStageOpen &&
+          canManageChannels &&
+          onOpenChannelSettings && (
+            <button
+              type="button"
+              onClick={onOpenChannelSettings}
+              aria-label="Kanal ayarları"
+              title="Kanal Ayarları"
+              data-testid="header-channel-settings-btn"
+              className="p-2 rounded-xl text-zinc-400 hover:text-white hover:bg-white/[0.07] transition-all active:scale-90 shrink-0 cursor-pointer"
+            >
+              <Settings className="w-4 h-4" />
+            </button>
+          )}
+
         {/* Install PWA */}
         <PWAInstallButton />
 
-        {/* Toggle member sidebar */}
-        {(activeMode === 'server' || dmSubView === 'thread') && !voiceStageOpen && (
-          <button
-            type="button"
-            onClick={onToggleMemberSidebar}
-            aria-label={
-              activeMode === 'server'
-                ? 'Sunucu üyelerini aç veya kapat'
-                : 'Sohbet bilgilerini aç veya kapat'
-            }
-            aria-pressed={showMemberSidebar}
-            title={activeMode === 'server' ? 'Sunucu Üyeleri' : 'Sohbet Bilgileri'}
-            className={`p-2 rounded-xl transition-all active:scale-90 whitespace-nowrap shrink-0 ${
-              showMemberSidebar
-                ? 'bg-[#21242D] text-[#F5C56B]'
-                : 'text-zinc-400 hover:text-white hover:bg-white/[0.07]'
-            }`}
-          >
-            <Users className="w-4 h-4" />
-          </button>
-        )}
+        {/* Toggle member sidebar (hidden in Kora Topluluk) */}
+        {!hideMemberToggle &&
+          (activeMode === 'server' || dmSubView === 'thread') &&
+          !voiceStageOpen && (
+            <button
+              type="button"
+              onClick={onToggleMemberSidebar}
+              aria-label={
+                activeMode === 'server'
+                  ? 'Sunucu üyelerini aç veya kapat'
+                  : 'Sohbet bilgilerini aç veya kapat'
+              }
+              aria-pressed={showMemberSidebar}
+              title={activeMode === 'server' ? 'Sunucu Üyeleri' : 'Sohbet Bilgileri'}
+              className={`p-2 rounded-xl transition-all active:scale-90 whitespace-nowrap shrink-0 ${
+                showMemberSidebar
+                  ? 'bg-[#21242D] text-[#F5C56B]'
+                  : 'text-zinc-400 hover:text-white hover:bg-white/[0.07]'
+              }`}
+            >
+              <Users className="w-4 h-4" />
+            </button>
+          )}
       </div>
     </header>
   );

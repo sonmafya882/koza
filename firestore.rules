@@ -40,6 +40,23 @@ service cloud.firestore {
       );
     }
 
+    function hasServerPermission(serverId, perm) {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/servers/$(serverId)/members/$(request.auth.uid))
+        && ('permissions' in get(/databases/$(database)/documents/servers/$(serverId)/members/$(request.auth.uid)).data)
+        && get(/databases/$(database)/documents/servers/$(serverId)/members/$(request.auth.uid)).data.permissions is map
+        && (
+          (
+            ('administrator' in get(/databases/$(database)/documents/servers/$(serverId)/members/$(request.auth.uid)).data.permissions)
+            && get(/databases/$(database)/documents/servers/$(serverId)/members/$(request.auth.uid)).data.permissions.administrator == true
+          )
+          || (
+            (perm in get(/databases/$(database)/documents/servers/$(serverId)/members/$(request.auth.uid)).data.permissions)
+            && get(/databases/$(database)/documents/servers/$(serverId)/members/$(request.auth.uid)).data.permissions[perm] == true
+          )
+        );
+    }
+
     function isValidEmailKey(emailKey) {
       return emailKey is string
         && emailKey.size() >= 3
@@ -163,6 +180,8 @@ service cloud.firestore {
           'bannerColor',
           'bannerUrl',
           'customStatus',
+          'statusEmoji',
+          'profileTitle',
           'presenceStatus',
           'accentColor',
           'online',
@@ -186,6 +205,8 @@ service cloud.firestore {
         && (data.bannerUrl == null || (data.bannerUrl is string && data.bannerUrl.size() <= 200000))
         && data.customStatus is string
         && data.customStatus.size() <= 80
+        && (!('statusEmoji' in data) || (data.statusEmoji is string && data.statusEmoji.size() <= 16))
+        && (!('profileTitle' in data) || (data.profileTitle is string && data.profileTitle.size() <= 40))
         && data.presenceStatus is string
         && data.presenceStatus.size() >= 3
         && data.presenceStatus.size() <= 16
@@ -255,6 +276,8 @@ service cloud.firestore {
           'avatarUrl',
           'inviteCode',
           'ownerId',
+          'visibility',
+          'memberLimit',
           'createdAt',
           'updatedAt'
         ])
@@ -271,8 +294,45 @@ service cloud.firestore {
         && data.inviteCode.size() >= 4
         && data.inviteCode.size() <= 32
         && isValidId(data.ownerId)
+        && (!('visibility' in data) || (data.visibility is string && data.visibility.size() >= 6 && data.visibility.size() <= 7 && data.visibility in ['private', 'public']))
+        && (!('memberLimit' in data) || data.memberLimit == null || (data.memberLimit is number && data.memberLimit >= 2 && data.memberLimit <= 5000))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidRolePermissionsMap(perms) {
+      return perms is map
+        && perms.keys().hasAll([
+          'administrator',
+          'manageServer',
+          'manageRoles',
+          'manageChannels',
+          'kickVoice',
+          'muteVoice',
+          'banMembers',
+          'manageMessages',
+          'createInvites'
+        ])
+        && perms.keys().hasOnly([
+          'administrator',
+          'manageServer',
+          'manageRoles',
+          'manageChannels',
+          'kickVoice',
+          'muteVoice',
+          'banMembers',
+          'manageMessages',
+          'createInvites'
+        ])
+        && perms.administrator is bool
+        && perms.manageServer is bool
+        && perms.manageRoles is bool
+        && perms.manageChannels is bool
+        && perms.kickVoice is bool
+        && perms.muteVoice is bool
+        && perms.banMembers is bool
+        && perms.manageMessages is bool
+        && perms.createInvites is bool;
     }
 
     function isValidServerMember(data, memberId) {
@@ -298,6 +358,7 @@ service cloud.firestore {
           'online',
           'role',
           'roleIds',
+          'permissions',
           'joinedAt',
           'updatedAt'
         ])
@@ -324,6 +385,7 @@ service cloud.firestore {
           && data.roleIds.size() <= 15
           && (data.roleIds.size() == 0 || (data.roleIds[0] is string && data.roleIds[0].size() <= 128))
         ))
+        && (!('permissions' in data) || isValidRolePermissionsMap(data.permissions))
         && data.joinedAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -346,6 +408,7 @@ service cloud.firestore {
           'color',
           'position',
           'hoist',
+          'permissions',
           'createdAt',
           'updatedAt'
         ])
@@ -359,13 +422,53 @@ service cloud.firestore {
         && data.position >= 0
         && data.position <= 1000
         && data.hoist is bool
+        && (!('permissions' in data) || isValidRolePermissionsMap(data.permissions))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
+    function isValidServerBanDoc(data, bannedUserId) {
+      return data.keys().hasAll([
+          'uid',
+          'username',
+          'displayName',
+          'avatarUrl',
+          'reason',
+          'bannedBy',
+          'bannedByName',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'username',
+          'displayName',
+          'avatarUrl',
+          'reason',
+          'bannedBy',
+          'bannedByName',
+          'createdAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == bannedUserId
+        && data.username is string
+        && data.username.size() >= 1
+        && data.username.size() <= 32
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 40
+        && (data.avatarUrl == null || (data.avatarUrl is string && data.avatarUrl.size() <= 150000))
+        && data.reason is string
+        && data.reason.size() <= 200
+        && isValidId(data.bannedBy)
+        && data.bannedByName is string
+        && data.bannedByName.size() >= 1
+        && data.bannedByName.size() <= 40
+        && data.createdAt is timestamp;
+    }
+
     function isValidChannelDoc(data, serverId, channelId) {
       return data.keys().hasAll(['id', 'serverId', 'name', 'topic', 'type', 'position', 'createdAt'])
-        && data.keys().hasOnly(['id', 'serverId', 'name', 'topic', 'type', 'position', 'createdAt'])
+        && data.keys().hasOnly(['id', 'serverId', 'name', 'topic', 'type', 'readOnly', 'voiceLimit', 'position', 'createdAt', 'updatedAt'])
         && data.id == channelId
         && data.serverId == serverId
         && data.name is string
@@ -377,10 +480,13 @@ service cloud.firestore {
         && data.type.size() >= 4
         && data.type.size() <= 16
         && data.type in ['text', 'media', 'voice', 'announcement', 'poll', 'forum']
+        && (!('readOnly' in data) || data.readOnly is bool)
+        && (!('voiceLimit' in data) || data.voiceLimit == null || (data.voiceLimit is number && data.voiceLimit >= 1 && data.voiceLimit <= 500))
         && data.position is number
         && data.position >= 0
         && data.position <= 500
-        && data.createdAt is timestamp;
+        && data.createdAt is timestamp
+        && (!('updatedAt' in data) || data.updatedAt is timestamp);
     }
 
     function isValidMessageDoc(data, messageId) {
@@ -599,6 +705,8 @@ service cloud.firestore {
           'serverId',
           'muted',
           'deafened',
+          'serverMuted',
+          'mutedBy',
           'speaking',
           'isStreaming',
           'streamTitle',
@@ -619,6 +727,8 @@ service cloud.firestore {
         && data.serverId == serverId
         && data.muted is bool
         && data.deafened is bool
+        && (!('serverMuted' in data) || data.serverMuted is bool)
+        && (!('mutedBy' in data) || data.mutedBy == null || isValidId(data.mutedBy))
         && data.speaking is bool
         && (!('isStreaming' in data) || data.isStreaming is bool)
         && (!('streamTitle' in data) || (data.streamTitle is string && data.streamTitle.size() <= 80))
@@ -891,6 +1001,8 @@ service cloud.firestore {
           'bannerColor',
           'bannerUrl',
           'customStatus',
+          'statusEmoji',
+          'profileTitle',
           'presenceStatus',
           'accentColor',
           'online',
@@ -977,13 +1089,17 @@ service cloud.firestore {
       allow update: if isValidId(serverId)
         && isApprovedUser()
         && isValidServerDoc(incoming(), serverId)
-        && (existing().ownerId == request.auth.uid || (serverId == 'srv_kora_topluluk' && isAdmin()))
+        && (
+          existing().ownerId == request.auth.uid
+          || (serverId == 'srv_kora_topluluk' && isAdmin())
+          || hasServerPermission(serverId, 'manageServer')
+        )
         && incoming().ownerId == existing().ownerId
         && incoming().id == existing().id
         && incoming().inviteCode == existing().inviteCode
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'iconText', 'iconColor', 'avatarUrl', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'iconText', 'iconColor', 'avatarUrl', 'visibility', 'memberLimit', 'updatedAt']);
 
       allow delete: if isValidId(serverId)
         && isApprovedUser()
@@ -1001,7 +1117,10 @@ service cloud.firestore {
           && isValidId(memberId)
           && isApprovedUser()
           && memberId == request.auth.uid
+          && !exists(/databases/$(database)/documents/servers/$(serverId)/bans/$(memberId))
           && isValidServerMember(incoming(), memberId)
+          && !('permissions' in incoming())
+          && (!('roleIds' in incoming()) || incoming().roleIds.size() == 0)
           && incoming().joinedAt == request.time
           && incoming().updatedAt == request.time
           && existsAfter(/databases/$(database)/documents/servers/$(serverId));
@@ -1018,6 +1137,7 @@ service cloud.firestore {
             (
               memberId == request.auth.uid
               && (!('roleIds' in existing()) ? !('roleIds' in incoming()) : incoming().roleIds == existing().roleIds)
+              && (!('permissions' in existing()) ? !('permissions' in incoming()) : incoming().permissions == existing().permissions)
               && incoming().diff(existing()).affectedKeys().hasOnly([
                 'username',
                 'displayName',
@@ -1029,15 +1149,35 @@ service cloud.firestore {
               ])
             )
             || (
-              isServerOwnerOrAdmin(serverId)
-              && incoming().diff(existing()).affectedKeys().hasOnly(['roleIds', 'updatedAt'])
+              (
+                isServerOwnerOrAdmin(serverId)
+                || hasServerPermission(serverId, 'administrator')
+                || (
+                  hasServerPermission(serverId, 'manageRoles')
+                  && memberId != get(/databases/$(database)/documents/servers/$(serverId)).data.ownerId
+                  && (!('permissions' in incoming()) || (
+                    incoming().permissions.administrator == false
+                    && incoming().permissions.manageRoles == false
+                  ))
+                )
+              )
+              && incoming().diff(existing()).affectedKeys().hasOnly(['roleIds', 'permissions', 'updatedAt'])
             )
           );
 
         allow delete: if isValidId(serverId)
           && isValidId(memberId)
           && isApprovedUser()
-          && (memberId == request.auth.uid || isServerOwnerOrAdmin(serverId));
+          && (
+            memberId == request.auth.uid
+            || (
+              memberId != get(/databases/$(database)/documents/servers/$(serverId)).data.ownerId
+              && (
+                isServerOwnerOrAdmin(serverId)
+                || hasServerPermission(serverId, 'banMembers')
+              )
+            )
+          );
       }
 
       match /roles/{roleId} {
@@ -1046,22 +1186,74 @@ service cloud.firestore {
 
         allow create: if isValidId(serverId)
           && isValidId(roleId)
-          && isServerOwnerOrAdmin(serverId)
+          && (
+            isServerOwnerOrAdmin(serverId)
+            || hasServerPermission(serverId, 'administrator')
+            || (
+              hasServerPermission(serverId, 'manageRoles')
+              && (!('permissions' in incoming()) || (
+                incoming().permissions.administrator == false
+                && incoming().permissions.manageRoles == false
+              ))
+            )
+          )
           && isValidServerRoleDoc(incoming(), serverId, roleId)
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time;
 
         allow update: if isValidId(serverId)
           && isValidId(roleId)
-          && isServerOwnerOrAdmin(serverId)
+          && (
+            isServerOwnerOrAdmin(serverId)
+            || hasServerPermission(serverId, 'administrator')
+            || (
+              hasServerPermission(serverId, 'manageRoles')
+              && (!('permissions' in incoming()) || (
+                incoming().permissions.administrator == false
+                && incoming().permissions.manageRoles == false
+              ))
+            )
+          )
           && isValidServerRoleDoc(incoming(), serverId, roleId)
           && incoming().id == existing().id
           && incoming().serverId == existing().serverId
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'color', 'position', 'hoist', 'updatedAt']);
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'color', 'position', 'hoist', 'permissions', 'updatedAt']);
 
-        allow delete: if isValidId(serverId) && isValidId(roleId) && isServerOwnerOrAdmin(serverId);
+        allow delete: if isValidId(serverId)
+          && isValidId(roleId)
+          && (isServerOwnerOrAdmin(serverId) || hasServerPermission(serverId, 'manageRoles'));
+      }
+
+      match /bans/{bannedUserId} {
+        allow get: if isValidId(serverId)
+          && isValidId(bannedUserId)
+          && isApprovedUser()
+          && (
+            bannedUserId == request.auth.uid
+            || isServerOwnerOrAdmin(serverId)
+            || hasServerPermission(serverId, 'banMembers')
+          );
+
+        allow list: if isValidId(serverId)
+          && isApprovedUser()
+          && (isServerOwnerOrAdmin(serverId) || hasServerPermission(serverId, 'banMembers'));
+
+        allow create, update: if isValidId(serverId)
+          && isValidId(bannedUserId)
+          && isApprovedUser()
+          && bannedUserId != request.auth.uid
+          && bannedUserId != get(/databases/$(database)/documents/servers/$(serverId)).data.ownerId
+          && (isServerOwnerOrAdmin(serverId) || hasServerPermission(serverId, 'banMembers'))
+          && isValidServerBanDoc(incoming(), bannedUserId)
+          && incoming().bannedBy == request.auth.uid
+          && incoming().createdAt == request.time;
+
+        allow delete: if isValidId(serverId)
+          && isValidId(bannedUserId)
+          && isApprovedUser()
+          && (isServerOwnerOrAdmin(serverId) || hasServerPermission(serverId, 'banMembers'));
       }
 
       match /channels/{channelId} {
@@ -1075,11 +1267,21 @@ service cloud.firestore {
           && isValidChannelDoc(incoming(), serverId, channelId)
           && incoming().createdAt == request.time;
 
-        allow update: if false;
+        allow update: if isValidId(serverId)
+          && isValidId(channelId)
+          && isApprovedUser()
+          && (isServerOwnerOrAdmin(serverId) || hasServerPermission(serverId, 'manageChannels'))
+          && isValidChannelDoc(incoming(), serverId, channelId)
+          && incoming().id == existing().id
+          && incoming().serverId == existing().serverId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'topic', 'type', 'readOnly', 'voiceLimit', 'position', 'updatedAt']);
+
         allow delete: if isValidId(serverId)
           && isValidId(channelId)
           && isApprovedUser()
-          && isServerOwnerOrAdmin(serverId);
+          && (isServerOwnerOrAdmin(serverId) || hasServerPermission(serverId, 'manageChannels'));
 
         match /messages/{messageId} {
           allow get: if isValidId(serverId) && isValidId(channelId) && isValidId(messageId) && isApprovedUser() && isServerMember(serverId);
@@ -1123,6 +1325,7 @@ service cloud.firestore {
               resource == null
               || existing().userId == request.auth.uid
               || isServerOwnerOrAdmin(serverId)
+              || hasServerPermission(serverId, 'manageMessages')
             );
         }
 
@@ -1223,6 +1426,8 @@ service cloud.firestore {
           && isServerMember(serverId)
           && participantId == request.auth.uid
           && isValidVoiceParticipantDoc(incoming(), serverId, participantId)
+          && (!('serverMuted' in incoming()) || incoming().serverMuted == false)
+          && (!('mutedBy' in incoming()) || incoming().mutedBy == null)
           && incoming().joinedAt == request.time
           && incoming().updatedAt == request.time;
 
@@ -1230,23 +1435,41 @@ service cloud.firestore {
           && isValidId(participantId)
           && isApprovedUser()
           && isServerMember(serverId)
-          && participantId == request.auth.uid
           && isValidVoiceParticipantDoc(incoming(), serverId, participantId)
           && incoming().userId == existing().userId
           && incoming().serverId == existing().serverId
           && incoming().joinedAt == existing().joinedAt
           && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly([
-            'channelId',
-            'muted',
-            'deafened',
-            'speaking',
-            'isStreaming',
-            'streamTitle',
-            'streamSource',
-            'streamStartedAt',
-            'updatedAt'
-          ]);
+          && (
+            (
+              participantId == request.auth.uid
+              && (!('serverMuted' in existing()) || existing().serverMuted == false || (incoming().muted == true && incoming().speaking == false))
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'channelId',
+                'muted',
+                'deafened',
+                'speaking',
+                'isStreaming',
+                'streamTitle',
+                'streamSource',
+                'streamStartedAt',
+                'updatedAt'
+              ])
+            )
+            || (
+              (isServerOwnerOrAdmin(serverId) || (
+                hasServerPermission(serverId, 'muteVoice')
+                && participantId != get(/databases/$(database)/documents/servers/$(serverId)).data.ownerId
+              ))
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'serverMuted',
+                'muted',
+                'speaking',
+                'mutedBy',
+                'updatedAt'
+              ])
+            )
+          );
 
         allow delete: if isValidId(serverId)
           && isValidId(participantId)
@@ -1254,6 +1477,10 @@ service cloud.firestore {
           && (
             (isServerMember(serverId) && participantId == request.auth.uid)
             || isServerOwnerOrAdmin(serverId)
+            || (
+              participantId != get(/databases/$(database)/documents/servers/$(serverId)).data.ownerId
+              && (hasServerPermission(serverId, 'kickVoice') || hasServerPermission(serverId, 'banMembers'))
+            )
           );
       }
 

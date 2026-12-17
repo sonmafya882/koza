@@ -4,16 +4,15 @@ import {
   Check,
   Copy,
   Download,
-  Image as ImageIcon,
   KeyRound,
   Keyboard,
   Lock,
   LogOut,
   Mic,
-  Music2,
   Palette,
   Plus,
   RefreshCw,
+  Shield,
   ShieldCheck,
   Sliders,
   Trash2,
@@ -33,7 +32,12 @@ import type {
   VoiceSettings,
 } from '../types/chat';
 import { useResolvedFileUrl } from '../utils/blobCache';
-import { isAdminEmail } from '../utils/chatLogic';
+import {
+  computeSelfMonitorGain,
+  isAdminEmail,
+  STUDIO_ACCENT_COLORS,
+  STUDIO_BANNER_COLORS,
+} from '../utils/chatLogic';
 import {
   addAllowedFriendEmail,
   createAccessInviteCode,
@@ -48,18 +52,12 @@ import { downloadWindowsInstaller } from '../utils/installer';
 import { uploadProfileImageDataUrl } from '../utils/uploader';
 import { Avatar } from './Avatar';
 
-import type { UseSpotifyPlayerResult } from '../hooks/useSpotifyPlayer';
-import {
-  SPOTIFY_FEATURE_UNAVAILABLE,
-  SPOTIFY_UNAVAILABLE_LABEL,
-} from '../utils/spotifyHelpers';
-
 export type SettingsTabId =
   | 'profile'
   | 'voice'
-  | 'spotify'
   | 'appearance'
   | 'notifications'
+  | 'privacy'
   | 'shortcuts'
   | 'access'
   | 'account';
@@ -71,8 +69,6 @@ interface SettingsModalProps {
   joinedServerIds?: string[];
   voiceSettings: VoiceSettings;
   appPreferences: AppPreferences;
-  spotify?: UseSpotifyPlayerResult;
-  onOpenSpotifyDrawer?: () => void;
   onClose: () => void;
   onUserUpdated: (user: UserProfile) => void;
   onUpdateVoiceSettings: (partial: Partial<VoiceSettings>) => Promise<void> | void;
@@ -81,46 +77,7 @@ interface SettingsModalProps {
   onLogout: () => Promise<void> | void;
 }
 
-const PRESET_AVATARS = [
-  '/src/assets/images/avatar_studio_minimal_1796558131593.jpg',
-  '/src/assets/images/avatar_creative_portrait_1796558132459.jpg',
-  '/src/assets/images/avatar_neon_abstract_1796558130754.jpg',
-  '/src/assets/images/server_community_emblem_1796558130787.jpg',
-];
-
-const BANNER_IMAGE_PRESETS = [
-  {
-    id: 'waves',
-    label: 'Obsidyen Dalgalar',
-    url: '/src/assets/images/banner_obsidian_waves_1796738717587.jpg',
-  },
-  {
-    id: 'canopy',
-    label: 'Zümrüt Orman',
-    url: '/src/assets/images/banner_emerald_canopy_1796738718512.jpg',
-  },
-  {
-    id: 'amber',
-    label: 'Kehribar Ufuk',
-    url: '/src/assets/images/banner_amber_horizon_1796738718659.jpg',
-  },
-  {
-    id: 'cosmic',
-    label: 'Kozmik Stüdyo',
-    url: '/src/assets/images/banner_cosmic_slate_1796738718401.jpg',
-  },
-];
-
-const BANNER_PRESETS = [
-  { id: 'obsidian', label: 'Obsidyen', color: '#1F2430' },
-  { id: 'amber', label: 'Kehribar', color: '#3B2814' },
-  { id: 'emerald', label: 'Zümrüt', color: '#133128' },
-  { id: 'cobalt', label: 'Kobalt', color: '#182742' },
-  { id: 'crimson', label: 'Yakut', color: '#3A1925' },
-  { id: 'violet', label: 'Eflatun', color: '#281D3B' },
-];
-
-const ACCENT_COLORS = ['#E8A33D', '#2EC486', '#38BDF8', '#F43F5E', '#A78BFA', '#FB923C'];
+const STATUS_EMOJIS = ['', '🎧', '🎮', '💻', '☕', '🔥', '✨'] as const;
 
 const PRESENCE_OPTIONS: Array<{ value: PresenceStatus; label: string; dot: string }> = [
   { value: 'online', label: 'Çevrimiçi', dot: 'bg-[#2EC486]' },
@@ -136,8 +93,6 @@ export function SettingsModal({
   joinedServerIds = [],
   voiceSettings,
   appPreferences,
-  spotify,
-  onOpenSpotifyDrawer,
   onClose,
   onUserUpdated,
   onUpdateVoiceSettings,
@@ -151,9 +106,11 @@ export function SettingsModal({
   const [displayName, setDisplayName] = useState(user.displayName);
   const [bio, setBio] = useState(user.bio);
   const [avatarUrl, setAvatarUrl] = useState<string | null>(user.avatarUrl);
-  const [bannerColor, setBannerColor] = useState(user.bannerColor || '#1F2430');
+  const [bannerColor, setBannerColor] = useState(user.bannerColor || '#171A21');
   const [bannerUrl, setBannerUrl] = useState<string | null>(user.bannerUrl ?? null);
   const [customStatus, setCustomStatus] = useState(user.customStatus || '');
+  const [statusEmoji, setStatusEmoji] = useState(user.statusEmoji || '');
+  const [profileTitle, setProfileTitle] = useState(user.profileTitle || '');
   const [presenceStatus, setPresenceStatus] = useState<PresenceStatus>(
     user.presenceStatus || 'online',
   );
@@ -239,9 +196,11 @@ export function SettingsModal({
       setDisplayName(user.displayName);
       setBio(user.bio);
       setAvatarUrl(user.avatarUrl);
-      setBannerColor(user.bannerColor || '#1F2430');
+      setBannerColor(user.bannerColor || '#171A21');
       setBannerUrl(user.bannerUrl ?? null);
       setCustomStatus(user.customStatus || '');
+      setStatusEmoji(user.statusEmoji || '');
+      setProfileTitle(user.profileTitle || '');
       setPresenceStatus(user.presenceStatus || 'online');
       setAccentColor(user.accentColor || '#E8A33D');
       setProfileMsg(null);
@@ -293,9 +252,23 @@ export function SettingsModal({
 
   useEffect(() => {
     if (monitorGainRef.current) {
-      monitorGainRef.current.gain.value = selfMonitor ? 0.7 : 0;
+      if (selfMonitor && testCtxRef.current?.state === 'suspended') {
+        void testCtxRef.current.resume().catch(() => {});
+      }
+      monitorGainRef.current.gain.value = computeSelfMonitorGain(
+        voiceSettings.selfMonitorVolume,
+        selfMonitor,
+      );
     }
-  }, [selfMonitor]);
+    const track = testStreamRef.current?.getAudioTracks()[0];
+    if (track && typeof track.applyConstraints === 'function') {
+      void track
+        .applyConstraints({
+          echoCancellation: selfMonitor ? false : voiceSettings.echoCancellation,
+        })
+        .catch(() => {});
+    }
+  }, [selfMonitor, voiceSettings.selfMonitorVolume, voiceSettings.echoCancellation]);
 
   useEffect(() => {
     if (!open || tab !== 'access' || !isAdmin) return;
@@ -473,7 +446,7 @@ export function SettingsModal({
             voiceSettings.inputDeviceId !== 'default'
               ? { exact: voiceSettings.inputDeviceId }
               : undefined,
-          echoCancellation: voiceSettings.echoCancellation,
+          echoCancellation: selfMonitor ? false : voiceSettings.echoCancellation,
           noiseSuppression: voiceSettings.noiseSuppression,
           autoGainControl: voiceSettings.autoGainControl,
         },
@@ -485,24 +458,40 @@ export function SettingsModal({
       const AudioCtx =
         window.AudioContext ||
         (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      const ctx = new AudioCtx();
+      const ctx = new AudioCtx({ latencyHint: 'interactive' });
       if (ctx.state === 'suspended') await ctx.resume().catch(() => {});
       testCtxRef.current = ctx;
 
       const source = ctx.createMediaStreamSource(stream);
+      const highpass = ctx.createBiquadFilter();
+      highpass.type = 'highpass';
+      highpass.frequency.value = voiceSettings.voiceClarity ? 85 : 20;
+      const compressor = ctx.createDynamicsCompressor();
+      compressor.threshold.value = -24;
+      compressor.ratio.value = 4;
       const gain = ctx.createGain();
       gain.gain.value = voiceSettings.inputVolume / 100;
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 256;
 
       const monitorGain = ctx.createGain();
-      monitorGain.gain.value = selfMonitor ? 0.7 : 0;
+      monitorGain.gain.value = computeSelfMonitorGain(
+        voiceSettings.selfMonitorVolume,
+        selfMonitor,
+      );
       monitorGainRef.current = monitorGain;
 
-      source.connect(gain);
+      const limiter = ctx.createDynamicsCompressor();
+      limiter.threshold.value = -6;
+      limiter.ratio.value = 12;
+
+      source.connect(highpass);
+      highpass.connect(compressor);
+      compressor.connect(gain);
       gain.connect(analyser);
       gain.connect(monitorGain);
-      monitorGain.connect(ctx.destination);
+      monitorGain.connect(limiter);
+      limiter.connect(ctx.destination);
 
       const data = new Uint8Array(analyser.fftSize);
       setTestingMic(true);
@@ -578,6 +567,8 @@ export function SettingsModal({
           bannerColor,
           bannerUrl,
           customStatus: customStatus.trim(),
+          statusEmoji: statusEmoji.trim(),
+          profileTitle: profileTitle.trim(),
           presenceStatus,
           accentColor,
         },
@@ -599,7 +590,7 @@ export function SettingsModal({
     <motion.div
       role="dialog"
       aria-modal="true"
-      aria-label="Kora Stüdyo Ayarları"
+      aria-label="Kora Ayarlarım"
       data-testid="settings-fullscreen-modal"
       initial={{ opacity: 0, scale: 0.99 }}
       animate={{ opacity: 1, scale: 1 }}
@@ -609,16 +600,16 @@ export function SettingsModal({
       {/* Settings Left Navigation */}
       <div className="w-full md:w-64 shrink-0 bg-[#0D0F13] border-b md:border-b-0 md:border-r border-white/[0.08] p-3 md:p-5 flex md:flex-col gap-1.5 overflow-x-auto no-scrollbar">
         <div className="hidden md:block px-2.5 pb-3 mb-2 border-b border-white/[0.07]">
-          <h2 className="font-display text-base font-bold text-white">Stüdyo Ayarları</h2>
+          <h2 className="font-display text-base font-bold text-white">Ayarlarım</h2>
           <p className="text-xs text-zinc-400 truncate mt-0.5">@{user.username}</p>
         </div>
 
         {[
           { id: 'profile' as const, label: 'Profilim', icon: UserIcon, activeClass: 'bg-[#E8A33D]/15 text-[#F8D082]' },
           { id: 'voice' as const, label: 'Ses ve Mikrofon', icon: Mic, activeClass: 'bg-[#2EC486]/15 text-[#7CE5B5]' },
-          { id: 'spotify' as const, label: 'Spotify & Müzik', icon: Music2, activeClass: 'bg-[#1DB954]/15 text-[#5CE08A]' },
-          { id: 'appearance' as const, label: 'Görünüm ve Sohbet', icon: Sliders, activeClass: 'bg-[#E8A33D]/15 text-[#F8D082]' },
-          { id: 'notifications' as const, label: 'Bildirimler ve Gizlilik', icon: Bell, activeClass: 'bg-[#E8A33D]/15 text-[#F8D082]' },
+          { id: 'appearance' as const, label: 'Görünüm ve Düzen', icon: Sliders, activeClass: 'bg-[#E8A33D]/15 text-[#F8D082]' },
+          { id: 'notifications' as const, label: 'Bildirimler', icon: Bell, activeClass: 'bg-[#E8A33D]/15 text-[#F8D082]' },
+          { id: 'privacy' as const, label: 'Gizlilik', icon: Shield, activeClass: 'bg-[#2EC486]/15 text-[#7CE5B5]' },
           { id: 'shortcuts' as const, label: 'Kurulum ve Kısayollar', icon: Keyboard, activeClass: 'bg-[#E8A33D]/15 text-[#F8D082]' },
           ...(isAdmin
             ? [
@@ -657,15 +648,15 @@ export function SettingsModal({
         <div className="px-5 sm:px-8 py-4 border-b border-white/[0.08] flex items-center justify-between gap-2 shrink-0 bg-[#151820]">
           <h3 className="font-display text-base sm:text-lg font-bold text-white">
             {tab === 'profile'
-              ? 'Profil ve Banner Özelleştirme'
+              ? 'Profilim ve Görünüm Kartı'
               : tab === 'voice'
                 ? 'Ses, Mikrofon ve Hoparlör Ayarları'
-                : tab === 'spotify'
-                  ? 'Spotify Bağlantısı ve Müzik Çalar'
-                  : tab === 'appearance'
-                    ? 'Görünüm ve Sohbet Deneyimi'
-                    : tab === 'notifications'
-                      ? 'Bildirimler ve Sahne Davranışı'
+                : tab === 'appearance'
+                  ? 'Görünüm ve Sunucu Düzeni'
+                  : tab === 'notifications'
+                    ? 'Bildirimler ve Ses Uyarıları'
+                    : tab === 'privacy'
+                      ? 'Gizlilik ve Etkileşim Tercihleri'
                       : tab === 'shortcuts'
                         ? 'Windows Kurulumu (.exe) ve Kısayollar'
                         : tab === 'access'
@@ -692,12 +683,10 @@ export function SettingsModal({
                 {/* Live Rich Profile Card Preview */}
                 <div className="rounded-2xl overflow-hidden border border-white/10 bg-[#0E1014]">
                   <div
-                    className="h-28 relative"
+                    className="h-28 relative border-b border-white/[0.07]"
                     style={{
                       backgroundColor: bannerColor,
-                      backgroundImage: resolvedBannerSrc
-                        ? `url(${resolvedBannerSrc})`
-                        : `linear-gradient(135deg, ${bannerColor} 0%, ${accentColor}33 100%)`,
+                      backgroundImage: resolvedBannerSrc ? `url(${resolvedBannerSrc})` : undefined,
                       backgroundSize: 'cover',
                       backgroundPosition: 'center',
                     }}
@@ -716,7 +705,7 @@ export function SettingsModal({
                       <button
                         type="button"
                         onClick={() => setBannerUrl(null)}
-                        className="absolute left-2.5 bottom-2.5 px-2.5 py-1 rounded-lg bg-black/75 text-[11px] text-zinc-200 hover:text-white"
+                        className="absolute left-2.5 bottom-2.5 px-2.5 py-1 rounded-lg bg-black/75 hover:bg-black/90 text-[11px] text-zinc-200 hover:text-white cursor-pointer"
                       >
                         Görseli Kaldır
                       </button>
@@ -724,7 +713,7 @@ export function SettingsModal({
                   </div>
 
                   <div className="px-4 pb-4 pt-2 relative">
-                    <div className="flex items-end justify-between gap-3 -mt-10 mb-3">
+                    <div className="flex flex-wrap items-end justify-between gap-3 -mt-10 mb-3">
                       <div
                         className="rounded-2xl p-1 bg-[#0E1014]"
                         style={{ boxShadow: `0 0 0 2px ${accentColor}` }}
@@ -738,115 +727,125 @@ export function SettingsModal({
                           showPresence
                         />
                       </div>
-                      <label className="px-3 py-1.5 rounded-xl bg-[#1D2028] hover:bg-[#272B36] text-xs font-medium text-white cursor-pointer inline-flex items-center gap-1.5 transition-colors">
-                        <Upload className="w-3.5 h-3.5 text-[#E8A33D]" />
-                        <span>{uploadingAvatar ? 'Yükleniyor...' : 'Avatar Değiştir'}</span>
-                        <input
-                          type="file"
-                          accept="image/*"
-                          onChange={handleAvatarFile}
-                          className="hidden"
-                        />
-                      </label>
+                      <div className="flex items-center gap-2">
+                        {avatarUrl && (
+                          <button
+                            type="button"
+                            onClick={() => setAvatarUrl(null)}
+                            className="px-3 py-1.5 rounded-xl bg-rose-500/12 hover:bg-rose-500/22 border border-rose-500/25 text-xs font-medium text-rose-200 transition-colors cursor-pointer"
+                          >
+                            Avatarı Kaldır
+                          </button>
+                        )}
+                        <label className="px-3 py-1.5 rounded-xl bg-[#1D2028] hover:bg-[#272B36] text-xs font-medium text-white cursor-pointer inline-flex items-center gap-1.5 transition-colors">
+                          <Upload className="w-3.5 h-3.5 text-[#E8A33D]" />
+                          <span>{uploadingAvatar ? 'Yükleniyor...' : 'Avatar Değiştir'}</span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            onChange={handleAvatarFile}
+                            className="hidden"
+                          />
+                        </label>
+                      </div>
                     </div>
 
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2">
+                    <div className="space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span className="font-display text-base font-bold text-white">
                           {displayName || user.displayName}
                         </span>
                         <span className="text-xs text-zinc-400">@{user.username}</span>
+                        {profileTitle.trim() && (
+                          <span
+                            className="px-2 py-0.5 rounded-md text-[11px] font-medium border"
+                            style={{
+                              borderColor: `${accentColor}55`,
+                              backgroundColor: `${accentColor}16`,
+                              color: accentColor,
+                            }}
+                          >
+                            {profileTitle.trim()}
+                          </span>
+                        )}
                       </div>
-                      {customStatus.trim() && (
-                        <p className="text-xs font-medium" style={{ color: accentColor }}>
-                          “{customStatus.trim()}”
-                        </p>
+                      {(statusEmoji.trim() || customStatus.trim()) && (
+                        <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#161922] border border-white/[0.08] text-xs">
+                          {statusEmoji.trim() && <span>{statusEmoji.trim()}</span>}
+                          {customStatus.trim() && (
+                            <span style={{ color: accentColor }}>{customStatus.trim()}</span>
+                          )}
+                        </div>
                       )}
                       {bio.trim() && (
-                        <p className="text-xs text-zinc-300 leading-relaxed pt-1">{bio.trim()}</p>
+                        <p className="text-xs text-zinc-300 leading-relaxed pt-0.5">{bio.trim()}</p>
                       )}
                     </div>
                   </div>
                 </div>
 
-                {/* Studio Banner Image Presets */}
-                <div>
-                  <span className="text-xs font-medium text-zinc-300 mb-2 flex items-center gap-1.5">
-                    <ImageIcon className="w-3.5 h-3.5 text-[#E8A33D]" />
-                    <span>Hazır Profil Bannerları</span>
-                  </span>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                    {BANNER_IMAGE_PRESETS.map((b) => (
-                      <button
-                        key={b.id}
-                        type="button"
-                        onClick={() => setBannerUrl(b.url)}
-                        className={`group relative rounded-xl overflow-hidden border aspect-[16/9] text-left transition-all ${
-                          bannerUrl === b.url
-                            ? 'border-[#E8A33D] ring-2 ring-[#E8A33D]/45'
-                            : 'border-white/10 opacity-80 hover:opacity-100'
-                        }`}
-                      >
-                        <img
-                          src={b.url}
-                          alt={b.label}
-                          className="w-full h-full object-cover"
-                        />
-                        <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent" />
-                        <span className="absolute bottom-1 left-1.5 right-1.5 text-[10px] font-medium text-white truncate">
-                          {b.label}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Preset Avatars & Accent Colors */}
+                {/* Solid Banner Color & Accent Color */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <span className="block text-xs font-medium text-zinc-300 mb-2">
-                      Hazır Avatarlar
+                  <div className="p-3.5 rounded-2xl bg-[#0E1014] border border-white/10 space-y-2.5">
+                    <span className="text-xs font-semibold text-zinc-200 flex items-center gap-1.5">
+                      <Palette className="w-3.5 h-3.5 text-[#E8A33D]" />
+                      <span>Düz Kapak Rengi (Tek Renk)</span>
                     </span>
-                    <div className="flex items-center gap-2">
-                      {PRESET_AVATARS.map((preset) => (
+                    <div className="flex flex-wrap items-center gap-2">
+                      {STUDIO_BANNER_COLORS.map((preset) => (
                         <button
-                          key={preset}
+                          key={preset.id}
                           type="button"
-                          onClick={() => setAvatarUrl(preset)}
-                          aria-label="Hazır avatar seç"
-                          className={`w-9 h-9 rounded-xl overflow-hidden border transition-all ${
-                            avatarUrl === preset
-                              ? 'border-[#E8A33D] ring-2 ring-[#E8A33D]/50'
-                              : 'border-white/15 opacity-75 hover:opacity-100'
+                          onClick={() => {
+                            setBannerColor(preset.color);
+                            setBannerUrl(null);
+                          }}
+                          className={`px-2.5 py-1.5 rounded-xl border text-xs font-medium flex items-center gap-2 transition-colors cursor-pointer ${
+                            bannerColor === preset.color && !bannerUrl
+                              ? 'border-[#E8A33D] bg-[#E8A33D]/12 text-white'
+                              : 'border-white/10 bg-[#151820] text-zinc-300 hover:border-white/25'
                           }`}
                         >
-                          <img
-                            src={preset}
-                            alt="Hazır profil görseli"
-                            referrerPolicy="no-referrer"
-                            className="w-full h-full object-cover"
+                          <span
+                            className="w-3.5 h-3.5 rounded-md border border-white/20"
+                            style={{ backgroundColor: preset.color }}
                           />
+                          <span>{preset.label}</span>
                         </button>
                       ))}
+                      <label className="px-2.5 py-1.5 rounded-xl border border-white/10 bg-[#151820] text-xs text-zinc-300 flex items-center gap-1.5 cursor-pointer">
+                        <input
+                          type="color"
+                          value={bannerColor}
+                          onChange={(e) => {
+                            setBannerColor(e.target.value);
+                            setBannerUrl(null);
+                          }}
+                          aria-label="Özel düz kapak rengi"
+                          className="w-4 h-4 bg-transparent border-0 cursor-pointer"
+                        />
+                        <span>Özel</span>
+                      </label>
                     </div>
                   </div>
 
-                  <div>
-                    <span className="block text-xs font-medium text-zinc-300 mb-2">
-                      Vurgu Rengi
+                  <div className="p-3.5 rounded-2xl bg-[#0E1014] border border-white/10 space-y-2.5">
+                    <span className="block text-xs font-semibold text-zinc-200">
+                      Profil Vurgu Rengi
                     </span>
-                    <div className="flex items-center gap-2">
-                      {ACCENT_COLORS.map((c) => (
+                    <div className="flex flex-wrap items-center gap-2">
+                      {STUDIO_ACCENT_COLORS.map((item) => (
                         <button
-                          key={c}
+                          key={item.color}
                           type="button"
-                          onClick={() => setAccentColor(c)}
-                          aria-label={`Vurgu rengi seç: ${c}`}
-                          style={{ backgroundColor: c }}
-                          className={`w-7 h-7 rounded-lg transition-transform ${
-                            accentColor === c
+                          onClick={() => setAccentColor(item.color)}
+                          aria-label={`Vurgu rengi seç: ${item.label}`}
+                          title={item.label}
+                          style={{ backgroundColor: item.color }}
+                          className={`w-7 h-7 rounded-lg transition-transform cursor-pointer ${
+                            accentColor === item.color
                               ? 'ring-2 ring-white scale-110'
-                              : 'opacity-75 hover:opacity-100'
+                              : 'opacity-80 hover:opacity-100'
                           }`}
                         />
                       ))}
@@ -858,48 +857,9 @@ export function SettingsModal({
                         className="w-7 h-7 rounded-lg bg-transparent cursor-pointer border border-white/15"
                       />
                     </div>
-                  </div>
-                </div>
-
-                <div>
-                  <span className="text-xs font-medium text-zinc-300 mb-2 flex items-center gap-1.5">
-                    <Palette className="w-3.5 h-3.5 text-[#E8A33D]" />
-                    <span>Düz Kapak Rengi (Görselsiz Mod)</span>
-                  </span>
-                  <div className="flex flex-wrap items-center gap-2">
-                    {BANNER_PRESETS.map((preset) => (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        onClick={() => {
-                          setBannerColor(preset.color);
-                          setBannerUrl(null);
-                        }}
-                        className={`px-3 py-1.5 rounded-xl border text-xs font-medium flex items-center gap-2 transition-colors ${
-                          bannerColor === preset.color && !bannerUrl
-                            ? 'border-[#E8A33D] bg-[#E8A33D]/12 text-white'
-                            : 'border-white/10 bg-[#0E1014] text-zinc-300 hover:border-white/25'
-                        }`}
-                      >
-                        <span
-                          className="w-3.5 h-3.5 rounded-md border border-white/20"
-                          style={{ backgroundColor: preset.color }}
-                        />
-                        <span>{preset.label}</span>
-                      </button>
-                    ))}
-                    <label className="px-2.5 py-1.5 rounded-xl border border-white/10 bg-[#0E1014] text-xs text-zinc-300 flex items-center gap-1.5 cursor-pointer">
-                      <input
-                        type="color"
-                        value={bannerColor}
-                        onChange={(e) => {
-                          setBannerColor(e.target.value);
-                          setBannerUrl(null);
-                        }}
-                        className="w-4 h-4 bg-transparent border-0 cursor-pointer"
-                      />
-                      <span>Özel Renk</span>
-                    </label>
+                    <p className="text-[11px] text-zinc-400">
+                      Avatar çerçevesi, durum vurgusu ve unvan etiketinde kullanılır.
+                    </p>
                   </div>
                 </div>
 
@@ -914,7 +874,7 @@ export function SettingsModal({
                         key={opt.value}
                         type="button"
                         onClick={() => setPresenceStatus(opt.value)}
-                        className={`px-3 py-2 rounded-xl border text-xs font-medium flex items-center gap-2 whitespace-nowrap transition-colors ${
+                        className={`px-3 py-2 rounded-xl border text-xs font-medium flex items-center gap-2 whitespace-nowrap transition-colors cursor-pointer ${
                           presenceStatus === opt.value
                             ? 'border-[#E8A33D] bg-[#E8A33D]/12 text-white'
                             : 'border-white/10 bg-[#0C0D10] text-zinc-400 hover:text-zinc-200'
@@ -934,33 +894,72 @@ export function SettingsModal({
                       htmlFor="set-prof-name"
                       className="block text-xs font-medium text-zinc-300 mb-1.5"
                     >
-                      Görünen Ad
+                      Görünen Ad (İstediğiniz İsim)
                     </label>
                     <input
                       id="set-prof-name"
                       type="text"
+                      maxLength={40}
                       value={displayName}
                       onChange={(e) => setDisplayName(e.target.value)}
-                      className="w-full px-3.5 py-2 rounded-xl bg-[#0C0D10] border border-white/10 text-sm text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E8A33D]"
+                      placeholder="İstediğiniz adı yazın..."
+                      className="w-full px-3.5 py-2 rounded-xl bg-[#0C0D10] border border-white/10 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E8A33D]"
                     />
                   </div>
                   <div>
                     <label
-                      htmlFor="set-prof-status"
+                      htmlFor="set-prof-title"
                       className="block text-xs font-medium text-zinc-300 mb-1.5"
                     >
-                      Özel Durum Mesajı
+                      Profil Unvanı / Etiketi
                     </label>
                     <input
-                      id="set-prof-status"
+                      id="set-prof-title"
                       type="text"
-                      maxLength={80}
-                      value={customStatus}
-                      onChange={(e) => setCustomStatus(e.target.value)}
-                      placeholder="Örn: Yayında, Müzik dinliyor..."
+                      maxLength={40}
+                      value={profileTitle}
+                      onChange={(e) => setProfileTitle(e.target.value)}
+                      placeholder="Örn: Ses Mühendisi, Oyuncu..."
                       className="w-full px-3.5 py-2 rounded-xl bg-[#0C0D10] border border-white/10 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E8A33D]"
                     />
                   </div>
+                </div>
+
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label
+                      htmlFor="set-prof-status"
+                      className="text-xs font-medium text-zinc-300"
+                    >
+                      Özel Durum Mesajı ve İkonu
+                    </label>
+                    <div className="flex items-center gap-1">
+                      {STATUS_EMOJIS.map((em) => (
+                        <button
+                          key={em || 'none'}
+                          type="button"
+                          onClick={() => setStatusEmoji(em)}
+                          aria-label={em ? `Durum ikonu ${em}` : 'Durum ikonunu kaldır'}
+                          className={`px-2 py-1 rounded-lg border text-xs transition-colors cursor-pointer ${
+                            statusEmoji === em
+                              ? 'border-[#E8A33D] bg-[#E8A33D]/15 text-white'
+                              : 'border-white/10 bg-[#0C0D10] text-zinc-400 hover:text-white'
+                          }`}
+                        >
+                          {em || 'Yok'}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <input
+                    id="set-prof-status"
+                    type="text"
+                    maxLength={80}
+                    value={customStatus}
+                    onChange={(e) => setCustomStatus(e.target.value)}
+                    placeholder="Örn: Yayında, Kahve molasında, Oyunda..."
+                    className="w-full px-3.5 py-2 rounded-xl bg-[#0C0D10] border border-white/10 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E8A33D]"
+                  />
                 </div>
 
                 <div>
@@ -1253,6 +1252,77 @@ export function SettingsModal({
                   </div>
                 </div>
 
+                {/* Own-Voice Sidetone & Clarity Studio Controls */}
+                <div className="p-4 rounded-2xl bg-[#0E1014] border border-[#2EC486]/25 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <div className="text-xs font-semibold text-white">
+                        Sesimi Duy (Canlı Ses Monitörü)
+                      </div>
+                      <div className="text-[11px] text-zinc-400">
+                        Ses odasında konuşurken kendi sesinizi kulaklığınızdan gecikmesiz duyun.
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={voiceSettings.selfMonitor}
+                      aria-label="Sesimi Duy canlı monitörünü aç veya kapat"
+                      onClick={() =>
+                        void onUpdateVoiceSettings({ selfMonitor: !voiceSettings.selfMonitor })
+                      }
+                      className={`w-11 h-6 rounded-full p-0.5 transition-colors shrink-0 cursor-pointer ${
+                        voiceSettings.selfMonitor ? 'bg-[#2EC486]' : 'bg-zinc-700'
+                      }`}
+                    >
+                      <span
+                        className={`block w-5 h-5 rounded-full bg-white transition-transform ${
+                          voiceSettings.selfMonitor ? 'translate-x-5' : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  <div className="space-y-1.5 pt-2 border-t border-white/[0.06]">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-medium text-zinc-200">Kendi Ses Düzeyim (Monitör)</span>
+                      <span className="font-mono-nums text-zinc-400">
+                        %{voiceSettings.selfMonitorVolume}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={10}
+                      max={100}
+                      value={voiceSettings.selfMonitorVolume}
+                      onChange={(e) =>
+                        void onUpdateVoiceSettings({ selfMonitorVolume: Number(e.target.value) })
+                      }
+                      aria-label="Kendi ses düzeyim monitör seviyesi"
+                      className="w-full accent-[#2EC486]"
+                    />
+                  </div>
+
+                  <label className="flex items-center justify-between gap-3 pt-2 border-t border-white/[0.06] cursor-pointer">
+                    <div>
+                      <div className="text-xs font-semibold text-white">
+                        Net Ses Filtresi (85Hz + Ses Dengeleyici)
+                      </div>
+                      <div className="text-[11px] text-zinc-400">
+                        Dip uğultusunu keser, konuşma frekanslarını öne çıkarır ve yüksek kaliteli 64kbps ses iletir.
+                      </div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={voiceSettings.voiceClarity}
+                      onChange={(e) =>
+                        void onUpdateVoiceSettings({ voiceClarity: e.target.checked })
+                      }
+                      className="w-4 h-4 accent-[#2EC486]"
+                    />
+                  </label>
+                </div>
+
                 {/* Audio Processing Toggles */}
                 <div className="space-y-2">
                   {[
@@ -1323,6 +1393,48 @@ export function SettingsModal({
 
             {tab === 'appearance' && (
               <div className="space-y-4">
+                {/* Sunucu Panel Düzeni (Discord Tarzı vs Klasik Çekmece) */}
+                <div className="p-4 rounded-2xl bg-[#0E1014] border border-white/10 space-y-3">
+                  <div>
+                    <div className="text-xs font-semibold text-white">Sunucu Panel Düzeni</div>
+                    <div className="text-[11px] text-zinc-400 mt-0.5">
+                      Sunucuların ve kanalların ekranda nasıl konumlanacağını seçin.
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {[
+                      {
+                        id: 'discord' as const,
+                        title: 'Discord Tarzı (Sol Sabit Panel)',
+                        desc: 'Sunucu simgeleri en solda dikey şeritte, kanallar hemen yanında sabit durur.',
+                      },
+                      {
+                        id: 'drawer' as const,
+                        title: 'Klasik Açılır Çekmece',
+                        desc: 'Sunucu ve kanallar sol kenardan çekilerek açılır, sohbet alanı tam genişlik kullanır.',
+                      },
+                    ].map((opt) => {
+                      const active = appPreferences.sidebarLayout === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          data-testid={`layout-option-${opt.id}`}
+                          onClick={() => onUpdateAppPreferences({ sidebarLayout: opt.id })}
+                          className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
+                            active
+                              ? 'border-[#E8A33D] bg-[#E8A33D]/12 text-white'
+                              : 'border-white/10 bg-[#151820] text-zinc-300 hover:border-white/25'
+                          }`}
+                        >
+                          <div className="text-xs font-semibold">{opt.title}</div>
+                          <div className="text-[11px] text-zinc-400 mt-1">{opt.desc}</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
                 {/* Theme Surface, Font Size & Time Format */}
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div className="p-3.5 rounded-xl bg-[#0E1014] border border-white/10 space-y-2">
@@ -1337,7 +1449,7 @@ export function SettingsModal({
                           key={t.id}
                           type="button"
                           onClick={() => onUpdateAppPreferences({ themeSurface: t.id })}
-                          className={`px-2.5 py-1.5 rounded-lg text-xs font-medium text-left transition-colors ${
+                          className={`px-2.5 py-1.5 rounded-lg text-xs font-medium text-left transition-colors cursor-pointer ${
                             appPreferences.themeSurface === t.id
                               ? 'bg-[#E8A33D] text-[#0C0D10]'
                               : 'bg-[#171A21] text-zinc-300 hover:text-white'
@@ -1361,7 +1473,7 @@ export function SettingsModal({
                           key={fs.id}
                           type="button"
                           onClick={() => onUpdateAppPreferences({ fontSize: fs.id })}
-                          className={`px-2.5 py-1.5 rounded-lg text-xs font-medium text-left transition-colors ${
+                          className={`px-2.5 py-1.5 rounded-lg text-xs font-medium text-left transition-colors cursor-pointer ${
                             appPreferences.fontSize === fs.id
                               ? 'bg-[#E8A33D] text-[#0C0D10]'
                               : 'bg-[#171A21] text-zinc-300 hover:text-white'
@@ -1384,7 +1496,7 @@ export function SettingsModal({
                           key={tf.id}
                           type="button"
                           onClick={() => onUpdateAppPreferences({ timeFormat: tf.id })}
-                          className={`px-2.5 py-1.5 rounded-lg text-xs font-medium text-left transition-colors ${
+                          className={`px-2.5 py-1.5 rounded-lg text-xs font-medium text-left transition-colors cursor-pointer ${
                             appPreferences.timeFormat === tf.id
                               ? 'bg-[#E8A33D] text-[#0C0D10]'
                               : 'bg-[#171A21] text-zinc-300 hover:text-white'
@@ -1416,11 +1528,6 @@ export function SettingsModal({
                       desc: 'Fotoğrafları ve GIFleri sohbet akışında daha geniş boyutta gösterir.',
                     },
                     {
-                      key: 'sendTypingIndicator' as const,
-                      title: 'Yazıyor Göstergesini Paylaş',
-                      desc: 'Mesaj yazarken karşı tarafın "... yazıyor" bilgisini görmesini sağlar.',
-                    },
-                    {
                       key: 'enterToSend' as const,
                       title: 'Enter ile Gönder',
                       desc: 'Kapalı olduğunda mesaj göndermek için Ctrl+Enter kullanılır.',
@@ -1429,11 +1536,6 @@ export function SettingsModal({
                       key: 'soundEffects' as const,
                       title: 'Arayüz Ses Efektleri',
                       desc: 'Mesaj ve işlem ses efektlerini aktif tutar.',
-                    },
-                    {
-                      key: 'showSpotifyEdgeHandle' as const,
-                      title: 'Sağ Kenarda Spotify Göstergesi',
-                      desc: 'Sağ kenardaki Spotify logosunu ekranda görünür veya gizli yapar.',
                     },
                   ].map((item) => (
                     <label
@@ -1460,14 +1562,14 @@ export function SettingsModal({
               <div className="space-y-2.5">
                 {[
                   {
-                    key: 'autoOpenVoiceStage' as const,
-                    title: 'Ses Kanalına Girince Ses Odası Ekranını Aç',
-                    desc: 'Bir ses kanalına katıldığınızda katılımcı sahnesi ve kontroller otomatik açılır.',
+                    key: 'desktopNotifications' as const,
+                    title: 'Masaüstü Tarayıcı Bildirimleri',
+                    desc: 'Sekme arka plandayken yeni mesaj ve aramalarda tarayıcı bildirimi gösterir.',
                   },
                   {
-                    key: 'voiceJoinSound' as const,
-                    title: 'Ses Odası Giriş / Çıkış Sesi',
-                    desc: 'Ses odasına bağlandığınızda veya ayrıldığınızda kısa bir onay sesi çalar.',
+                    key: 'messagePreviewNotification' as const,
+                    title: 'Bildirimde Mesaj İçeriğini Göster',
+                    desc: 'Kapalı olduğunda bildirimlerde yalnızca gönderen adı görünür, mesaj metni gizlenir.',
                   },
                   {
                     key: 'dmNotifications' as const,
@@ -1478,6 +1580,70 @@ export function SettingsModal({
                     key: 'mentionSound' as const,
                     title: 'Bahsetme (@) Ses Uyarısı',
                     desc: 'Adınızdan bahsedildiğinde özel ses tonu çalar.',
+                  },
+                  {
+                    key: 'voiceJoinSound' as const,
+                    title: 'Ses Odası Giriş / Çıkış Sesi',
+                    desc: 'Ses odasına bağlandığınızda veya ayrıldığınızda kısa bir onay sesi çalar.',
+                  },
+                  {
+                    key: 'autoOpenVoiceStage' as const,
+                    title: 'Ses Kanalına Girince Ses Odası Ekranını Aç',
+                    desc: 'Bir ses kanalına katıldığınızda katılımcı sahnesi ve kontroller otomatik açılır.',
+                  },
+                ].map((item) => (
+                  <label
+                    key={item.key}
+                    className="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-[#0E1014] border border-white/[0.08] cursor-pointer hover:border-white/15"
+                  >
+                    <div>
+                      <div className="text-xs font-semibold text-white">{item.title}</div>
+                      <div className="text-[11px] text-zinc-400 mt-0.5">{item.desc}</div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={appPreferences[item.key]}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        if (
+                          item.key === 'desktopNotifications' &&
+                          checked &&
+                          typeof Notification !== 'undefined' &&
+                          Notification.permission === 'default'
+                        ) {
+                          void Notification.requestPermission().catch(() => {});
+                        }
+                        onUpdateAppPreferences({ [item.key]: checked });
+                      }}
+                      className="w-4 h-4 accent-[#E8A33D]"
+                    />
+                  </label>
+                ))}
+              </div>
+            )}
+
+            {tab === 'privacy' && (
+              <div className="space-y-2.5">
+                {[
+                  {
+                    key: 'showOnlineStatus' as const,
+                    title: 'Çevrimiçi Durumumu Göster',
+                    desc: 'Kapalı olduğunda diğer kullanıcılar çevrimiçi olduğunuzu göremez.',
+                  },
+                  {
+                    key: 'showStatusInServers' as const,
+                    title: 'Özel Durumumu Sunucularda Paylaş',
+                    desc: 'Durum mesajınızın ve ikonunuzun sunucu üyelerine görünür olmasını kontrol eder.',
+                  },
+                  {
+                    key: 'sendTypingIndicator' as const,
+                    title: 'Yazıyor Göstergesini Paylaş',
+                    desc: 'Mesaj yazarken karşı tarafın "... yazıyor" bilgisini görmesini sağlar.',
+                  },
+                  {
+                    key: 'allowDmFromNonFriends' as const,
+                    title: 'Arkadaş Olmayanlardan DM İsteği Kabul Et',
+                    desc: 'Aynı sunucudaki arkadaş listenizde olmayan kişilerden direkt mesaj alın.',
                   },
                 ].map((item) => (
                   <label
@@ -1492,7 +1658,7 @@ export function SettingsModal({
                       type="checkbox"
                       checked={appPreferences[item.key]}
                       onChange={(e) => onUpdateAppPreferences({ [item.key]: e.target.checked })}
-                      className="w-4 h-4 accent-[#E8A33D]"
+                      className="w-4 h-4 accent-[#2EC486]"
                     />
                   </label>
                 ))}
@@ -1807,193 +1973,6 @@ export function SettingsModal({
                     )}
                   </div>
                 </form>
-              </div>
-            )}
-
-            {tab === 'spotify' && spotify && (
-              <div className="space-y-5">
-                <div className="p-4 rounded-2xl bg-[#0E1014] border border-white/10 flex flex-wrap items-center justify-between gap-4">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-sm font-semibold text-white">
-                        Sağ Kenarda Küçük Spotify Logosu
-                      </span>
-                      <span className="text-zinc-500" aria-hidden="true">
-                        ·
-                      </span>
-                      <span
-                        className={`text-xs font-medium ${
-                          appPreferences.showSpotifyEdgeHandle ? 'text-[#5CE08A]' : 'text-zinc-400'
-                        }`}
-                      >
-                        {appPreferences.showSpotifyEdgeHandle ? 'Gözüküyor' : 'Gizli'}
-                      </span>
-                    </div>
-                    <div className="text-xs text-zinc-400 mt-0.5">
-                      Sağ kenardaki Spotify göstergesini ekranda görünür veya gizli olarak ayarlayabilirsiniz.
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-3 shrink-0">
-                    <div className="flex items-center gap-1 p-1 rounded-xl bg-[#15171C] border border-white/[0.08]">
-                      <button
-                        type="button"
-                        onClick={() => onUpdateAppPreferences({ showSpotifyEdgeHandle: true })}
-                        className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                          appPreferences.showSpotifyEdgeHandle
-                            ? 'bg-[#1DB954] text-[#08120B]'
-                            : 'text-zinc-400 hover:text-white'
-                        }`}
-                      >
-                        Görünür
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onUpdateAppPreferences({ showSpotifyEdgeHandle: false })}
-                        className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                          !appPreferences.showSpotifyEdgeHandle
-                            ? 'bg-zinc-700 text-white'
-                            : 'text-zinc-400 hover:text-white'
-                        }`}
-                      >
-                        Gizli
-                      </button>
-                    </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      data-testid="spotify-edge-visibility-toggle"
-                      aria-label="Sağ kenardaki Spotify logosunu göster veya gizle"
-                      aria-checked={appPreferences.showSpotifyEdgeHandle}
-                      onClick={() =>
-                        onUpdateAppPreferences({
-                          showSpotifyEdgeHandle: !appPreferences.showSpotifyEdgeHandle,
-                        })
-                      }
-                      className={`w-11 h-6 rounded-full p-0.5 transition-colors shrink-0 cursor-pointer ${
-                        appPreferences.showSpotifyEdgeHandle ? 'bg-[#1DB954]' : 'bg-zinc-700'
-                      }`}
-                    >
-                      <span
-                        className={`block w-5 h-5 rounded-full bg-white transition-transform ${
-                          appPreferences.showSpotifyEdgeHandle ? 'translate-x-5' : 'translate-x-0'
-                        }`}
-                      />
-                    </button>
-                  </div>
-                </div>
-
-                <div className="p-5 rounded-2xl bg-[#0E1014] border border-white/10 space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-11 h-11 rounded-2xl bg-[#1DB954]/10 border border-[#1DB954]/20 flex items-center justify-center shrink-0">
-                        <Music2 className="w-5 h-5 text-[#1DB954]/60" />
-                      </div>
-                      <div className="min-w-0">
-                        <h4 className="font-display text-sm font-bold text-white truncate">
-                          {SPOTIFY_FEATURE_UNAVAILABLE
-                            ? `Spotify Müzik · ${SPOTIFY_UNAVAILABLE_LABEL}`
-                            : spotify.connected
-                              ? spotify.profile?.displayName || 'Spotify Bağlı'
-                              : 'Spotify Hesabı Bağlı Değil'}
-                        </h4>
-                        <p className="text-xs text-zinc-400 mt-0.5">
-                          {SPOTIFY_FEATURE_UNAVAILABLE
-                            ? 'Spotify entegrasyonu ve sağ kenardaki müzik çekmecesi şu anda geçici olarak devre dışıdır; yukarıdan kenar logosunu gizleyebilir veya görünür tutabilirsiniz.'
-                            : spotify.connected
-                              ? `${spotify.profile?.product === 'premium' ? 'Spotify Premium' : 'Spotify Ücretsiz'} · Çalar ve şarkı seçici aktif`
-                              : 'Bağladıktan sonra sağ kenardaki küçük Spotify logosunu çekerek şarkı seçebilirsin.'}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-2 shrink-0">
-                      {onOpenSpotifyDrawer && (
-                        <button
-                          type="button"
-                          disabled={SPOTIFY_FEATURE_UNAVAILABLE}
-                          aria-disabled={SPOTIFY_FEATURE_UNAVAILABLE}
-                          onClick={() => {
-                            if (SPOTIFY_FEATURE_UNAVAILABLE) return;
-                            onClose();
-                            onOpenSpotifyDrawer();
-                          }}
-                          className="px-3.5 py-2 rounded-xl bg-[#1E222B] hover:bg-[#272C38] text-xs font-semibold text-zinc-100 whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed disabled:hover:bg-[#1E222B]"
-                        >
-                          Şarkı Seçiciyi Aç
-                        </button>
-                      )}
-                      {spotify.connected ? (
-                        <button
-                          type="button"
-                          onClick={() => void spotify.disconnectSpotify()}
-                          className="px-3.5 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-xs font-semibold text-rose-200 whitespace-nowrap cursor-pointer"
-                        >
-                          Bağlantıyı Kes
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (SPOTIFY_FEATURE_UNAVAILABLE) return;
-                            void spotify.connectSpotify();
-                          }}
-                          disabled={SPOTIFY_FEATURE_UNAVAILABLE || spotify.connecting}
-                          aria-disabled={SPOTIFY_FEATURE_UNAVAILABLE}
-                          className="px-4 py-2 rounded-xl bg-[#1DB954] hover:bg-[#1ed760] text-[#08120B] text-xs font-bold whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed disabled:hover:bg-[#1DB954]"
-                        >
-                          {SPOTIFY_FEATURE_UNAVAILABLE
-                            ? SPOTIFY_UNAVAILABLE_LABEL
-                            : spotify.connecting
-                              ? 'Bağlanıyor...'
-                              : 'Spotify ile Bağlan'}
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  {SPOTIFY_FEATURE_UNAVAILABLE && (
-                    <div className="pt-3 border-t border-white/[0.07] text-xs text-amber-300/90">
-                      Durum: {SPOTIFY_UNAVAILABLE_LABEL} — Tıklama ve müzik seçme özelliği şu anda kilitlidir.
-                    </div>
-                  )}
-
-                  {spotify.error && !SPOTIFY_FEATURE_UNAVAILABLE && (
-                    <div
-                      role="alert"
-                      className="px-3.5 py-2.5 rounded-xl bg-rose-500/15 border border-rose-500/30 text-xs text-rose-200"
-                    >
-                      {spotify.error}
-                    </div>
-                  )}
-
-                  <div className="pt-3 border-t border-white/[0.07] space-y-2">
-                    <div className="text-xs font-semibold text-zinc-200">
-                      Spotify Callback (Redirect URI) Adresi
-                    </div>
-                    <p className="text-[11px] text-zinc-400">
-                      Spotify Developer Dashboard uygulamanızda bu adresi Redirect URI olarak ekleyin.
-                    </p>
-                    <div className="flex items-center gap-2">
-                      <code className="flex-1 min-w-0 truncate px-3 py-2 rounded-xl bg-[#15171C] border border-white/[0.08] text-xs font-mono text-zinc-200">
-                        {spotify.redirectUri}
-                      </code>
-                      <button
-                        type="button"
-                        onClick={() => void handleCopyInviteCode(spotify.redirectUri)}
-                        className="px-3 py-2 rounded-xl bg-[#1E222B] hover:bg-[#272C38] text-xs font-semibold text-zinc-200 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-                      >
-                        {copiedInviteCode === spotify.redirectUri ? (
-                          <Check className="w-3.5 h-3.5 text-[#1DB954]" />
-                        ) : (
-                          <Copy className="w-3.5 h-3.5" />
-                        )}
-                        <span>
-                          {copiedInviteCode === spotify.redirectUri ? 'Kopyalandı' : 'Kopyala'}
-                        </span>
-                      </button>
-                    </div>
-                  </div>
-                </div>
               </div>
             )}
 

@@ -106,6 +106,7 @@ export function handleFirestoreError(
 }
 
 let onlineProbeListenerAttached = false;
+let connectionProbeInFlight: Promise<void> | null = null;
 
 function scheduleOnlineProbe(): void {
   if (typeof window === 'undefined' || onlineProbeListenerAttached) return;
@@ -120,7 +121,17 @@ function scheduleOnlineProbe(): void {
   );
 }
 
-async function testConnection() {
+async function runConnectionProbe(): Promise<void> {
+  if (typeof navigator !== 'undefined' && shouldDeferConnectionProbe(navigator.onLine)) {
+    scheduleOnlineProbe();
+    return;
+  }
+
+  // Wait for Firebase Auth to restore persisted credentials from IndexedDB
+  // before opening the initial Watch stream so CredentialChange does not
+  // tear down the first Listen/channel handshake mid-flight.
+  await auth.authStateReady().catch(() => {});
+
   if (typeof navigator !== 'undefined' && shouldDeferConnectionProbe(navigator.onLine)) {
     scheduleOnlineProbe();
     return;
@@ -138,7 +149,7 @@ async function testConnection() {
       return;
     }
 
-    await new Promise((resolve) => setTimeout(resolve, 1500));
+    await new Promise((resolve) => setTimeout(resolve, 1800));
     if (typeof navigator !== 'undefined' && shouldDeferConnectionProbe(navigator.onLine)) {
       scheduleOnlineProbe();
       return;
@@ -156,6 +167,16 @@ async function testConnection() {
       }
     }
   }
+}
+
+function testConnection(): Promise<void> {
+  if (connectionProbeInFlight) {
+    return connectionProbeInFlight;
+  }
+  connectionProbeInFlight = runConnectionProbe().finally(() => {
+    connectionProbeInFlight = null;
+  });
+  return connectionProbeInFlight;
 }
 
 void testConnection();

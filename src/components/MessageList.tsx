@@ -229,7 +229,26 @@ interface MessageListProps {
   onJoinInvite?: (inviteCode: string, serverId: string) => void;
 }
 
-const QUICK_REACTIONS = ['❤️', '🔥', '👍', '😂', '😮', '🎉'];
+const QUICK_REACTIONS = [
+  '❤️',
+  '🔥',
+  '👍',
+  '👎',
+  '😂',
+  '😮',
+  '😢',
+  '👏',
+  '🎉',
+  '💯',
+  '🚀',
+  '🙏',
+  '👀',
+  '✅',
+  '✨',
+  '🤝',
+  '🫡',
+  '🥳',
+];
 
 const CALLOUT_STYLES: Record<
   MessageCalloutType,
@@ -349,6 +368,24 @@ export function MessageList({
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages.length]);
 
+  useEffect(() => {
+    if (!reactionPickerFor) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setReactionPickerFor(null);
+    };
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[data-reaction-popover="true"]')) return;
+      setReactionPickerFor(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('pointerdown', onPointerDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('pointerdown', onPointerDown);
+    };
+  }, [reactionPickerFor]);
+
   const groups = groupMessages(messages);
 
   const startEdit = (msg: ChatMessage) => {
@@ -438,15 +475,23 @@ export function MessageList({
                 >
                   {/* Hover action toolbar */}
                   {!isEditing && (
-                    <div className="opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity absolute right-2 -top-3 z-10 flex items-center gap-0.5 p-0.5 rounded-xl bg-[#1A1C23] border border-white/10 shadow-lg">
+                    <div
+                      data-reaction-popover="true"
+                      className={`${reactionPickerFor === msg.id ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus-within:opacity-100'} transition-opacity absolute right-2 -top-3 z-10 flex items-center gap-0.5 p-0.5 rounded-xl bg-[#1A1C23] border border-white/10 shadow-lg`}
+                    >
                       <button
                         type="button"
+                        data-testid="message-add-reaction-btn"
                         onClick={() =>
                           setReactionPickerFor(reactionPickerFor === msg.id ? null : msg.id)
                         }
                         aria-label="Tepki ekle"
                         title="Tepki ekle"
-                        className="p-1.5 rounded-lg text-zinc-300 hover:text-[#F5C56B] hover:bg-white/10"
+                        className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                          reactionPickerFor === msg.id
+                            ? 'text-[#F5C56B] bg-[#E8A33D]/15'
+                            : 'text-zinc-300 hover:text-[#F5C56B] hover:bg-white/10'
+                        }`}
                       >
                         <SmilePlus className="w-3.5 h-3.5" />
                       </button>
@@ -455,7 +500,7 @@ export function MessageList({
                         onClick={() => onReply(msg)}
                         aria-label="Mesajı yanıtla"
                         title="Yanıtla"
-                        className="p-1.5 rounded-lg text-zinc-300 hover:text-[#F5C56B] hover:bg-white/10"
+                        className="p-1.5 rounded-lg text-zinc-300 hover:text-[#F5C56B] hover:bg-white/10 cursor-pointer"
                       >
                         <Reply className="w-3.5 h-3.5" />
                       </button>
@@ -465,7 +510,7 @@ export function MessageList({
                           onClick={() => startEdit(msg)}
                           aria-label="Mesajı düzenle"
                           title="Düzenle"
-                          className="p-1.5 rounded-lg text-zinc-300 hover:text-white hover:bg-white/10"
+                          className="p-1.5 rounded-lg text-zinc-300 hover:text-white hover:bg-white/10 cursor-pointer"
                         >
                           <Pencil className="w-3.5 h-3.5" />
                         </button>
@@ -477,7 +522,7 @@ export function MessageList({
                           onClick={() => void triggerDelete(msg.id)}
                           aria-label="Mesajı sil"
                           title="Sil"
-                          className="p-1.5 rounded-lg text-zinc-300 hover:text-rose-400 hover:bg-rose-500/10 disabled:opacity-40"
+                          className="p-1.5 rounded-lg text-zinc-300 hover:text-rose-400 hover:bg-rose-500/10 disabled:opacity-40 cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -487,21 +532,37 @@ export function MessageList({
 
                   {/* Quick reaction picker popover */}
                   {reactionPickerFor === msg.id && (
-                    <div className="absolute right-2 top-6 z-20 flex items-center gap-1 p-1.5 rounded-xl bg-[#1A1C23] border border-white/15 shadow-xl">
-                      {QUICK_REACTIONS.map((emoji) => (
-                        <button
-                          key={emoji}
-                          type="button"
-                          onClick={() => {
-                            onToggleReaction(msg.id, emoji);
-                            setReactionPickerFor(null);
-                          }}
-                          aria-label={`Tepki ver: ${emoji}`}
-                          className="w-7 h-7 rounded-lg hover:bg-white/10 flex items-center justify-center text-base transition-transform hover:scale-110"
-                        >
-                          {emoji}
-                        </button>
-                      ))}
+                    <div
+                      data-reaction-popover="true"
+                      data-testid="message-reaction-picker"
+                      role="menu"
+                      aria-label="Mesaja tepki seç"
+                      className="absolute right-2 top-6 z-20 grid grid-cols-6 gap-1 p-2 rounded-2xl bg-[#1A1C23] border border-white/15 shadow-2xl"
+                    >
+                      {QUICK_REACTIONS.map((emoji) => {
+                        const alreadyReacted = msg.reactions.some(
+                          (r) => r.emoji === emoji && r.userIds.includes(currentUserId),
+                        );
+                        return (
+                          <button
+                            key={emoji}
+                            type="button"
+                            onClick={() => {
+                              onToggleReaction(msg.id, emoji);
+                              setReactionPickerFor(null);
+                            }}
+                            aria-label={`Tepki ver: ${emoji}`}
+                            aria-pressed={alreadyReacted}
+                            className={`w-8 h-8 rounded-lg flex items-center justify-center text-base transition-transform hover:scale-110 cursor-pointer ${
+                              alreadyReacted
+                                ? 'bg-[#E8A33D]/25 border border-[#E8A33D]/55'
+                                : 'hover:bg-white/10'
+                            }`}
+                          >
+                            {emoji}
+                          </button>
+                        );
+                      })}
                     </div>
                   )}
 
@@ -542,20 +603,35 @@ export function MessageList({
 
                     <div className="min-w-0 flex-1">
                       {isHead && (
-                        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 mb-0.5">
-                          <button
-                            type="button"
-                            onClick={() => onOpenProfile?.(msg.author.id)}
-                            className="font-display text-sm font-semibold text-white hover:text-[#F8D082] hover:underline truncate max-w-[160px] sm:max-w-none text-left transition-colors"
-                          >
-                            {msg.author.displayName}
-                          </button>
-                          <span className="text-xs text-zinc-500 truncate max-w-[120px] sm:max-w-none">
-                            @{msg.author.username}
-                          </span>
-                          <span className="text-[11px] font-mono-nums text-zinc-500 whitespace-nowrap shrink-0">
-                            {formatMessageTimestamp(msg.createdAt, undefined, timeFormat)}
-                          </span>
+                        <div className="flex flex-wrap items-center justify-between gap-2 mb-0.5">
+                          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 min-w-0">
+                            <button
+                              type="button"
+                              onClick={() => onOpenProfile?.(msg.author.id)}
+                              className="font-display text-sm font-semibold text-white hover:text-[#F8D082] hover:underline truncate max-w-[160px] sm:max-w-none text-left transition-colors"
+                            >
+                              {msg.author.displayName}
+                            </button>
+                            <span className="text-xs text-zinc-500 truncate max-w-[120px] sm:max-w-none">
+                              @{msg.author.username}
+                            </span>
+                            <span className="text-[11px] font-mono-nums text-zinc-500 whitespace-nowrap shrink-0">
+                              {formatMessageTimestamp(msg.createdAt, undefined, timeFormat)}
+                            </span>
+                          </div>
+                          {!isEditing && (
+                            <button
+                              type="button"
+                              data-reaction-popover="true"
+                              onClick={() =>
+                                setReactionPickerFor(reactionPickerFor === msg.id ? null : msg.id)
+                              }
+                              aria-label="Mesaja tepki ekle"
+                              className="sm:hidden p-1 rounded-lg text-zinc-400 hover:text-[#F5C56B] hover:bg-white/10"
+                            >
+                              <SmilePlus className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                         </div>
                       )}
 
@@ -739,16 +815,18 @@ export function MessageList({
 
                       {/* Reactions */}
                       {msg.reactions.length > 0 && (
-                        <div className="mt-1.5 flex flex-wrap gap-1.5">
+                        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                           {msg.reactions.map((r) => {
                             const reacted = r.userIds.includes(currentUserId);
                             return (
                               <button
                                 key={r.emoji}
                                 type="button"
+                                data-testid="message-reaction-chip"
                                 onClick={() => onToggleReaction(msg.id, r.emoji)}
                                 aria-label={`Tepki ${r.emoji}, ${r.count} kişi`}
-                                className={`px-2 py-0.5 rounded-lg text-xs flex items-center gap-1.5 border transition-colors ${
+                                aria-pressed={reacted}
+                                className={`px-2 py-0.5 rounded-lg text-xs flex items-center gap-1.5 border transition-colors cursor-pointer ${
                                   reacted
                                     ? 'bg-[#E8A33D]/18 border-[#E8A33D]/45 text-[#F8D082]'
                                     : 'bg-[#17191F] border-white/10 text-zinc-300 hover:border-white/20'
@@ -759,6 +837,18 @@ export function MessageList({
                               </button>
                             );
                           })}
+                          <button
+                            type="button"
+                            data-reaction-popover="true"
+                            onClick={() =>
+                              setReactionPickerFor(reactionPickerFor === msg.id ? null : msg.id)
+                            }
+                            aria-label="Başka tepki ekle"
+                            title="Başka tepki ekle"
+                            className="px-2 py-0.5 rounded-lg text-xs flex items-center justify-center bg-[#17191F] border border-white/10 text-zinc-400 hover:text-[#F5C56B] hover:border-[#E8A33D]/35 transition-colors cursor-pointer"
+                          >
+                            <SmilePlus className="w-3.5 h-3.5" />
+                          </button>
                         </div>
                       )}
                     </div>

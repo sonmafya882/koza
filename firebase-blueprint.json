@@ -107,6 +107,14 @@
           "type": "string",
           "maxLength": 80
         },
+        "statusEmoji": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "profileTitle": {
+          "type": "string",
+          "maxLength": 40
+        },
         "presenceStatus": {
           "type": "string",
           "enum": ["online", "busy", "dnd", "invisible"]
@@ -281,6 +289,13 @@
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
+        "visibility": {
+          "type": "string",
+          "enum": ["private", "public"]
+        },
+        "memberLimit": {
+          "type": "number"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -346,6 +361,10 @@
           "type": "array",
           "description": "Assigned custom role IDs for this member inside the server."
         },
+        "permissions": {
+          "type": "object",
+          "description": "Computed effective role permissions synced by server role managers."
+        },
         "joinedAt": {
           "type": "string",
           "format": "date-time"
@@ -369,7 +388,7 @@
     },
     "ServerRoleDoc": {
       "title": "ServerRoleDoc",
-      "description": "Custom colored role inside a server.",
+      "description": "Custom colored role with granular moderation & management permissions.",
       "type": "object",
       "properties": {
         "id": {
@@ -401,6 +420,10 @@
         "hoist": {
           "type": "boolean"
         },
+        "permissions": {
+          "type": "object",
+          "description": "Role permission flags (administrator, kickVoice, muteVoice, banMembers, etc.)."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -411,6 +434,53 @@
         }
       },
       "required": ["id", "serverId", "name", "color", "position", "hoist", "createdAt", "updatedAt"]
+    },
+    "ServerBanDoc": {
+      "title": "ServerBanDoc",
+      "description": "Server ban entry preventing banned user from rejoining.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "username": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "avatarUrl": {
+          "type": "string",
+          "maxLength": 150000
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "bannedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "bannedByName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "username", "displayName", "reason", "bannedBy", "bannedByName", "createdAt"]
     },
     "ChannelDoc": {
       "title": "ChannelDoc",
@@ -442,10 +512,20 @@
           "type": "string",
           "enum": ["text", "media", "voice", "announcement", "poll", "forum"]
         },
+        "readOnly": {
+          "type": "boolean"
+        },
+        "voiceLimit": {
+          "type": "number"
+        },
         "position": {
           "type": "number"
         },
         "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
           "type": "string",
           "format": "date-time"
         }
@@ -759,6 +839,13 @@
         },
         "streamStartedAt": {
           "type": "number"
+        },
+        "serverMuted": {
+          "type": "boolean"
+        },
+        "mutedBy": {
+          "type": "string",
+          "maxLength": 128
         },
         "joinedAt": {
           "type": "string",
@@ -1186,6 +1273,10 @@
     "/servers/{serverId}/roles/{roleId}": {
       "schema": { "$ref": "#/entities/ServerRoleDoc" },
       "description": "Custom roles inside a server."
+    },
+    "/servers/{serverId}/bans/{userId}": {
+      "schema": { "$ref": "#/entities/ServerBanDoc" },
+      "description": "Banned members for a server."
     },
     "/servers/{serverId}/channels/{channelId}": {
       "schema": { "$ref": "#/entities/ChannelDoc" },

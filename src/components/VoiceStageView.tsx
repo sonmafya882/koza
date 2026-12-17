@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   AudioLines,
+  Ban,
   Camera,
   ExternalLink,
   HeadphoneOff,
@@ -49,6 +50,7 @@ interface VoiceStageViewProps {
   participants: VoiceParticipant[];
   currentUserId: string;
   muted: boolean;
+  serverMuted?: boolean;
   deafened: boolean;
   listenOnly: boolean;
   inputMode: 'vad' | 'ptt';
@@ -64,7 +66,19 @@ interface VoiceStageViewProps {
   localVideoStream?: MediaStream | null;
   remoteVideoStreams?: Record<string, MediaStream>;
   streamError?: string | null;
+  voiceNotice?: string | null;
+  canKickVoice?: boolean;
+  canMuteVoice?: boolean;
+  canBanMembers?: boolean;
+  canModerateUser?: (targetUserId: string) => boolean;
+  selfMonitor?: boolean;
+  localMicLevel?: number;
+  onToggleSelfMonitor?: () => void;
+  onKickParticipant?: (userId: string) => Promise<void> | void;
+  onToggleParticipantMute?: (userId: string, nextServerMuted: boolean) => Promise<void> | void;
+  onBanParticipant?: (userId: string) => void;
   onDismissStreamError?: () => void;
+  onDismissVoiceNotice?: () => void;
   onOpenGoLive?: () => void;
   onStopStream?: () => void;
   onUnlockAudio: () => void;
@@ -93,6 +107,7 @@ export function VoiceStageView({
   participants,
   currentUserId,
   muted,
+  serverMuted = false,
   deafened,
   listenOnly,
   inputMode,
@@ -108,7 +123,19 @@ export function VoiceStageView({
   localVideoStream = null,
   remoteVideoStreams = {},
   streamError = null,
+  voiceNotice = null,
+  canKickVoice = false,
+  canMuteVoice = false,
+  canBanMembers = false,
+  canModerateUser,
+  selfMonitor = false,
+  localMicLevel = 0,
+  onToggleSelfMonitor,
+  onKickParticipant,
+  onToggleParticipantMute,
+  onBanParticipant,
   onDismissStreamError,
+  onDismissVoiceNotice,
   onOpenGoLive,
   onStopStream,
   onUnlockAudio,
@@ -299,7 +326,9 @@ export function VoiceStageView({
               </span>
               <span className="inline-flex items-center gap-1 text-zinc-300 font-mono-nums">
                 <Users className="w-3 h-3 text-[#2EC486]" />
-                {participants.length} katılımcı
+                {channel.voiceLimit
+                  ? `${participants.length} / ${channel.voiceLimit} katılımcı`
+                  : `${participants.length} katılımcı`}
               </span>
               {inputMode === 'ptt' && (
                 <>
@@ -347,6 +376,24 @@ export function VoiceStageView({
 
       {/* Main Scrollable Stage Body */}
       <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-6">
+        {voiceNotice && (
+          <div
+            role="status"
+            className="max-w-5xl mx-auto px-4 py-2.5 rounded-xl bg-[#E8A33D]/15 border border-[#E8A33D]/35 text-xs text-[#F8D082] flex items-center justify-between gap-3"
+          >
+            <span>{voiceNotice}</span>
+            {onDismissVoiceNotice && (
+              <button
+                type="button"
+                onClick={onDismissVoiceNotice}
+                aria-label="Ses bildirimini kapat"
+                className="p-1 rounded-lg hover:bg-white/10 text-zinc-300 hover:text-white shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        )}
         {streamError && (
           <div
             role="alert"
@@ -644,8 +691,13 @@ export function VoiceStageView({
                   </div>
 
                   {/* Audio status footer */}
-                  <div className="mt-3 pt-2.5 border-t border-white/[0.06] w-full flex items-center justify-center gap-2 text-xs">
-                    {p.deafened ? (
+                  <div className="mt-3 pt-2.5 border-t border-white/[0.06] w-full flex flex-col items-center gap-2 text-xs">
+                    {p.serverMuted ? (
+                      <span className="inline-flex items-center gap-1 text-rose-300 font-semibold">
+                        <MicOff className="w-3.5 h-3.5" />
+                        <span>Yetkili Susturması</span>
+                      </span>
+                    ) : p.deafened ? (
                       <span className="inline-flex items-center gap-1 text-rose-300 font-medium">
                         <HeadphoneOff className="w-3.5 h-3.5" />
                         <span>Kulaklık Kapalı</span>
@@ -664,6 +716,49 @@ export function VoiceStageView({
                         <Mic className="w-3.5 h-3.5" />
                         <span>{isSpeaking ? 'Ses İletiliyor' : 'Mikrofon Açık'}</span>
                       </span>
+                    )}
+
+                    {!isMe && canModerateUser?.(p.userId) && (canMuteVoice || canKickVoice || canBanMembers) && (
+                      <div className="flex flex-wrap items-center justify-center gap-1.5 pt-1">
+                        {canMuteVoice && onToggleParticipantMute && (
+                          <button
+                            type="button"
+                            onClick={() => void onToggleParticipantMute(p.userId, !p.serverMuted)}
+                            className={`px-2 py-1 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                              p.serverMuted
+                                ? 'bg-[#2EC486]/15 hover:bg-[#2EC486]/25 border-[#2EC486]/35 text-[#7CE5B5]'
+                                : 'bg-white/[0.05] hover:bg-white/10 border-white/10 text-zinc-200'
+                            }`}
+                          >
+                            {p.serverMuted ? (
+                              <Mic className="w-3 h-3" />
+                            ) : (
+                              <MicOff className="w-3 h-3 text-amber-300" />
+                            )}
+                            <span>{p.serverMuted ? 'Sesi Aç' : 'Sustur'}</span>
+                          </button>
+                        )}
+                        {canKickVoice && onKickParticipant && (
+                          <button
+                            type="button"
+                            onClick={() => void onKickParticipant(p.userId)}
+                            className="px-2 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                          >
+                            <PhoneOff className="w-3 h-3" />
+                            <span>Sesten At</span>
+                          </button>
+                        )}
+                        {canBanMembers && onBanParticipant && (
+                          <button
+                            type="button"
+                            onClick={() => onBanParticipant(p.userId)}
+                            className="px-2 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                          >
+                            <Ban className="w-3 h-3" />
+                            <span>Yasakla</span>
+                          </button>
+                        )}
+                      </div>
                     )}
                   </div>
                 </div>
@@ -724,18 +819,62 @@ export function VoiceStageView({
             </button>
           )}
 
+          {onToggleSelfMonitor && (
+            <button
+              type="button"
+              data-testid="stage-self-monitor-btn"
+              onClick={onToggleSelfMonitor}
+              aria-pressed={selfMonitor}
+              title="Kendi sesini canlı olarak kulaklıktan duy (geri bildirim kontrolü)"
+              className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 whitespace-nowrap transition-colors cursor-pointer ${
+                selfMonitor
+                  ? 'bg-[#E8A33D]/20 text-[#F5C56B] border border-[#E8A33D]/45'
+                  : 'bg-[#1C2029] text-zinc-200 hover:bg-[#252A36] border border-white/10'
+              }`}
+            >
+              <Volume2 className={`w-4 h-4 ${selfMonitor ? 'text-[#E8A33D]' : 'text-zinc-400'}`} />
+              <span>{selfMonitor ? 'Sesimi Duy: Açık' : 'Sesimi Duy'}</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={onToggleMute}
             aria-pressed={muted}
+            title={
+              serverMuted
+                ? 'Yetkili tarafından seste susturuldunuz'
+                : muted
+                  ? 'Mikrofonu Aç'
+                  : 'Mikrofonu Kapat'
+            }
             className={`px-4 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 whitespace-nowrap transition-colors ${
-              muted
-                ? 'bg-rose-500/20 text-rose-200 hover:bg-rose-500/30 border border-rose-500/30'
-                : 'bg-[#1C2029] text-white hover:bg-[#252A36] border border-white/10'
+              serverMuted
+                ? 'bg-rose-500/25 text-rose-200 border border-rose-500/40 cursor-not-allowed'
+                : muted
+                  ? 'bg-rose-500/20 text-rose-200 hover:bg-rose-500/30 border border-rose-500/30'
+                  : 'bg-[#1C2029] text-white hover:bg-[#252A36] border border-white/10'
             }`}
           >
-            {muted ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4 text-[#2EC486]" />}
-            <span>{muted ? 'Mikrofon Kapalı' : 'Mikrofon Açık'}</span>
+            {muted || serverMuted ? (
+              <MicOff className="w-4 h-4" />
+            ) : (
+              <Mic className="w-4 h-4 text-[#2EC486]" />
+            )}
+            <span>
+              {serverMuted ? 'Yetkili Susturdu' : muted ? 'Mikrofon Kapalı' : 'Mikrofon Açık'}
+            </span>
+            {!muted && !serverMuted && !deafened && (
+              <span
+                aria-hidden="true"
+                className="w-10 h-1.5 rounded-full bg-white/10 overflow-hidden inline-block"
+              >
+                <span
+                  className="block h-full bg-[#2EC486] transition-all duration-75"
+                  style={{ width: `${Math.min(100, Math.max(8, localMicLevel))}%` }}
+                />
+              </span>
+            )}
           </button>
 
           <button

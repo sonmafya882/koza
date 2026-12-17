@@ -11,12 +11,16 @@ export interface UserProfile {
   bannerColor?: string;
   bannerUrl?: string | null;
   customStatus?: string;
+  statusEmoji?: string;
+  profileTitle?: string;
   presenceStatus?: PresenceStatus;
   accentColor?: string;
   email?: string | null;
   emailVerified?: boolean;
   roleIds?: string[];
+  permissions?: RolePermissions;
   online: boolean;
+  lastSeenAt?: number;
   createdAt: number;
 }
 
@@ -104,6 +108,8 @@ export interface Channel {
   name: string;
   topic: string;
   type: ChannelType;
+  readOnly?: boolean;
+  voiceLimit?: number | null;
   position: number;
   createdAt: number;
 }
@@ -178,6 +184,8 @@ export interface VoiceParticipant {
   serverId: string;
   muted: boolean;
   deafened: boolean;
+  serverMuted?: boolean;
+  mutedBy?: string | null;
   speaking: boolean;
   isStreaming?: boolean;
   streamTitle?: string;
@@ -197,7 +205,12 @@ export interface VoiceSettings {
   vadSensitivity: number; // 0.005..0.08
   inputMode: 'vad' | 'ptt';
   pttKey: string;
+  selfMonitor: boolean;
+  selfMonitorVolume: number; // 0..100
+  voiceClarity: boolean;
 }
+
+export type SidebarLayoutMode = 'discord' | 'drawer';
 
 export interface AppPreferences {
   soundEffects: boolean;
@@ -209,16 +222,33 @@ export interface AppPreferences {
   largeMediaPreview: boolean;
   sendTypingIndicator: boolean;
   themeSurface: 'obsidian' | 'midnight' | 'charcoal';
+  sidebarLayout: SidebarLayoutMode;
   dmNotifications: boolean;
   mentionSound: boolean;
   voiceJoinSound: boolean;
   autoOpenVoiceStage: boolean;
-  showSpotifyEdgeHandle: boolean;
+  desktopNotifications: boolean;
+  messagePreviewNotification: boolean;
+  showOnlineStatus: boolean;
+  showStatusInServers: boolean;
+  allowDmFromNonFriends: boolean;
 }
 
 export interface WebRtcSignalPayload {
   sdp?: RTCSessionDescriptionInit;
   candidate?: RTCIceCandidateInit;
+}
+
+export interface RolePermissions {
+  administrator: boolean;
+  manageServer: boolean;
+  manageRoles: boolean;
+  manageChannels: boolean;
+  kickVoice: boolean;
+  muteVoice: boolean;
+  banMembers: boolean;
+  manageMessages: boolean;
+  createInvites: boolean;
 }
 
 export interface ServerRole {
@@ -228,8 +258,22 @@ export interface ServerRole {
   color: string;
   position: number;
   hoist?: boolean;
+  permissions?: RolePermissions;
   createdAt: number;
 }
+
+export interface ServerBan {
+  uid: string;
+  username: string;
+  displayName: string;
+  avatarUrl: string | null;
+  reason: string;
+  bannedBy: string;
+  bannedByName: string;
+  createdAt: number;
+}
+
+export type ServerVisibility = 'private' | 'public';
 
 export interface ServerSummary {
   id: string;
@@ -239,6 +283,8 @@ export interface ServerSummary {
   avatarUrl: string | null;
   inviteCode: string;
   ownerId: string;
+  visibility?: ServerVisibility;
+  memberLimit?: number | null;
   channels: Channel[];
   roles?: ServerRole[];
   createdAt: number;

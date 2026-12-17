@@ -1,10 +1,14 @@
 import type { FirestoreSettings } from 'firebase/firestore';
 
 export function getFirestoreTransportSettings(): FirestoreSettings {
-  // Force clean request/response long-polling so buffering proxies, VPNs,
-  // or restrictive networks do not stall streaming WebChannel for 10 seconds.
+  // Force clean request/response long-polling with a 25s hanging-GET timeout
+  // so buffering proxies, VPNs, or NAT gateways do not stall or prematurely
+  // drop the Firestore WebChannel stream.
   return {
     experimentalForceLongPolling: true,
+    experimentalLongPollingOptions: {
+      timeoutSeconds: 25,
+    },
   };
 }
 

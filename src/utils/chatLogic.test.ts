@@ -1,29 +1,54 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildProfileCacheKey,
+  canUserWriteToChannel,
   categorizeChannels,
   clampChannelSidebarWidth,
   clampVoiceVolume,
   classifyAttachmentKind,
+  computeSelfMonitorGain,
+  DEFAULT_APP_PREFS,
+  DEFAULT_PROTECTED_SERVER_ID,
+  DEFAULT_VOICE_SETTINGS,
   deriveUsernameFromEmail,
+  EMPTY_ROLE_PERMISSIONS,
   filterGifCatalog,
   formatFileSize,
+  formatVoiceCapacityBadge,
   GIF_CATALOG,
   groupMessages,
   groupVoiceParticipantsByChannel,
   inferMimeTypeFromFileName,
+  isPublicCommunityThresholdMet,
+  isUserEffectivelyOnline,
   isValidEmailAddress,
   isValidGifUrl,
+  isVoiceChannelFull,
   makeServerInitials,
   normalizeInviteCode,
+  normalizeServerVisibility,
+  parseCachedUserProfile,
   parseHttpRange,
+  PRESENCE_STALE_AFTER_MS,
+  PUBLIC_DIRECTORY_MIN_MEMBERS,
   resolveAttachmentPreviewMode,
+  sanitizeAppPreferences,
+  sanitizeChannelNameSlug,
   sanitizeFileName,
+  sanitizeServerMemberLimit,
+  sanitizeVoiceLimit,
+  sanitizeVoiceSettings,
+  SERVER_TEMPLATES,
+  shouldHideServerMembers,
   shouldInitiateWebRtcPeer,
   shouldOpenPullDrawer,
   SIDEBAR_DEFAULT_WIDTH,
   SIDEBAR_MAX_WIDTH,
   SIDEBAR_MIN_WIDTH,
+  STUDIO_ACCENT_COLORS,
+  STUDIO_BANNER_COLORS,
+  toggleReactionInList,
   upsertMessageIdempotent,
   validateAuthInput,
   validateEmailAuthInput,
@@ -735,4 +760,335 @@ test('classifyScreenShareError distinguishes permissions policy, user gesture, s
   assert.equal(cancelTop.showNewTabHint, false);
 });
 
+test('role permissions, moderation checks, and seeded demo member detection work accurately', async () => {
+  const {
+    ALL_ROLE_PERMISSIONS,
+    DEFAULT_SERVER_ROLE_PRESETS,
+    EMPTY_ROLE_PERMISSIONS,
+    canModerateTargetMember,
+    isSeededOrDemoMemberRecord,
+    normalizeRolePermissions,
+    resolveMemberPermissions,
+  } = await import('./chatLogic');
+
+  assert.deepEqual(
+    DEFAULT_SERVER_ROLE_PRESETS.map((r) => r.name),
+    ['Kurucu', 'Admin', 'Yönetici', 'Üye'],
+  );
+
+  const normalizedAdmin = normalizeRolePermissions({ administrator: true, manageServer: false });
+  assert.equal(normalizedAdmin.administrator, true);
+  assert.equal(normalizedAdmin.kickVoice, true);
+  assert.equal(normalizedAdmin.muteVoice, true);
+  assert.equal(normalizedAdmin.banMembers, true);
+
+  const ownerPerms = resolveMemberPermissions({
+    memberId: 'u_owner',
+    serverOwnerId: 'u_owner',
+    serverId: 'srv_custom',
+    roles: [],
+  });
+  assert.deepEqual(ownerPerms, ALL_ROLE_PERMISSIONS);
+
+  const yoneticiRole = {
+    id: 'rol_yonetici',
+    serverId: 'srv_custom',
+    name: 'Yönetici',
+    color: '#2EC486',
+    position: 60,
+    hoist: true,
+    permissions: DEFAULT_SERVER_ROLE_PRESETS[2].permissions,
+    createdAt: 1,
+  };
+
+  const yoneticiPerms = resolveMemberPermissions({
+    memberId: 'u_mod',
+    memberRoleIds: ['rol_yonetici'],
+    serverOwnerId: 'u_owner',
+    serverId: 'srv_custom',
+    roles: [yoneticiRole],
+  });
+  assert.equal(yoneticiPerms.kickVoice, true);
+  assert.equal(yoneticiPerms.muteVoice, true);
+  assert.equal(yoneticiPerms.banMembers, true);
+  assert.equal(yoneticiPerms.manageServer, false);
+
+  assert.equal(
+    canModerateTargetMember({
+      actorId: 'u_mod',
+      targetId: 'u_member',
+      serverOwnerId: 'u_owner',
+      actorPerms: yoneticiPerms,
+      action: 'kickVoice',
+    }),
+    true,
+  );
+  assert.equal(
+    canModerateTargetMember({
+      actorId: 'u_mod',
+      targetId: 'u_owner',
+      serverOwnerId: 'u_owner',
+      actorPerms: yoneticiPerms,
+      action: 'banMembers',
+    }),
+    false,
+  );
+  assert.equal(
+    canModerateTargetMember({
+      actorId: 'u_mod',
+      targetId: 'u_mod',
+      serverOwnerId: 'u_owner',
+      actorPerms: yoneticiPerms,
+      action: 'muteVoice',
+    }),
+    false,
+  );
+  assert.equal(
+    canModerateTargetMember({
+      actorId: 'u_plain',
+      targetId: 'u_member',
+      serverOwnerId: 'u_owner',
+      actorPerms: EMPTY_ROLE_PERMISSIONS,
+      action: 'muteVoice',
+    }),
+    false,
+  );
+
+  assert.equal(
+    isSeededOrDemoMemberRecord({ uid: 'demo_123', username: 'user1', displayName: 'User 1' }),
+    true,
+  );
+  assert.equal(
+    isSeededOrDemoMemberRecord({
+      uid: 'abc123',
+      username: 'deneme',
+      displayName: 'Deneme Kullanıcısı',
+    }),
+    true,
+  );
+  assert.equal(
+    isSeededOrDemoMemberRecord({
+      uid: 'xyz999',
+      username: 'koreli',
+      displayName: 'Koreli',
+    }),
+    true,
+  );
+  assert.equal(
+    isSeededOrDemoMemberRecord({
+      uid: 'z733Zc6TlxVlMuBMFuU0UVRFWDI3',
+      username: 'siyahsancak882',
+      displayName: 'Siyah Sancak',
+    }),
+    false,
+  );
+});
+
+test('channel write locks, Kora Topluluk hidden members, voice clarity/monitor, and app prefs sanitize correctly', () => {
+  // Channel write permissions
+  assert.deepEqual(canUserWriteToChannel({ type: 'text', readOnly: false }, EMPTY_ROLE_PERMISSIONS, false), {
+    allowed: true,
+    reason: null,
+  });
+  const lockedNonMod = canUserWriteToChannel({ type: 'text', readOnly: true }, EMPTY_ROLE_PERMISSIONS, false);
+  assert.equal(lockedNonMod.allowed, false);
+  assert.ok(lockedNonMod.reason?.includes('salt okunur'));
+
+  const lockedManager = canUserWriteToChannel(
+    { type: 'announcement', readOnly: true },
+    { ...EMPTY_ROLE_PERMISSIONS, manageChannels: true },
+    false,
+  );
+  assert.equal(lockedManager.allowed, true);
+
+  const lockedOwner = canUserWriteToChannel({ type: 'text', readOnly: true }, EMPTY_ROLE_PERMISSIONS, true);
+  assert.equal(lockedOwner.allowed, true);
+
+  const voiceWrite = canUserWriteToChannel({ type: 'voice', readOnly: false }, EMPTY_ROLE_PERMISSIONS, true);
+  assert.equal(voiceWrite.allowed, false);
+
+  // Kora Topluluk member sidebar hiding only
+  assert.equal(shouldHideServerMembers('server', DEFAULT_PROTECTED_SERVER_ID), true);
+  assert.equal(shouldHideServerMembers('server', 'srv_custom_123'), false);
+  assert.equal(shouldHideServerMembers('dm', DEFAULT_PROTECTED_SERVER_ID), false);
+  assert.equal(shouldHideServerMembers('dm', null), false);
+
+  // Channel slug sanitizer
+  assert.equal(sanitizeChannelNameSlug('  Genel Sohbet #1!! '), 'genel-sohbet-1');
+  assert.equal(sanitizeChannelNameSlug('oyun--odası'), 'oyun-odası');
+
+  // Voice settings sanitization (clarity & self-monitor)
+  assert.deepEqual(sanitizeVoiceSettings(null), DEFAULT_VOICE_SETTINGS);
+  const customVoice = sanitizeVoiceSettings({
+    selfMonitor: true,
+    selfMonitorVolume: 180,
+    voiceClarity: false,
+    vadSensitivity: 0.2,
+  });
+  assert.equal(customVoice.selfMonitor, true);
+  assert.equal(customVoice.selfMonitorVolume, 100);
+  assert.equal(customVoice.voiceClarity, false);
+  assert.equal(customVoice.vadSensitivity, 0.08);
+
+  // App preferences sanitization (layout, notifications, privacy, zero spotify fields)
+  assert.deepEqual(sanitizeAppPreferences(null), DEFAULT_APP_PREFS);
+  const sanitizedPrefs = sanitizeAppPreferences({
+    sidebarLayout: 'drawer',
+    desktopNotifications: true,
+    messagePreviewNotification: false,
+    showOnlineStatus: false,
+    showStatusInServers: false,
+    allowDmFromNonFriends: false,
+    showSpotifyEdgeHandle: true,
+  });
+  assert.equal(sanitizedPrefs.sidebarLayout, 'drawer');
+  assert.equal(sanitizedPrefs.desktopNotifications, true);
+  assert.equal(sanitizedPrefs.messagePreviewNotification, false);
+  assert.equal(sanitizedPrefs.showOnlineStatus, false);
+  assert.equal(sanitizedPrefs.showStatusInServers, false);
+  assert.equal(sanitizedPrefs.allowDmFromNonFriends, false);
+  assert.equal('showSpotifyEdgeHandle' in sanitizedPrefs, false);
+
+  // Studio palettes are distinct & non-empty
+  assert.ok(STUDIO_BANNER_COLORS.length >= 6);
+  assert.ok(STUDIO_ACCENT_COLORS.length >= 6);
+});
+
+test('isUserEffectivelyOnline marks stale, missing-heartbeat, background/offline, or invisible users as offline', () => {
+  const now = 1_750_000_000_000;
+  assert.equal(
+    isUserEffectivelyOnline({ online: true, presenceStatus: 'online', lastSeenAt: now - 30_000 }, now),
+    true,
+  );
+  assert.equal(
+    isUserEffectivelyOnline({ online: true, presenceStatus: 'busy', lastSeenAt: now - PRESENCE_STALE_AFTER_MS }, now),
+    true,
+  );
+  assert.equal(
+    isUserEffectivelyOnline({ online: true, presenceStatus: 'online', lastSeenAt: now - PRESENCE_STALE_AFTER_MS - 1 }, now),
+    false,
+  );
+  assert.equal(
+    isUserEffectivelyOnline({ online: true, presenceStatus: 'online', lastSeenAt: 0 }, now),
+    false,
+  );
+  assert.equal(
+    isUserEffectivelyOnline({ online: true, presenceStatus: 'online' }, now),
+    false,
+  );
+  assert.equal(
+    isUserEffectivelyOnline({ online: false, presenceStatus: 'online', lastSeenAt: now - 1000 }, now),
+    false,
+  );
+  assert.equal(
+    isUserEffectivelyOnline({ online: true, presenceStatus: 'invisible', lastSeenAt: now - 1000 }, now),
+    false,
+  );
+});
+
+test('mergeServerCoMembers prefers freshest presence snapshot across servers', async () => {
+  const { mergeServerCoMembers } = await import('./chatLogic');
+  const merged = mergeServerCoMembers('me', {
+    srvA: [{ id: 'u1', displayName: 'Ali', online: true, lastSeenAt: 1000 }],
+    srvB: [{ id: 'u1', displayName: 'Ali', online: false, lastSeenAt: 2000 }],
+  });
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].online, false);
+  assert.equal(merged[0].lastSeenAt, 2000);
+});
+
+test('toggleReactionInList adds, increments, decrements, removes at zero, and enforces cap', () => {
+  let list = toggleReactionInList([], '🔥', 'u1');
+  assert.deepEqual(list, [{ emoji: '🔥', count: 1, userIds: ['u1'] }]);
+
+  list = toggleReactionInList(list, '🔥', 'u2');
+  assert.deepEqual(list, [{ emoji: '🔥', count: 2, userIds: ['u1', 'u2'] }]);
+
+  list = toggleReactionInList(list, '❤️', 'u1');
+  assert.equal(list.length, 2);
+
+  list = toggleReactionInList(list, '🔥', 'u1');
+  assert.deepEqual(list[0], { emoji: '🔥', count: 1, userIds: ['u2'] });
+
+  list = toggleReactionInList(list, '🔥', 'u2');
+  assert.deepEqual(list, [{ emoji: '❤️', count: 1, userIds: ['u1'] }]);
+
+  const full = Array.from({ length: 25 }, (_, i) => ({
+    emoji: `e${i}`,
+    count: 1,
+    userIds: ['u1'],
+  }));
+  const capped = toggleReactionInList(full, '🆕', 'u1', 25);
+  assert.equal(capped.length, 25);
+  assert.equal(capped.some((r) => r.emoji === '🆕'), false);
+});
+
+test('computeSelfMonitorGain returns zero when inactive/muted and boosts active sidetone clearly', () => {
+  assert.equal(computeSelfMonitorGain(65, false), 0);
+  assert.equal(computeSelfMonitorGain(0, true), 0);
+  const mid = computeSelfMonitorGain(65, true);
+  const max = computeSelfMonitorGain(100, true);
+  assert.ok(mid >= 1.7 && mid <= 2.0, `Expected clear mid gain, got ${mid}`);
+  assert.ok(max >= 2.4 && max <= 2.7, `Expected clear max gain, got ${max}`);
+});
+
+test('tournament template, voice capacity limits, server visibility 250+ threshold, and cached profile parsing work correctly', () => {
+  const tournament = SERVER_TEMPLATES.find((t) => t.id === 'tournament');
+  assert.ok(tournament, 'Tournament preset must exist');
+  assert.equal(tournament.defaultMemberLimit, 500);
+  const teamA = tournament.channels.find((c) => c.name === 'takim-a-ses');
+  const finalRoom = tournament.channels.find((c) => c.name === 'final-izleme');
+  assert.equal(teamA?.voiceLimit, 5);
+  assert.equal(finalRoom?.voiceLimit, 250);
+
+  assert.equal(sanitizeVoiceLimit(null), null);
+  assert.equal(sanitizeVoiceLimit(0), null);
+  assert.equal(sanitizeVoiceLimit(''), null);
+  assert.equal(sanitizeVoiceLimit(5), 5);
+  assert.equal(sanitizeVoiceLimit(999), 500);
+
+  assert.equal(isVoiceChannelFull(4, 5, false), false);
+  assert.equal(isVoiceChannelFull(5, 5, false), true);
+  assert.equal(isVoiceChannelFull(5, 5, true), false);
+  assert.equal(isVoiceChannelFull(99, null, false), false);
+
+  assert.equal(formatVoiceCapacityBadge(3, 5), '3/5');
+  assert.equal(formatVoiceCapacityBadge(0, 5), '0/5');
+  assert.equal(formatVoiceCapacityBadge(2, null), '2');
+  assert.equal(formatVoiceCapacityBadge(0, null), null);
+
+  assert.equal(normalizeServerVisibility(undefined), 'private');
+  assert.equal(normalizeServerVisibility('public'), 'public');
+  assert.equal(sanitizeServerMemberLimit(1), 2);
+  assert.equal(sanitizeServerMemberLimit(99999), 5000);
+  assert.equal(sanitizeServerMemberLimit(null), null);
+  assert.equal(PUBLIC_DIRECTORY_MIN_MEMBERS, 250);
+  assert.equal(isPublicCommunityThresholdMet(100, 10), false);
+  assert.equal(isPublicCommunityThresholdMet(250, 10), true);
+  assert.equal(isPublicCommunityThresholdMet(100, 250), true);
+  assert.equal(isPublicCommunityThresholdMet(null, 5), true);
+
+  const key = buildProfileCacheKey('u_123');
+  assert.equal(key, 'kora_profile_cache_v1_u_123');
+  const cached = parseCachedUserProfile(
+    JSON.stringify({
+      id: 'u_123',
+      username: 'oyuncu',
+      displayName: 'Oyuncu Pro',
+      avatarUrl: null,
+      bio: 'Merhaba',
+      bannerColor: '#171A21',
+      presenceStatus: 'online',
+      accentColor: '#E8A33D',
+      createdAt: 1000,
+    }),
+    'u_123',
+  );
+  assert.equal(cached?.displayName, 'Oyuncu Pro');
+  assert.equal(parseCachedUserProfile('corrupt{', 'u_123'), null);
+  assert.equal(
+    parseCachedUserProfile(JSON.stringify({ id: 'other', username: 'abc', displayName: 'Abc' }), 'u_123'),
+    null,
+  );
+});
 

@@ -40,9 +40,12 @@ import type {
   PollOption,
   PresenceStatus,
   ReactionGroup,
+  RolePermissions,
+  ServerBan,
   ServerInviteCard,
   ServerRole,
   ServerSummary,
+  ServerVisibility,
   UserProfile,
   VoiceParticipant,
   WebRtcSignalPayload,
@@ -51,8 +54,11 @@ import {
   buildDeterministicPairId,
   canDeleteServer,
   clampTextField,
+  DEFAULT_SERVER_ROLE_PRESETS,
   deriveUsernameFromEmail,
   generateAccessInviteCode,
+  isAdminEmail,
+  isSeededOrDemoMemberRecord,
   isValidEmailAddress,
   makeServerInitials,
   normalizeAccessEmail,
@@ -60,13 +66,20 @@ import {
   normalizeChannelType,
   normalizeInviteCode,
   normalizeRoleIds,
+  normalizeRolePermissions,
+  normalizeServerVisibility,
   OWNER_ADMIN_EMAIL,
+  resolveMemberPermissions,
+  sanitizeChannelNameSlug,
   sanitizeHexColor,
+  sanitizeServerMemberLimit,
+  sanitizeVoiceLimit,
   sortServerRoles,
+  toggleReactionInList,
 } from './chatLogic';
 
 export const DEFAULT_SERVER_ID = 'srv_kora_topluluk';
-const DEFAULT_AVATAR_URL = '/src/assets/images/avatar_neon_abstract_1796558130754.jpg';
+const DEFAULT_AVATAR_URL: string | null = null;
 const DEFAULT_SERVER_EMBLEM = '/src/assets/images/server_community_emblem_1796558130787.jpg';
 
 let pendingRegistrationHint: {
@@ -89,13 +102,17 @@ export function setPendingRegistrationHint(hint: {
   };
 }
 
-function toMillis(val: unknown): number {
-  if (typeof val === 'number' && Number.isFinite(val)) return val;
+function toOptionalMillis(val: unknown): number | null {
+  if (typeof val === 'number' && Number.isFinite(val) && val > 0) return val;
   if (val instanceof Timestamp) return val.toMillis();
   if (val && typeof val === 'object' && 'toMillis' in val && typeof (val as { toMillis: unknown }).toMillis === 'function') {
     return (val as { toMillis: () => number }).toMillis();
   }
-  return Date.now();
+  return null;
+}
+
+function toMillis(val: unknown): number {
+  return toOptionalMillis(val) ?? Date.now();
 }
 
 function normalizePresence(raw: unknown): PresenceStatus {
@@ -117,12 +134,15 @@ export function mapPublicProfileDoc(
     displayName: String(data.displayName || 'Kullanıcı'),
     avatarUrl: typeof data.avatarUrl === 'string' ? data.avatarUrl : null,
     bio: typeof data.bio === 'string' ? data.bio : '',
-    bannerColor: sanitizeHexColor(data.bannerColor, '#1F2430'),
+    bannerColor: sanitizeHexColor(data.bannerColor, '#171A21'),
     bannerUrl: typeof data.bannerUrl === 'string' ? data.bannerUrl : null,
     customStatus: typeof data.customStatus === 'string' ? data.customStatus : '',
+    statusEmoji: typeof data.statusEmoji === 'string' ? data.statusEmoji : '',
+    profileTitle: typeof data.profileTitle === 'string' ? data.profileTitle : '',
     presenceStatus: isSelf ? rawPresence : rawPresence === 'invisible' ? 'online' : rawPresence,
     accentColor: sanitizeHexColor(data.accentColor, '#E8A33D'),
     online: rawPresence === 'invisible' ? false : rawOnline,
+    lastSeenAt: toOptionalMillis(data.updatedAt) ?? 0,
     createdAt: toMillis(data.createdAt),
   };
 }
@@ -141,7 +161,11 @@ function mapServerMemberDoc(data: Record<string, unknown>): UserProfile {
     presenceStatus: rawPresence === 'invisible' ? 'online' : rawPresence,
     accentColor: sanitizeHexColor(data.accentColor, '#E8A33D'),
     roleIds: normalizeRoleIds(data.roleIds),
+    permissions: data.permissions
+      ? normalizeRolePermissions(data.permissions as Partial<RolePermissions>)
+      : undefined,
     online: rawPresence === 'invisible' ? false : Boolean(data.online),
+    lastSeenAt: toOptionalMillis(data.updatedAt) ?? 0,
     createdAt: toMillis(data.joinedAt),
   };
 }
@@ -205,12 +229,16 @@ export async function ensureUserWorkspaceBootstrap(
       ? 'google.com'
       : 'password';
 
-    const existingPrivateSnap = await getDoc(doc(firestoreDb, 'users', uid)).catch((err) =>
-      handleFirestoreError(err, OperationType.GET, `users/${uid}`),
-    );
-    const existingPublicSnap = await getDoc(doc(firestoreDb, 'public_profiles', uid)).catch((err) =>
-      handleFirestoreError(err, OperationType.GET, `public_profiles/${uid}`),
-    );
+    const srvRef = doc(firestoreDb, 'servers', DEFAULT_SERVER_ID);
+    const [existingPrivateSnap, existingPublicSnap, preloadedSrvSnap] = await Promise.all([
+      getDoc(doc(firestoreDb, 'users', uid)).catch((err) =>
+        handleFirestoreError(err, OperationType.GET, `users/${uid}`),
+      ),
+      getDoc(doc(firestoreDb, 'public_profiles', uid)).catch((err) =>
+        handleFirestoreError(err, OperationType.GET, `public_profiles/${uid}`),
+      ),
+      getDoc(srvRef).catch(() => null),
+    ]);
 
     const existingPrivate = existingPrivateSnap.exists() ? existingPrivateSnap.data() : null;
     const existingPublic = existingPublicSnap.exists() ? existingPublicSnap.data() : null;
@@ -222,104 +250,114 @@ export async function ensureUserWorkspaceBootstrap(
         deriveUsernameFromEmail(email),
       32,
       'kullanici',
-  )
-    .toLowerCase()
-    .replace(/[^a-z0-9._-]/g, '_');
-  const safeUsername = resolvedUsername.length >= 3 ? resolvedUsername : `uye_${uid.slice(0, 6)}`;
+    )
+      .toLowerCase()
+      .replace(/[^a-z0-9._-]/g, '_');
+    const safeUsername = resolvedUsername.length >= 3 ? resolvedUsername : `uye_${uid.slice(0, 6)}`;
 
-  const rawDisplay =
-    hintDisplayName ||
-    (existingPublic?.displayName as string | undefined) ||
-    (existingPrivate?.displayName as string | undefined) ||
-    fbUser.displayName ||
-    safeUsername;
-  const safeDisplayName = clampTextField(rawDisplay, 40, safeUsername);
-  const finalDisplayName = safeDisplayName.length >= 2 ? safeDisplayName : `${safeDisplayName}_k`;
+    const rawDisplay =
+      hintDisplayName ||
+      (existingPublic?.displayName as string | undefined) ||
+      (existingPrivate?.displayName as string | undefined) ||
+      fbUser.displayName ||
+      safeUsername;
+    const safeDisplayName = clampTextField(rawDisplay, 40, safeUsername);
+    const finalDisplayName = safeDisplayName.length >= 2 ? safeDisplayName : `${safeDisplayName}_k`;
 
-  await syncVerifiedUserProfileDoc({
-    uid,
-    email,
-    username: safeUsername,
-    displayName: finalDisplayName,
-    provider,
-  });
+    const publicRef = doc(firestoreDb, 'public_profiles', uid);
+    const usernameKey = safeUsername.toLowerCase();
+    const usernameRef = doc(firestoreDb, 'usernames', usernameKey);
 
-  const publicRef = doc(firestoreDb, 'public_profiles', uid);
-  let profileData: Record<string, unknown>;
+    const syncPublicTask = async (): Promise<Record<string, unknown>> => {
+      if (!existingPublic) {
+        const initialAvatar =
+          typeof fbUser.photoURL === 'string' && fbUser.photoURL.length <= 150_000
+            ? fbUser.photoURL
+            : DEFAULT_AVATAR_URL;
+        const createdPayload = {
+          uid,
+          username: safeUsername,
+          displayName: finalDisplayName,
+          avatarUrl: initialAvatar,
+          bio: '',
+          bannerColor: '#171A21',
+          bannerUrl: null,
+          customStatus: '',
+          statusEmoji: '',
+          profileTitle: '',
+          presenceStatus: 'online',
+          accentColor: '#E8A33D',
+          online: true,
+          discoverable: true,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+        try {
+          await setDoc(publicRef, createdPayload);
+        } catch (err) {
+          handleFirestoreError(err, OperationType.CREATE, `public_profiles/${uid}`);
+        }
+        return {
+          ...createdPayload,
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+        };
+      }
 
-  if (!existingPublic) {
-    const initialAvatar =
-      typeof fbUser.photoURL === 'string' && fbUser.photoURL.length <= 150_000
-        ? fbUser.photoURL
-        : DEFAULT_AVATAR_URL;
-    try {
-      await setDoc(publicRef, {
+      try {
+        await updateDoc(publicRef, {
+          online: true,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `public_profiles/${uid}`);
+      }
+      return { ...existingPublic, online: true, updatedAt: Date.now() };
+    };
+
+    const syncUsernameTask = async (): Promise<void> => {
+      try {
+        const uSnap = await getDoc(usernameRef);
+        if (!uSnap.exists()) {
+          await setDoc(usernameRef, {
+            uid,
+            username: safeUsername,
+            displayName: finalDisplayName,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } else if (uSnap.data()?.uid === uid && uSnap.data()?.displayName !== finalDisplayName) {
+          await updateDoc(usernameRef, {
+            username: safeUsername,
+            displayName: finalDisplayName,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, `usernames/${usernameKey}`);
+      }
+    };
+
+    const [, profileData] = await Promise.all([
+      syncVerifiedUserProfileDoc({
         uid,
+        email,
         username: safeUsername,
         displayName: finalDisplayName,
-        avatarUrl: initialAvatar,
-        bio: '',
-        bannerColor: '#1F2430',
-        bannerUrl: null,
-        customStatus: '',
-        presenceStatus: 'online',
-        accentColor: '#E8A33D',
-        online: true,
-        discoverable: true,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `public_profiles/${uid}`);
-    }
-    const fresh = await getDoc(publicRef).catch((err) =>
-      handleFirestoreError(err, OperationType.GET, `public_profiles/${uid}`),
-    );
-    profileData = (fresh.data() || {}) as Record<string, unknown>;
-  } else {
-    try {
-      await updateDoc(publicRef, {
-        online: true,
-        updatedAt: serverTimestamp(),
-      });
-    } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `public_profiles/${uid}`);
-    }
-    profileData = { ...existingPublic, online: true };
-  }
+        provider,
+      }),
+      syncPublicTask(),
+      syncUsernameTask(),
+    ]);
 
-  // Ensure username lookup doc exists for O(1) friend requests
-  const usernameKey = safeUsername.toLowerCase();
-  const usernameRef = doc(firestoreDb, 'usernames', usernameKey);
-  try {
-    const uSnap = await getDoc(usernameRef);
-    if (!uSnap.exists()) {
-      await setDoc(usernameRef, {
-        uid,
-        username: safeUsername,
-        displayName: finalDisplayName,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    } else if (uSnap.data()?.uid === uid && uSnap.data()?.displayName !== finalDisplayName) {
-      await updateDoc(usernameRef, {
-        username: safeUsername,
-        displayName: finalDisplayName,
-        updatedAt: serverTimestamp(),
-      });
-    }
-  } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, `usernames/${usernameKey}`);
-  }
-
-  const userProfile: UserProfile = {
-    ...mapPublicProfileDoc(profileData, uid),
-    email: fbUser.email ?? null,
-    emailVerified: fbUser.emailVerified,
-  };
+    const userProfile: UserProfile = {
+      ...mapPublicProfileDoc(profileData, uid),
+      email: fbUser.email ?? null,
+      emailVerified: fbUser.emailVerified,
+    };
 
     // Seed default community server if missing and ensure current user is a member
-    await ensureStarterCommunityMembership(userProfile);
+    await ensureStarterCommunityMembership(userProfile, preloadedSrvSnap);
 
     return userProfile;
   })();
@@ -332,11 +370,16 @@ export async function ensureUserWorkspaceBootstrap(
   }
 }
 
-async function ensureStarterCommunityMembership(user: UserProfile): Promise<void> {
+async function ensureStarterCommunityMembership(
+  user: UserProfile,
+  preloadedSrvSnap?: Awaited<ReturnType<typeof getDoc>> | null,
+): Promise<void> {
   const srvRef = doc(firestoreDb, 'servers', DEFAULT_SERVER_ID);
-  const srvSnap = await getDoc(srvRef).catch((err) =>
-    handleFirestoreError(err, OperationType.GET, `servers/${DEFAULT_SERVER_ID}`),
-  );
+  const srvSnap =
+    preloadedSrvSnap ??
+    (await getDoc(srvRef).catch((err) =>
+      handleFirestoreError(err, OperationType.GET, `servers/${DEFAULT_SERVER_ID}`),
+    ));
 
   const memberRef = doc(firestoreDb, 'servers', DEFAULT_SERVER_ID, 'members', user.id);
   const membershipIndexRef = doc(
@@ -524,6 +567,8 @@ export async function updateMyProfileInFirestore(
     bannerColor?: string;
     bannerUrl?: string | null;
     customStatus?: string;
+    statusEmoji?: string;
+    profileTitle?: string;
     presenceStatus?: PresenceStatus;
     accentColor?: string;
   },
@@ -532,7 +577,9 @@ export async function updateMyProfileInFirestore(
   const displayName = clampTextField(input.displayName, 40, currentUser.displayName);
   const bio = clampTextField(input.bio, 200, '');
   const customStatus = clampTextField(input.customStatus ?? '', 80, '');
-  const bannerColor = sanitizeHexColor(input.bannerColor, currentUser.bannerColor || '#1F2430');
+  const statusEmoji = clampTextField(input.statusEmoji ?? currentUser.statusEmoji ?? '', 16, '');
+  const profileTitle = clampTextField(input.profileTitle ?? currentUser.profileTitle ?? '', 40, '');
+  const bannerColor = sanitizeHexColor(input.bannerColor, currentUser.bannerColor || '#171A21');
   const accentColor = sanitizeHexColor(input.accentColor, currentUser.accentColor || '#E8A33D');
   const presenceStatus = normalizePresence(input.presenceStatus ?? currentUser.presenceStatus);
   const avatarUrl =
@@ -553,6 +600,8 @@ export async function updateMyProfileInFirestore(
     bannerColor,
     bannerUrl,
     customStatus,
+    statusEmoji,
+    profileTitle,
     presenceStatus,
     accentColor,
     online: presenceStatus !== 'invisible',
@@ -594,6 +643,8 @@ export async function updateMyProfileInFirestore(
     bannerColor,
     bannerUrl,
     customStatus,
+    statusEmoji,
+    profileTitle,
     presenceStatus,
     accentColor,
     online: presenceStatus !== 'invisible',
@@ -703,6 +754,8 @@ export function subscribeUserServers(
                 avatarUrl: typeof d.avatarUrl === 'string' ? d.avatarUrl : null,
                 inviteCode: String(d.inviteCode || ''),
                 ownerId: String(d.ownerId || ''),
+                visibility: normalizeServerVisibility(d.visibility),
+                memberLimit: sanitizeServerMemberLimit(d.memberLimit),
                 createdAt: toMillis(d.createdAt),
               });
             }
@@ -721,12 +774,15 @@ export function subscribeUserServers(
           (chSnap) => {
             const chs: Channel[] = chSnap.docs.map((c) => {
               const cd = c.data() as Record<string, unknown>;
+              const chType = normalizeChannelType(cd.type);
               return {
                 id: String(cd.id || c.id),
                 serverId: String(cd.serverId || srvId),
                 name: String(cd.name || 'kanal'),
                 topic: typeof cd.topic === 'string' ? cd.topic : '',
-                type: normalizeChannelType(cd.type),
+                type: chType,
+                readOnly: Boolean(cd.readOnly),
+                voiceLimit: chType === 'voice' ? sanitizeVoiceLimit(cd.voiceLimit) : null,
                 position: typeof cd.position === 'number' ? cd.position : 0,
                 createdAt: toMillis(cd.createdAt),
               };
@@ -771,6 +827,9 @@ export function subscribeUserServers(
                 color: sanitizeHexColor(rd.color, '#E8A33D'),
                 position: typeof rd.position === 'number' ? rd.position : 10,
                 hoist: Boolean(rd.hoist),
+                permissions: normalizeRolePermissions(
+                  rd.permissions as Partial<RolePermissions> | undefined,
+                ),
                 createdAt: toMillis(rd.createdAt),
               };
             });
@@ -783,10 +842,31 @@ export function subscribeUserServers(
           },
         );
 
+        const unsubSelfMember = onSnapshot(
+          doc(firestoreDb, 'servers', srvId, 'members', uid),
+          (memberSnap) => {
+            if (!memberSnap.exists()) {
+              serverMap.delete(srvId);
+              channelsMap.delete(srvId);
+              rolesMap.delete(srvId);
+              cleanupServerSubscriptions();
+              innerUnsubs.delete(srvId);
+              deleteDoc(doc(firestoreDb, 'user_servers', uid, 'memberships', srvId)).catch(
+                () => {},
+              );
+              emit();
+            }
+          },
+          () => {
+            // Ignore transient membership listener error
+          },
+        );
+
         cleanupServerSubscriptions = () => {
           unsubSrv();
           unsubCh();
           unsubRoles();
+          unsubSelfMember();
         };
 
         innerUnsubs.set(srvId, cleanupServerSubscriptions);
@@ -833,9 +913,149 @@ export function subscribeServerMembers(
   );
 }
 
+async function syncMembersPermissionsForServer(
+  serverId: string,
+  serverOwnerId: string,
+  roles: ServerRole[],
+): Promise<void> {
+  const membersSnap = await getDocs(
+    query(collection(firestoreDb, 'servers', serverId, 'members'), limit(100)),
+  ).catch(() => null);
+  if (!membersSnap) return;
+
+  const batch = writeBatch(firestoreDb);
+  let dirty = 0;
+  for (const mDoc of membersSnap.docs) {
+    const md = mDoc.data() as Record<string, unknown>;
+    const roleIds = normalizeRoleIds(md.roleIds);
+    const nextPerms = resolveMemberPermissions({
+      memberId: mDoc.id,
+      memberRoleIds: roleIds,
+      serverOwnerId,
+      serverId,
+      roles,
+    });
+    const prevPerms = md.permissions
+      ? normalizeRolePermissions(md.permissions as Partial<RolePermissions>)
+      : null;
+    const changed =
+      !prevPerms ||
+      (Object.keys(nextPerms) as Array<keyof RolePermissions>).some(
+        (k) => prevPerms[k] !== nextPerms[k],
+      );
+    if (changed) {
+      batch.update(mDoc.ref, {
+        permissions: nextPerms,
+        updatedAt: serverTimestamp(),
+      });
+      dirty += 1;
+    }
+  }
+  if (dirty > 0) {
+    await batch.commit().catch(() => {});
+  }
+}
+
+export async function ensurePresetRolesInFirestore(
+  server: ServerSummary,
+  currentUser: UserProfile,
+  options?: { forceRestore?: boolean },
+): Promise<void> {
+  const existingRolesSnap = await getDocs(
+    query(collection(firestoreDb, 'servers', server.id, 'roles'), limit(50)),
+  ).catch(() => null);
+  const existingById = new Map<string, Record<string, unknown>>();
+  if (existingRolesSnap) {
+    for (const d of existingRolesSnap.docs) {
+      existingById.set(d.id, d.data() as Record<string, unknown>);
+    }
+  }
+
+  const forceRestore = Boolean(options?.forceRestore);
+  if (!forceRestore && existingById.size > 0) {
+    return;
+  }
+
+  const finalRoles: ServerRole[] = [...(server.roles ?? [])];
+  for (const preset of DEFAULT_SERVER_ROLE_PRESETS) {
+    const existing = existingById.get(preset.id);
+    const ref = doc(firestoreDb, 'servers', server.id, 'roles', preset.id);
+    if (!existing) {
+      await setDoc(ref, {
+        id: preset.id,
+        serverId: server.id,
+        name: preset.name,
+        color: preset.color,
+        position: preset.position,
+        hoist: preset.hoist,
+        permissions: preset.permissions,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }).catch((err) => handleFirestoreError(err, OperationType.CREATE, ref.path));
+      if (!finalRoles.some((r) => r.id === preset.id)) {
+        finalRoles.push({
+          id: preset.id,
+          serverId: server.id,
+          name: preset.name,
+          color: preset.color,
+          position: preset.position,
+          hoist: preset.hoist,
+          permissions: { ...preset.permissions },
+          createdAt: Date.now(),
+        });
+      }
+    } else if (forceRestore) {
+      await updateDoc(ref, {
+        name: preset.name,
+        color: preset.color,
+        position: preset.position,
+        hoist: preset.hoist,
+        permissions: preset.permissions,
+        updatedAt: serverTimestamp(),
+      }).catch((err) => handleFirestoreError(err, OperationType.UPDATE, ref.path));
+    }
+  }
+
+  const founderUid =
+    server.ownerId && server.ownerId !== 'system'
+      ? server.ownerId
+      : isAdminEmail(currentUser.email, Boolean(currentUser.emailVerified))
+        ? currentUser.id
+        : null;
+
+  if (founderUid) {
+    const founderMemberRef = doc(firestoreDb, 'servers', server.id, 'members', founderUid);
+    const founderSnap = await getDoc(founderMemberRef).catch(() => null);
+    if (founderSnap?.exists()) {
+      const currentRoleIds = normalizeRoleIds(founderSnap.data()?.roleIds);
+      const nextRoleIds = currentRoleIds.includes('rol_kurucu')
+        ? currentRoleIds
+        : normalizeRoleIds(['rol_kurucu', ...currentRoleIds]);
+      const founderPerms = resolveMemberPermissions({
+        memberId: founderUid,
+        memberRoleIds: nextRoleIds,
+        serverOwnerId: server.ownerId,
+        serverId: server.id,
+        roles: finalRoles,
+      });
+      await updateDoc(founderMemberRef, {
+        roleIds: nextRoleIds,
+        permissions: founderPerms,
+        updatedAt: serverTimestamp(),
+      }).catch(() => {});
+    }
+  }
+}
+
 export async function createServerRoleInFirestore(
   serverId: string,
-  input: { name: string; color: string; position?: number; hoist?: boolean },
+  input: {
+    name: string;
+    color: string;
+    position?: number;
+    hoist?: boolean;
+    permissions?: Partial<RolePermissions>;
+  },
 ): Promise<ServerRole> {
   const cleanName = clampTextField(input.name, 32);
   if (!cleanName) {
@@ -845,6 +1065,7 @@ export async function createServerRoleInFirestore(
   const color = sanitizeHexColor(input.color, '#E8A33D');
   const position = Math.max(0, Math.min(1000, Math.round(input.position ?? 10)));
   const hoist = Boolean(input.hoist);
+  const permissions = normalizeRolePermissions(input.permissions);
   const path = `servers/${serverId}/roles/${roleId}`;
 
   try {
@@ -855,6 +1076,7 @@ export async function createServerRoleInFirestore(
       color,
       position,
       hoist,
+      permissions,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -869,6 +1091,7 @@ export async function createServerRoleInFirestore(
     color,
     position,
     hoist,
+    permissions,
     createdAt: Date.now(),
   };
 }
@@ -876,7 +1099,14 @@ export async function createServerRoleInFirestore(
 export async function updateServerRoleInFirestore(
   serverId: string,
   roleId: string,
-  patch: { name?: string; color?: string; position?: number; hoist?: boolean },
+  patch: {
+    name?: string;
+    color?: string;
+    position?: number;
+    hoist?: boolean;
+    permissions?: Partial<RolePermissions>;
+  },
+  context?: { serverOwnerId: string; roles: ServerRole[] },
 ): Promise<void> {
   const ref = doc(firestoreDb, 'servers', serverId, 'roles', roleId);
   const payload: Record<string, unknown> = { updatedAt: serverTimestamp() };
@@ -894,9 +1124,20 @@ export async function updateServerRoleInFirestore(
   if (typeof patch.hoist === 'boolean') {
     payload.hoist = patch.hoist;
   }
+  let nextPerms: RolePermissions | undefined;
+  if (patch.permissions) {
+    nextPerms = normalizeRolePermissions(patch.permissions);
+    payload.permissions = nextPerms;
+  }
 
   try {
     await updateDoc(ref, payload);
+    if (nextPerms && context) {
+      const updatedRoles = context.roles.map((r) =>
+        r.id === roleId ? { ...r, permissions: nextPerms } : r,
+      );
+      await syncMembersPermissionsForServer(serverId, context.serverOwnerId, updatedRoles);
+    }
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, ref.path);
   }
@@ -905,6 +1146,7 @@ export async function updateServerRoleInFirestore(
 export async function deleteServerRoleInFirestore(
   serverId: string,
   roleId: string,
+  context?: { serverOwnerId: string; roles: ServerRole[] },
 ): Promise<void> {
   const roleRef = doc(firestoreDb, 'servers', serverId, 'roles', roleId);
   try {
@@ -912,13 +1154,23 @@ export async function deleteServerRoleInFirestore(
     const membersSnap = await getDocs(
       query(collection(firestoreDb, 'servers', serverId, 'members'), limit(100)),
     );
+    const remainingRoles = (context?.roles ?? []).filter((r) => r.id !== roleId);
     const batch = writeBatch(firestoreDb);
     let dirty = 0;
     for (const mDoc of membersSnap.docs) {
       const currentIds = normalizeRoleIds(mDoc.data()?.roleIds);
       if (currentIds.includes(roleId)) {
+        const nextIds = currentIds.filter((id) => id !== roleId);
+        const nextPerms = resolveMemberPermissions({
+          memberId: mDoc.id,
+          memberRoleIds: nextIds,
+          serverOwnerId: context?.serverOwnerId ?? '',
+          serverId,
+          roles: remainingRoles,
+        });
         batch.update(mDoc.ref, {
-          roleIds: currentIds.filter((id) => id !== roleId),
+          roleIds: nextIds,
+          permissions: nextPerms,
           updatedAt: serverTimestamp(),
         });
         dirty += 1;
@@ -936,12 +1188,21 @@ export async function assignMemberRolesInFirestore(
   serverId: string,
   memberId: string,
   roleIds: string[],
+  context?: { serverOwnerId: string; roles: ServerRole[] },
 ): Promise<void> {
   const ref = doc(firestoreDb, 'servers', serverId, 'members', memberId);
   const cleanIds = normalizeRoleIds(roleIds);
+  const permissions = resolveMemberPermissions({
+    memberId,
+    memberRoleIds: cleanIds,
+    serverOwnerId: context?.serverOwnerId ?? '',
+    serverId,
+    roles: context?.roles ?? [],
+  });
   try {
     await updateDoc(ref, {
       roleIds: cleanIds,
+      permissions,
       updatedAt: serverTimestamp(),
     });
   } catch (err) {
@@ -955,7 +1216,14 @@ export async function createServerInFirestore(
   iconColor = '#E8A33D',
   options?: {
     avatarUrl?: string | null;
-    channels?: Array<{ name: string; topic: string; type: ChannelType }>;
+    visibility?: ServerVisibility;
+    memberLimit?: number | null;
+    channels?: Array<{
+      name: string;
+      topic: string;
+      type: ChannelType;
+      voiceLimit?: number | null;
+    }>;
   },
 ): Promise<ServerSummary> {
   const cleanName = clampTextField(name, 50);
@@ -972,14 +1240,16 @@ export async function createServerInFirestore(
     options.avatarUrl.length <= 150_000
       ? options.avatarUrl
       : null;
+  const visibility = normalizeServerVisibility(options?.visibility);
+  const memberLimit = sanitizeServerMemberLimit(options?.memberLimit);
 
   const channelDefs =
     options?.channels && options.channels.length > 0
-      ? options.channels.slice(0, 10)
+      ? options.channels.slice(0, 12)
       : [
           { name: 'genel', topic: 'Sunucu genel sohbet kanalı.', type: 'text' as ChannelType },
           { name: 'medya', topic: 'Fotoğraf ve medya galerisi.', type: 'media' as ChannelType },
-          { name: 'sesli-sohbet', topic: 'Canlı sesli sohbet odası.', type: 'voice' as ChannelType },
+          { name: 'sesli-sohbet', topic: 'Canlı sesli sohbet odası.', type: 'voice' as ChannelType, voiceLimit: null },
         ];
 
   const batch = writeBatch(firestoreDb);
@@ -991,6 +1261,8 @@ export async function createServerInFirestore(
     avatarUrl: safeAvatarUrl,
     inviteCode,
     ownerId: user.id,
+    visibility,
+    memberLimit,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
@@ -1026,12 +1298,14 @@ export async function createServerInFirestore(
         .replace(/[^a-z0-9çğıöşü-]/gi, '')
         .slice(0, 36) || `kanal-${idx + 1}`;
     const chTopic = clampTextField(def.topic, 140, '');
+    const voiceLimit = chType === 'voice' ? sanitizeVoiceLimit(def.voiceLimit) : null;
     batch.set(doc(firestoreDb, 'servers', serverId, 'channels', chId), {
       id: chId,
       serverId,
       name: chName,
       topic: chTopic,
       type: chType,
+      voiceLimit,
       position: idx,
       createdAt: serverTimestamp(),
     });
@@ -1041,6 +1315,7 @@ export async function createServerInFirestore(
       name: chName,
       topic: chTopic,
       type: chType,
+      voiceLimit,
       position: idx,
       createdAt: now + idx,
     };
@@ -1066,6 +1341,8 @@ export async function createServerInFirestore(
     avatarUrl: safeAvatarUrl,
     inviteCode,
     ownerId: user.id,
+    visibility,
+    memberLimit,
     createdAt: now,
     channels: createdChannels,
   };
@@ -1077,8 +1354,17 @@ export async function updateServerInFirestore(
     name: string;
     iconColor: string;
     avatarUrl: string | null;
+    visibility?: ServerVisibility;
+    memberLimit?: number | null;
   },
-): Promise<{ name: string; iconText: string; iconColor: string; avatarUrl: string | null }> {
+): Promise<{
+  name: string;
+  iconText: string;
+  iconColor: string;
+  avatarUrl: string | null;
+  visibility?: ServerVisibility;
+  memberLimit?: number | null;
+}> {
   const cleanName = clampTextField(patch.name, 50);
   if (cleanName.length < 2) {
     throw new Error('Sunucu adı en az 2 karakter olmalıdır.');
@@ -1092,15 +1378,29 @@ export async function updateServerInFirestore(
       ? patch.avatarUrl
       : null;
 
+  const updatePayload: Record<string, unknown> = {
+    name: cleanName,
+    iconText,
+    iconColor: safeColor,
+    avatarUrl: safeAvatarUrl,
+    updatedAt: serverTimestamp(),
+  };
+
+  let nextVisibility: ServerVisibility | undefined;
+  if (patch.visibility !== undefined) {
+    nextVisibility = normalizeServerVisibility(patch.visibility);
+    updatePayload.visibility = nextVisibility;
+  }
+
+  let nextMemberLimit: number | null | undefined;
+  if (patch.memberLimit !== undefined) {
+    nextMemberLimit = sanitizeServerMemberLimit(patch.memberLimit);
+    updatePayload.memberLimit = nextMemberLimit;
+  }
+
   const ref = doc(firestoreDb, 'servers', serverId);
   try {
-    await updateDoc(ref, {
-      name: cleanName,
-      iconText,
-      iconColor: safeColor,
-      avatarUrl: safeAvatarUrl,
-      updatedAt: serverTimestamp(),
-    });
+    await updateDoc(ref, updatePayload);
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, ref.path);
   }
@@ -1110,6 +1410,8 @@ export async function updateServerInFirestore(
     iconText,
     iconColor: safeColor,
     avatarUrl: safeAvatarUrl,
+    ...(nextVisibility !== undefined ? { visibility: nextVisibility } : {}),
+    ...(nextMemberLimit !== undefined ? { memberLimit: nextMemberLimit } : {}),
   };
 }
 
@@ -1202,6 +1504,18 @@ export async function joinServerByInviteCode(
     throw new Error('Geçersiz davet kaydı.');
   }
 
+  const banSnap = await getDoc(doc(firestoreDb, 'servers', serverId, 'bans', user.id)).catch(
+    () => null,
+  );
+  if (banSnap?.exists()) {
+    const reason = typeof banSnap.data()?.reason === 'string' ? banSnap.data()?.reason : '';
+    throw new Error(
+      reason
+        ? `Bu sunucudan yasaklandınız (${reason}).`
+        : 'Bu sunucudan yasaklandığınız için katılamazsınız.',
+    );
+  }
+
   try {
     await setDoc(doc(firestoreDb, 'servers', serverId, 'members', user.id), {
       uid: user.id,
@@ -1238,6 +1552,8 @@ export async function joinServerByInviteCode(
     avatarUrl: typeof sd.avatarUrl === 'string' ? sd.avatarUrl : null,
     inviteCode: String(sd.inviteCode || code),
     ownerId: String(sd.ownerId || ''),
+    visibility: normalizeServerVisibility(sd.visibility),
+    memberLimit: sanitizeServerMemberLimit(sd.memberLimit),
     channels: [],
     createdAt: toMillis(sd.createdAt),
   };
@@ -1246,19 +1562,22 @@ export async function joinServerByInviteCode(
 export async function createChannelInFirestore(
   serverId: string,
   position: number,
-  input: { name: string; topic: string; type: ChannelType },
+  input: {
+    name: string;
+    topic: string;
+    type: ChannelType;
+    readOnly?: boolean;
+    voiceLimit?: number | null;
+  },
 ): Promise<Channel> {
-  const cleanName = input.name
-    .trim()
-    .toLowerCase()
-    .replace(/\s+/g, '-')
-    .replace(/[^a-z0-9çğıöşü-]/gi, '')
-    .slice(0, 36);
+  const cleanName = sanitizeChannelNameSlug(input.name);
   if (cleanName.length < 2) {
     throw new Error('Kanal adı en az 2 geçerli karakter olmalıdır.');
   }
   const cleanTopic = clampTextField(input.topic, 140, '');
   const type = normalizeChannelType(input.type);
+  const readOnly = type === 'voice' ? false : Boolean(input.readOnly);
+  const voiceLimit = type === 'voice' ? sanitizeVoiceLimit(input.voiceLimit) : null;
   const channelId = `ch_${crypto.randomUUID()}`;
 
   try {
@@ -1268,6 +1587,8 @@ export async function createChannelInFirestore(
       name: cleanName,
       topic: cleanTopic,
       type,
+      readOnly,
+      voiceLimit,
       position: Math.max(0, Math.min(500, position)),
       createdAt: serverTimestamp(),
     });
@@ -1281,9 +1602,68 @@ export async function createChannelInFirestore(
     name: cleanName,
     topic: cleanTopic,
     type,
+    readOnly,
+    voiceLimit,
     position,
     createdAt: Date.now(),
   };
+}
+
+export async function updateChannelInFirestore(
+  serverId: string,
+  channelId: string,
+  patch: {
+    name?: string;
+    topic?: string;
+    type?: ChannelType;
+    readOnly?: boolean;
+    voiceLimit?: number | null;
+  },
+): Promise<void> {
+  const ref = doc(firestoreDb, 'servers', serverId, 'channels', channelId);
+  const payload: Record<string, unknown> = {
+    updatedAt: serverTimestamp(),
+  };
+  if (typeof patch.name === 'string') {
+    const cleanName = sanitizeChannelNameSlug(patch.name);
+    if (cleanName.length < 2) {
+      throw new Error('Kanal adı en az 2 geçerli karakter olmalıdır.');
+    }
+    payload.name = cleanName;
+  }
+  if (typeof patch.topic === 'string') {
+    payload.topic = clampTextField(patch.topic, 140, '');
+  }
+  if (patch.type !== undefined) {
+    payload.type = normalizeChannelType(patch.type);
+  }
+  if (typeof patch.readOnly === 'boolean') {
+    payload.readOnly = patch.readOnly;
+  }
+  if (patch.voiceLimit !== undefined) {
+    payload.voiceLimit =
+      patch.type && normalizeChannelType(patch.type) !== 'voice'
+        ? null
+        : sanitizeVoiceLimit(patch.voiceLimit);
+  }
+
+  try {
+    await updateDoc(ref, payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, ref.path);
+  }
+}
+
+export async function deleteChannelInFirestore(
+  serverId: string,
+  channelId: string,
+): Promise<void> {
+  const ref = doc(firestoreDb, 'servers', serverId, 'channels', channelId);
+  try {
+    await deleteDoc(ref);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, ref.path);
+  }
 }
 
 export function subscribeChannelMessages(
@@ -1470,26 +1850,9 @@ export async function toggleMessageReactionInFirestore(input: {
       const existing = Array.isArray(snap.data()?.reactions)
         ? (snap.data()?.reactions as ReactionGroup[])
         : [];
-      const next: ReactionGroup[] = existing.map((r) => ({ ...r, userIds: [...r.userIds] }));
-      const idx = next.findIndex((r) => r.emoji === input.emoji);
-      if (idx === -1) {
-        if (next.length < 25) {
-          next.push({ emoji: input.emoji, count: 1, userIds: [input.userId] });
-        }
-      } else {
-        const group = next[idx];
-        const hasUser = group.userIds.includes(input.userId);
-        if (hasUser) {
-          group.userIds = group.userIds.filter((id) => id !== input.userId);
-          group.count = group.userIds.length;
-          if (group.count === 0) next.splice(idx, 1);
-        } else {
-          group.userIds.push(input.userId);
-          group.count = group.userIds.length;
-        }
-      }
+      const next = toggleReactionInList(existing, input.emoji, input.userId, 25);
       tx.update(msgRef, {
-        reactions: next.slice(0, 25),
+        reactions: next,
         updatedAt: serverTimestamp(),
       });
     });
@@ -2368,6 +2731,8 @@ export function subscribeServerVoiceParticipants(
           serverId: String(data.serverId || serverId),
           muted: Boolean(data.muted),
           deafened: Boolean(data.deafened),
+          serverMuted: Boolean(data.serverMuted),
+          mutedBy: typeof data.mutedBy === 'string' ? data.mutedBy : null,
           speaking: Boolean(data.speaking),
           isStreaming: Boolean(data.isStreaming),
           streamTitle: typeof data.streamTitle === 'string' ? data.streamTitle : '',
@@ -2477,6 +2842,207 @@ export async function leaveVoiceInFirestore(userId: string, serverId: string): P
   } catch {
     // Ignore if already removed
   }
+}
+
+export async function kickMemberFromVoiceInFirestore(
+  serverId: string,
+  targetUserId: string,
+): Promise<void> {
+  const ref = doc(firestoreDb, 'servers', serverId, 'voice_participants', targetUserId);
+  try {
+    await deleteDoc(ref);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, ref.path);
+  }
+}
+
+export async function setVoiceServerMuteInFirestore(
+  serverId: string,
+  targetUserId: string,
+  serverMuted: boolean,
+  actorUserId: string,
+): Promise<void> {
+  const ref = doc(firestoreDb, 'servers', serverId, 'voice_participants', targetUserId);
+  try {
+    await updateDoc(ref, {
+      serverMuted: Boolean(serverMuted),
+      muted: Boolean(serverMuted),
+      speaking: false,
+      mutedBy: serverMuted ? actorUserId : null,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, ref.path);
+  }
+}
+
+export async function kickServerMemberInFirestore(
+  serverId: string,
+  targetUserId: string,
+): Promise<void> {
+  const memberRef = doc(firestoreDb, 'servers', serverId, 'members', targetUserId);
+  const voiceRef = doc(firestoreDb, 'servers', serverId, 'voice_participants', targetUserId);
+  try {
+    await deleteDoc(voiceRef).catch(() => {});
+    await deleteDoc(memberRef);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, memberRef.path);
+  }
+}
+
+export async function banServerMemberInFirestore(
+  serverId: string,
+  target: UserProfile,
+  actor: UserProfile,
+  reason = '',
+): Promise<void> {
+  const banRef = doc(firestoreDb, 'servers', serverId, 'bans', target.id);
+  const memberRef = doc(firestoreDb, 'servers', serverId, 'members', target.id);
+  const voiceRef = doc(firestoreDb, 'servers', serverId, 'voice_participants', target.id);
+  const cleanReason = clampTextField(reason, 200, '');
+  const cleanActorName = clampTextField(actor.displayName || actor.username, 40, 'Yönetici');
+
+  try {
+    await deleteDoc(voiceRef).catch(() => {});
+    const batch = writeBatch(firestoreDb);
+    batch.set(banRef, {
+      uid: target.id,
+      username: clampTextField(target.username, 32, 'kullanici'),
+      displayName: clampTextField(target.displayName, 40, 'Kullanıcı'),
+      avatarUrl:
+        typeof target.avatarUrl === 'string' && target.avatarUrl.length <= 150_000
+          ? target.avatarUrl
+          : null,
+      reason: cleanReason,
+      bannedBy: actor.id,
+      bannedByName: cleanActorName,
+      createdAt: serverTimestamp(),
+    });
+    batch.delete(memberRef);
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, banRef.path);
+  }
+}
+
+export async function unbanServerMemberInFirestore(
+  serverId: string,
+  targetUserId: string,
+): Promise<void> {
+  const banRef = doc(firestoreDb, 'servers', serverId, 'bans', targetUserId);
+  try {
+    await deleteDoc(banRef);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, banRef.path);
+  }
+}
+
+export function subscribeServerBans(
+  serverId: string,
+  onBans: (bans: ServerBan[]) => void,
+): Unsubscribe {
+  const path = `servers/${serverId}/bans`;
+  const q = query(collection(firestoreDb, 'servers', serverId, 'bans'), limit(100));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list: ServerBan[] = snap.docs.map((d) => {
+        const data = d.data() as Record<string, unknown>;
+        return {
+          uid: String(data.uid || d.id),
+          username: String(data.username || 'kullanici'),
+          displayName: String(data.displayName || 'Kullanıcı'),
+          avatarUrl: typeof data.avatarUrl === 'string' ? data.avatarUrl : null,
+          reason: typeof data.reason === 'string' ? data.reason : '',
+          bannedBy: String(data.bannedBy || ''),
+          bannedByName: String(data.bannedByName || 'Yetkili'),
+          createdAt: toMillis(data.createdAt),
+        };
+      });
+      list.sort((a, b) => b.createdAt - a.createdAt);
+      onBans(list);
+    },
+    () => {
+      onBans([]);
+    },
+  );
+}
+
+export async function purgeDemoMembersFromCommunityInFirestore(
+  serverId: string,
+  members: UserProfile[],
+  currentUserId: string,
+  channelIds: string[] = ['ch_genel', 'ch_duyurular', 'ch_medya_akisi', 'ch_dosya_merkezi'],
+): Promise<{ removedMembers: number; removedMessages: number }> {
+  const demoMembers = members.filter(
+    (m) => m.id !== currentUserId && isSeededOrDemoMemberRecord(m),
+  );
+  const demoIds = new Set(demoMembers.map((m) => m.id));
+  let removedMembers = 0;
+  let removedMessages = 0;
+
+  const voiceSnap = await getDocs(
+    query(collection(firestoreDb, 'servers', serverId, 'voice_participants'), limit(100)),
+  ).catch(() => null);
+  if (voiceSnap) {
+    for (const vDoc of voiceSnap.docs) {
+      const vd = vDoc.data() as Record<string, unknown>;
+      if (
+        vDoc.id !== currentUserId &&
+        (demoIds.has(vDoc.id) ||
+          isSeededOrDemoMemberRecord({
+            id: vDoc.id,
+            username: typeof vd.username === 'string' ? vd.username : '',
+            displayName: typeof vd.displayName === 'string' ? vd.displayName : '',
+          }))
+      ) {
+        demoIds.add(vDoc.id);
+        await deleteDoc(vDoc.ref).catch(() => {});
+      }
+    }
+  }
+
+  for (const m of demoMembers) {
+    await deleteDoc(doc(firestoreDb, 'servers', serverId, 'members', m.id))
+      .then(() => {
+        removedMembers += 1;
+      })
+      .catch(() => {});
+  }
+
+  for (const chId of channelIds) {
+    const msgSnap = await getDocs(
+      query(collection(firestoreDb, 'servers', serverId, 'channels', chId, 'messages'), limit(120)),
+    ).catch(() => null);
+    if (!msgSnap) continue;
+    const refsToDelete = msgSnap.docs.filter((msgDoc) => {
+      const d = msgDoc.data() as Record<string, unknown>;
+      const uid = String(d.userId || '');
+      const author = (d.author || {}) as Record<string, unknown>;
+      return (
+        uid !== currentUserId &&
+        (demoIds.has(uid) ||
+          isSeededOrDemoMemberRecord({
+            id: uid,
+            username: typeof author.username === 'string' ? author.username : '',
+            displayName: typeof author.displayName === 'string' ? author.displayName : '',
+          }))
+      );
+    });
+    for (let i = 0; i < refsToDelete.length; i += 400) {
+      const batch = writeBatch(firestoreDb);
+      const slice = refsToDelete.slice(i, i + 400);
+      for (const r of slice) batch.delete(r.ref);
+      await batch
+        .commit()
+        .then(() => {
+          removedMessages += slice.length;
+        })
+        .catch(() => {});
+    }
+  }
+
+  return { removedMembers, removedMessages };
 }
 
 export async function sendVoiceReactionInFirestore(

@@ -1,4 +1,4 @@
-import { Download, File as FileIcon, MessageSquare, Shield, X } from 'lucide-react';
+import { Ban, Download, File as FileIcon, MessageSquare, PhoneOff, Shield, X } from 'lucide-react';
 import type { Attachment, ChatMessage, DmThread, ServerRole, UserProfile } from '../types/chat';
 import { useResolvedFileUrl } from '../utils/blobCache';
 import { formatFileSize, resolveMemberRoles } from '../utils/chatLogic';
@@ -50,6 +50,12 @@ interface MemberSidebarProps {
   members: UserProfile[];
   serverRoles?: ServerRole[];
   canManageRoles?: boolean;
+  canKickVoice?: boolean;
+  canBanMembers?: boolean;
+  canModerateUser?: (targetUserId: string) => boolean;
+  voiceParticipantIds?: Set<string>;
+  onKickFromVoice?: (userId: string) => Promise<void> | void;
+  onRequestBan?: (user: UserProfile) => void;
   onOpenRolesModal?: () => void;
   currentUserId: string;
   dmThread: DmThread | null;
@@ -66,6 +72,12 @@ export function MemberSidebar({
   members,
   serverRoles = [],
   canManageRoles = false,
+  canKickVoice = false,
+  canBanMembers = false,
+  canModerateUser,
+  voiceParticipantIds,
+  onKickFromVoice,
+  onRequestBan,
   onOpenRolesModal,
   currentUserId,
   dmThread,
@@ -120,18 +132,19 @@ export function MemberSidebar({
           className="w-full text-left rounded-2xl overflow-hidden bg-[#191C24] border border-white/[0.07] hover:border-white/15 transition-colors"
         >
           <div
-            className="h-16"
+            className="h-16 border-b border-white/[0.06]"
             style={{
-              backgroundColor: dmThread.peer.bannerColor || '#1F2430',
-              backgroundImage: resolvedBannerSrc
-                ? `url(${resolvedBannerSrc})`
-                : `linear-gradient(135deg, ${dmThread.peer.bannerColor || '#1F2430'} 0%, ${dmThread.peer.accentColor || '#E8A33D'}38 100%)`,
+              backgroundColor: dmThread.peer.bannerColor || '#171A21',
+              backgroundImage: resolvedBannerSrc ? `url(${resolvedBannerSrc})` : undefined,
               backgroundSize: 'cover',
               backgroundPosition: 'center',
             }}
           />
           <div className="px-3.5 pb-3.5 -mt-6 space-y-2.5">
-            <div className="inline-block rounded-2xl p-0.5 bg-[#191C24]">
+            <div
+              className="inline-block rounded-2xl p-0.5 bg-[#191C24]"
+              style={{ boxShadow: `0 0 0 2px ${dmThread.peer.accentColor || '#E8A33D'}` }}
+            >
               <Avatar
                 name={dmThread.peer.displayName}
                 avatarUrl={dmThread.peer.avatarUrl}
@@ -142,17 +155,25 @@ export function MemberSidebar({
               />
             </div>
             <div>
-              <h3 className="font-display text-base font-bold text-white truncate">
-                {dmThread.peer.displayName}
-              </h3>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <h3 className="font-display text-base font-bold text-white truncate">
+                  {dmThread.peer.displayName}
+                </h3>
+                {dmThread.peer.profileTitle && (
+                  <span
+                    className="px-1.5 py-0.5 rounded bg-[#12141A] border border-white/10 text-[10px] font-semibold"
+                    style={{ color: dmThread.peer.accentColor || '#E8A33D' }}
+                  >
+                    {dmThread.peer.profileTitle}
+                  </span>
+                )}
+              </div>
               <p className="text-xs text-zinc-400">@{dmThread.peer.username}</p>
               {dmThread.peer.customStatus && (
-                <p
-                  className="text-xs mt-1 font-medium"
-                  style={{ color: dmThread.peer.accentColor || '#F5C56B' }}
-                >
-                  “{dmThread.peer.customStatus}”
-                </p>
+                <div className="mt-1.5 px-2.5 py-1.5 rounded-lg bg-[#12141A] border border-white/[0.06] text-xs text-zinc-200 flex items-center gap-1.5">
+                  {dmThread.peer.statusEmoji && <span>{dmThread.peer.statusEmoji}</span>}
+                  <span className="truncate">{dmThread.peer.customStatus}</span>
+                </div>
               )}
             </div>
             {dmThread.peer.bio && (
@@ -265,15 +286,42 @@ export function MemberSidebar({
                   </div>
                 </button>
                 {member.id !== currentUserId && (
-                  <button
-                    type="button"
-                    onClick={() => onStartDm(member.id)}
-                    aria-label={`${member.displayName} ile mesajlaş`}
-                    title="Direkt mesaj gönder"
-                    className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 p-1.5 rounded-lg text-zinc-400 hover:text-[#F5C56B] hover:bg-white/10 transition-all active:scale-90 shrink-0"
-                  >
-                    <MessageSquare className="w-3.5 h-3.5" />
-                  </button>
+                  <div className="flex items-center gap-0.5 shrink-0 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+                    {canModerateUser?.(member.id) &&
+                      canKickVoice &&
+                      voiceParticipantIds?.has(member.id) &&
+                      onKickFromVoice && (
+                        <button
+                          type="button"
+                          onClick={() => void onKickFromVoice(member.id)}
+                          aria-label={`${member.displayName} üyesini sesten at`}
+                          title="Sesten At"
+                          className="p-1.5 rounded-lg text-zinc-400 hover:text-amber-300 hover:bg-amber-500/15 transition-all active:scale-90"
+                        >
+                          <PhoneOff className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    {canModerateUser?.(member.id) && canBanMembers && onRequestBan && (
+                      <button
+                        type="button"
+                        onClick={() => onRequestBan(member)}
+                        aria-label={`${member.displayName} üyesini yasakla`}
+                        title="Sunucudan Yasakla"
+                        className="p-1.5 rounded-lg text-zinc-400 hover:text-rose-300 hover:bg-rose-500/15 transition-all active:scale-90"
+                      >
+                        <Ban className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onStartDm(member.id)}
+                      aria-label={`${member.displayName} ile mesajlaş`}
+                      title="Direkt mesaj gönder"
+                      className="p-1.5 rounded-lg text-zinc-400 hover:text-[#F5C56B] hover:bg-white/10 transition-all active:scale-90"
+                    >
+                      <MessageSquare className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 )}
               </div>
             );
@@ -329,15 +377,28 @@ export function MemberSidebar({
                     </div>
                   </button>
                   {member.id !== currentUserId && (
-                    <button
-                      type="button"
-                      onClick={() => onStartDm(member.id)}
-                      aria-label={`${member.displayName} ile mesajlaş`}
-                      title="Direkt mesaj gönder"
-                      className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 p-1.5 rounded-lg text-zinc-400 hover:text-[#F5C56B] hover:bg-white/10 transition-all active:scale-90 shrink-0"
-                    >
-                      <MessageSquare className="w-3.5 h-3.5" />
-                    </button>
+                    <div className="flex items-center gap-0.5 shrink-0 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+                      {canModerateUser?.(member.id) && canBanMembers && onRequestBan && (
+                        <button
+                          type="button"
+                          onClick={() => onRequestBan(member)}
+                          aria-label={`${member.displayName} üyesini yasakla`}
+                          title="Sunucudan Yasakla"
+                          className="p-1.5 rounded-lg text-zinc-400 hover:text-rose-300 hover:bg-rose-500/15 transition-all active:scale-90"
+                        >
+                          <Ban className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => onStartDm(member.id)}
+                        aria-label={`${member.displayName} ile mesajlaş`}
+                        title="Direkt mesaj gönder"
+                        className="p-1.5 rounded-lg text-zinc-400 hover:text-[#F5C56B] hover:bg-white/10 transition-all active:scale-90"
+                      >
+                        <MessageSquare className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   )}
                 </div>
               );

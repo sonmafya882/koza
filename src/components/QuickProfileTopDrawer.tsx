@@ -1,8 +1,9 @@
 import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
-import { Lock, LogOut, Settings, Sparkles, Upload, X } from 'lucide-react';
+import { Lock, LogOut, Palette, Settings, Sparkles, Trash2, Upload, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import type { PresenceStatus, UserProfile } from '../types/chat';
 import { useResolvedFileUrl } from '../utils/blobCache';
+import { STUDIO_ACCENT_COLORS, STUDIO_BANNER_COLORS } from '../utils/chatLogic';
 import { updateMyProfileInFirestore } from '../utils/firebaseData';
 import { uploadProfileImageDataUrl } from '../utils/uploader';
 import { Avatar } from './Avatar';
@@ -18,21 +19,14 @@ interface QuickProfileTopDrawerProps {
   onLogout: () => Promise<void> | void;
 }
 
-const PRESET_AVATARS = [
-  '/src/assets/images/avatar_studio_minimal_1796558131593.jpg',
-  '/src/assets/images/avatar_creative_portrait_1796558132459.jpg',
-  '/src/assets/images/avatar_neon_abstract_1796558130754.jpg',
-  '/src/assets/images/server_community_emblem_1796558130787.jpg',
-];
-
-const ACCENT_COLORS = ['#E8A33D', '#2EC486', '#38BDF8', '#F43F5E', '#A78BFA', '#FB923C'];
-
 const PRESENCE_OPTIONS: Array<{ value: PresenceStatus; label: string; dot: string }> = [
   { value: 'online', label: 'Çevrimiçi', dot: 'bg-[#2EC486]' },
   { value: 'busy', label: 'Meşgul', dot: 'bg-amber-400' },
   { value: 'dnd', label: 'Rahatsız Etmeyin', dot: 'bg-rose-500' },
   { value: 'invisible', label: 'Görünmez', dot: 'bg-zinc-500' },
 ];
+
+const QUICK_STATUS_EMOJIS = ['', '🎧', '🎮', '💻', '☕', '🔥', '✨'];
 
 export function QuickProfileTopDrawer({
   open,
@@ -46,25 +40,33 @@ export function QuickProfileTopDrawer({
 }: QuickProfileTopDrawerProps) {
   const [displayName, setDisplayName] = useState(user.displayName);
   const [customStatus, setCustomStatus] = useState(user.customStatus || '');
+  const [statusEmoji, setStatusEmoji] = useState(user.statusEmoji || '');
+  const [profileTitle, setProfileTitle] = useState(user.profileTitle || '');
   const [bio, setBio] = useState(user.bio || '');
   const [presenceStatus, setPresenceStatus] = useState<PresenceStatus>(
     user.presenceStatus || 'online',
   );
   const [accentColor, setAccentColor] = useState(user.accentColor || '#E8A33D');
+  const [bannerColor, setBannerColor] = useState(user.bannerColor || '#171A21');
+  const [bannerUrl, setBannerUrl] = useState<string | null>(user.bannerUrl ?? null);
   const [avatarUrl, setAvatarUrl] = useState<string | null>(user.avatarUrl);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
-  const resolvedBannerSrc = useResolvedFileUrl(user.bannerUrl ?? null);
+  const resolvedBannerSrc = useResolvedFileUrl(bannerUrl);
 
   useEffect(() => {
     if (open) {
       setDisplayName(user.displayName);
       setCustomStatus(user.customStatus || '');
+      setStatusEmoji(user.statusEmoji || '');
+      setProfileTitle(user.profileTitle || '');
       setBio(user.bio || '');
       setPresenceStatus(user.presenceStatus || 'online');
       setAccentColor(user.accentColor || '#E8A33D');
+      setBannerColor(user.bannerColor || '#171A21');
+      setBannerUrl(user.bannerUrl ?? null);
       setAvatarUrl(user.avatarUrl);
       setMsg(null);
     }
@@ -113,16 +115,18 @@ export function QuickProfileTopDrawer({
           displayName: displayName.trim(),
           bio: bio.trim(),
           avatarUrl,
-          bannerColor: user.bannerColor || '#1F2430',
-          bannerUrl: user.bannerUrl ?? null,
+          bannerColor,
+          bannerUrl,
           customStatus: customStatus.trim(),
+          statusEmoji: statusEmoji.trim(),
+          profileTitle: profileTitle.trim(),
           presenceStatus,
           accentColor,
         },
         joinedServerIds,
       );
       onUserUpdated(updated);
-      setMsg({ type: 'ok', text: 'Hızlı profil ayarları kaydedildi.' });
+      setMsg({ type: 'ok', text: 'Profil ayarları kaydedildi.' });
     } catch (err) {
       setMsg({
         type: 'err',
@@ -185,7 +189,7 @@ export function QuickProfileTopDrawer({
                   className="px-3 py-1.5 rounded-xl bg-[#1E212B] hover:bg-[#282C38] border border-white/10 text-xs font-semibold text-zinc-100 flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer"
                 >
                   <Settings className="w-3.5 h-3.5 text-[#E8A33D]" />
-                  <span>Tam Ayarları Aç</span>
+                  <span>Ayarlarımı Aç</span>
                 </motion.button>
                 <motion.button
                   type="button"
@@ -202,20 +206,27 @@ export function QuickProfileTopDrawer({
             {/* Body */}
             <form onSubmit={handleSave} className="overflow-y-auto p-5 space-y-4">
               {/* Compact Hero Strip */}
-              <div
-                className="rounded-2xl overflow-hidden border border-white/10 bg-[#0E1014]"
-              >
+              <div className="rounded-2xl overflow-hidden border border-white/10 bg-[#0E1014]">
                 <div
-                  className="h-20 relative"
+                  className="h-20 relative border-b border-white/[0.06]"
                   style={{
-                    backgroundColor: user.bannerColor || '#1F2430',
-                    backgroundImage: resolvedBannerSrc
-                      ? `url(${resolvedBannerSrc})`
-                      : `linear-gradient(135deg, ${user.bannerColor || '#1F2430'} 0%, ${accentColor}40 100%)`,
+                    backgroundColor: bannerColor,
+                    backgroundImage: resolvedBannerSrc ? `url(${resolvedBannerSrc})` : undefined,
                     backgroundSize: 'cover',
                     backgroundPosition: 'center',
                   }}
-                />
+                >
+                  {bannerUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setBannerUrl(null)}
+                      className="absolute right-2.5 bottom-2 px-2 py-1 rounded-lg bg-black/75 text-[11px] text-zinc-200 hover:text-white"
+                    >
+                      Kapak Görselini Kaldır
+                    </button>
+                  )}
+                </div>
+
                 <div className="relative z-10 px-4 pb-4 -mt-8 flex flex-wrap items-end justify-between gap-3">
                   <div className="flex items-end gap-3 min-w-0">
                     <div
@@ -231,41 +242,33 @@ export function QuickProfileTopDrawer({
                         showPresence
                       />
                     </div>
-                    <div className="min-w-0 pt-9 pb-0.5">
-                      <div className="font-display text-base font-bold text-white truncate">
-                        {displayName || user.displayName}
+                    <div className="min-w-0 pt-9 pb-0.5 space-y-0.5">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-display text-base font-bold text-white truncate">
+                          {displayName || user.displayName}
+                        </span>
+                        {profileTitle.trim() && (
+                          <span
+                            className="px-2 py-0.5 rounded-md bg-[#161922] border border-white/10 text-[10px] font-semibold"
+                            style={{ color: accentColor }}
+                          >
+                            {profileTitle.trim()}
+                          </span>
+                        )}
                       </div>
                       <div className="text-xs text-zinc-400 truncate">
                         @{user.username}
-                        {customStatus.trim() ? ` · ${customStatus.trim()}` : ''}
+                        {customStatus.trim()
+                          ? ` · ${statusEmoji ? `${statusEmoji} ` : ''}${customStatus.trim()}`
+                          : ''}
                       </div>
                     </div>
                   </div>
 
                   <div className="flex items-center gap-2 flex-wrap">
-                    {PRESET_AVATARS.map((preset) => (
-                      <button
-                        key={preset}
-                        type="button"
-                        onClick={() => setAvatarUrl(preset)}
-                        aria-label="Hazır avatar seç"
-                        className={`w-8 h-8 rounded-xl overflow-hidden border transition-all active:scale-95 ${
-                          avatarUrl === preset
-                            ? 'border-[#E8A33D] ring-2 ring-[#E8A33D]/50'
-                            : 'border-white/15 opacity-75 hover:opacity-100'
-                        }`}
-                      >
-                        <img
-                          src={preset}
-                          alt="Hazır profil görseli"
-                          referrerPolicy="no-referrer"
-                          className="w-full h-full object-cover"
-                        />
-                      </button>
-                    ))}
                     <label className="px-2.5 py-1.5 rounded-xl bg-[#1D2028] hover:bg-[#272B36] border border-white/10 text-xs font-medium text-white cursor-pointer inline-flex items-center gap-1.5 transition-all active:scale-95 whitespace-nowrap">
                       <Upload className="w-3.5 h-3.5 text-[#E8A33D]" />
-                      <span>{uploadingAvatar ? 'Yükleniyor...' : 'Fotoğraf'}</span>
+                      <span>{uploadingAvatar ? 'Yükleniyor...' : 'Fotoğraf Yükle'}</span>
                       <input
                         type="file"
                         accept="image/*"
@@ -273,11 +276,21 @@ export function QuickProfileTopDrawer({
                         className="hidden"
                       />
                     </label>
+                    {avatarUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setAvatarUrl(null)}
+                        className="px-2.5 py-1.5 rounded-xl bg-white/[0.06] hover:bg-white/10 text-xs text-zinc-300 hover:text-white inline-flex items-center gap-1 transition-colors"
+                      >
+                        <Trash2 className="w-3.5 h-3.5 text-rose-300" />
+                        <span>Kaldır</span>
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>
 
-              {/* Presence + Accent Color */}
+              {/* Presence + Banner & Accent Color */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
                   <span className="block text-xs font-medium text-zinc-300 mb-2">
@@ -303,28 +316,72 @@ export function QuickProfileTopDrawer({
                   </div>
                 </div>
 
-                <div>
-                  <span className="block text-xs font-medium text-zinc-300 mb-2">Vurgu Rengi</span>
-                  <div className="flex items-center gap-2 flex-wrap">
-                    {ACCENT_COLORS.map((c) => (
-                      <button
-                        key={c}
-                        type="button"
-                        onClick={() => setAccentColor(c)}
-                        aria-label={`Vurgu rengi: ${c}`}
-                        style={{ backgroundColor: c }}
-                        className={`w-8 h-8 rounded-xl transition-transform active:scale-90 ${
-                          accentColor === c ? 'ring-2 ring-white scale-110' : 'opacity-80 hover:opacity-100'
-                        }`}
+                <div className="space-y-3">
+                  <div>
+                    <span className="text-xs font-medium text-zinc-300 mb-2 flex items-center gap-1.5">
+                      <Palette className="w-3.5 h-3.5 text-[#E8A33D]" />
+                      <span>Düz Kapak Rengi</span>
+                    </span>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {STUDIO_BANNER_COLORS.map((b) => (
+                        <button
+                          key={b.id}
+                          type="button"
+                          onClick={() => {
+                            setBannerColor(b.color);
+                            setBannerUrl(null);
+                          }}
+                          title={b.label}
+                          aria-label={`Kapak rengi: ${b.label}`}
+                          style={{ backgroundColor: b.color }}
+                          className={`w-7 h-7 rounded-lg border border-white/15 transition-transform active:scale-90 ${
+                            bannerColor === b.color && !bannerUrl
+                              ? 'ring-2 ring-white scale-110'
+                              : 'opacity-85 hover:opacity-100'
+                          }`}
+                        />
+                      ))}
+                      <input
+                        type="color"
+                        value={bannerColor}
+                        onChange={(e) => {
+                          setBannerColor(e.target.value);
+                          setBannerUrl(null);
+                        }}
+                        aria-label="Özel düz kapak rengi"
+                        className="w-7 h-7 rounded-lg bg-transparent cursor-pointer border border-white/15"
                       />
-                    ))}
-                    <input
-                      type="color"
-                      value={accentColor}
-                      onChange={(e) => setAccentColor(e.target.value)}
-                      aria-label="Özel vurgu rengi"
-                      className="w-8 h-8 rounded-xl bg-transparent cursor-pointer border border-white/15"
-                    />
+                    </div>
+                  </div>
+
+                  <div>
+                    <span className="block text-xs font-medium text-zinc-300 mb-1.5">
+                      Vurgu Rengi
+                    </span>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {STUDIO_ACCENT_COLORS.map((c) => (
+                        <button
+                          key={c.color}
+                          type="button"
+                          onClick={() => setAccentColor(c.color)}
+                          title={c.label}
+                          aria-label={`Vurgu rengi: ${c.label}`}
+                          style={{ backgroundColor: c.color }}
+                          className={`w-7 h-7 rounded-lg transition-transform active:scale-90 ${
+                            accentColor === c.color
+                              ? 'ring-2 ring-white scale-110'
+                              : 'opacity-80 hover:opacity-100'
+                          }`}
+                        />
+                      ))}
+                      <input
+                        type="color"
+                        value={accentColor}
+                        onChange={(e) => setAccentColor(e.target.value)}
+                        aria-label="Özel vurgu rengi"
+                        className="w-7 h-7 rounded-lg bg-transparent cursor-pointer border border-white/15"
+                      />
+                    </div>
                   </div>
                 </div>
               </div>
@@ -341,6 +398,7 @@ export function QuickProfileTopDrawer({
                   <input
                     id="quick-prof-name"
                     type="text"
+                    maxLength={40}
                     value={displayName}
                     onChange={(e) => setDisplayName(e.target.value)}
                     className="w-full px-3.5 py-2 rounded-xl bg-[#0C0D10] border border-white/10 text-sm text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E8A33D]"
@@ -348,21 +406,54 @@ export function QuickProfileTopDrawer({
                 </div>
                 <div>
                   <label
-                    htmlFor="quick-prof-status"
+                    htmlFor="quick-prof-title"
                     className="block text-xs font-medium text-zinc-300 mb-1.5"
                   >
-                    Özel Durum Mesajı
+                    Profil Ünvanı / Etiket
                   </label>
                   <input
-                    id="quick-prof-status"
+                    id="quick-prof-title"
                     type="text"
-                    maxLength={80}
-                    value={customStatus}
-                    onChange={(e) => setCustomStatus(e.target.value)}
-                    placeholder="Örn: Oyunda, Müzik dinliyor..."
+                    maxLength={40}
+                    value={profileTitle}
+                    onChange={(e) => setProfileTitle(e.target.value)}
+                    placeholder="Örn: Ses Tasarımcısı, Oyuncu..."
                     className="w-full px-3.5 py-2 rounded-xl bg-[#0C0D10] border border-white/10 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E8A33D]"
                   />
                 </div>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <label htmlFor="quick-prof-status" className="text-xs font-medium text-zinc-300">
+                    Özel Durum Mesajı & İfade
+                  </label>
+                  <div className="flex items-center gap-1">
+                    {QUICK_STATUS_EMOJIS.map((em) => (
+                      <button
+                        key={em || 'none'}
+                        type="button"
+                        onClick={() => setStatusEmoji(em)}
+                        className={`px-1.5 py-0.5 rounded-md text-xs transition-colors ${
+                          statusEmoji === em
+                            ? 'bg-[#E8A33D]/20 text-white ring-1 ring-[#E8A33D]/60'
+                            : 'text-zinc-400 hover:bg-white/10'
+                        }`}
+                      >
+                        {em || 'Yok'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <input
+                  id="quick-prof-status"
+                  type="text"
+                  maxLength={80}
+                  value={customStatus}
+                  onChange={(e) => setCustomStatus(e.target.value)}
+                  placeholder="Örn: Oyunda, Müzik dinliyor..."
+                  className="w-full px-3.5 py-2 rounded-xl bg-[#0C0D10] border border-white/10 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E8A33D]"
+                />
               </div>
 
               <div>
