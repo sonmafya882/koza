@@ -377,16 +377,16 @@ export function MessageComposer({
   );
 
   return (
-    <div className="px-4 sm:px-6 pb-4 pt-2 bg-[#121418] shrink-0 relative">
+    <div className="px-4 sm:px-6 pb-4 pt-2 bg-[#0B0E14] shrink-0 relative">
       {/* Slash Command Autocomplete Popover */}
       {showSlashPopup && (
         <div
           role="listbox"
           aria-label="Kora Topluluk Komutları"
           data-testid="slash-command-menu"
-          className="absolute left-4 right-4 sm:left-6 sm:right-6 bottom-full mb-1 z-30 rounded-2xl bg-[#181B22] border border-white/12 shadow-2xl overflow-hidden max-h-72 flex flex-col"
+          className="absolute left-4 right-4 sm:left-6 sm:right-6 bottom-full mb-1 z-30 rounded-2xl bg-[#111520] border border-white/12 shadow-[0_20px_50px_rgba(0,0,0,0.65)] overflow-hidden max-h-72 flex flex-col"
         >
-          <div className="px-3.5 py-2 bg-[#111318] border-b border-white/[0.08] flex items-center justify-between text-[11px]">
+          <div className="px-3.5 py-2 bg-[#0D1017] border-b border-white/[0.08] flex items-center justify-between text-[11px]">
             <span className="font-bold text-[#F5C56B] flex items-center gap-1.5">
               <Slash className="w-3.5 h-3.5" />
               <span>Kora Topluluk Komutları</span>
@@ -405,12 +405,12 @@ export function MessageComposer({
                   onMouseEnter={() => setSelectedIndex(idx)}
                   onClick={() => applySlashCommand(cmd.command, cmd.command === 'davet')}
                   className={`w-full px-3 py-2 rounded-xl flex items-center justify-between gap-3 text-left transition-colors cursor-pointer ${
-                    active ? 'bg-[#E8A33D]/15 text-white' : 'text-zinc-300 hover:bg-white/[0.04]'
+                    active ? 'bg-[#F0AA43]/15 text-white' : 'text-zinc-300 hover:bg-white/[0.04]'
                   }`}
                 >
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
-                      <span className="font-mono-nums text-xs font-bold text-[#F8D082]">
+                      <span className="font-mono-nums text-xs font-bold text-[#F9D89C]">
                         {cmd.usage}
                       </span>
                     </div>
@@ -432,9 +432,9 @@ export function MessageComposer({
           role="listbox"
           aria-label="Bahsetme önerileri"
           data-testid="mention-menu"
-          className="absolute left-4 right-4 sm:left-6 sm:right-6 bottom-full mb-1 z-30 rounded-2xl bg-[#181B22] border border-white/12 shadow-2xl overflow-hidden max-h-64 flex flex-col"
+          className="absolute left-4 right-4 sm:left-6 sm:right-6 bottom-full mb-1 z-30 rounded-2xl bg-[#111520] border border-white/12 shadow-[0_20px_50px_rgba(0,0,0,0.65)] overflow-hidden max-h-64 flex flex-col"
         >
-          <div className="px-3.5 py-2 bg-[#111318] border-b border-white/[0.08] flex items-center justify-between text-[11px]">
+          <div className="px-3.5 py-2 bg-[#0D1017] border-b border-white/[0.08] flex items-center justify-between text-[11px]">
             <span className="font-bold text-[#7CE5B5] flex items-center gap-1.5">
               <AtSign className="w-3.5 h-3.5" />
               <span>Kişiler, Roller ve Topluluk Bildirimleri</span>
@@ -500,7 +500,7 @@ export function MessageComposer({
       {showCommandHelp && (
         <div
           data-testid="command-help-drawer"
-          className="absolute left-4 right-4 sm:left-6 sm:right-6 bottom-full mb-2 z-30 rounded-2xl bg-[#181B22] border border-[#E8A33D]/35 shadow-2xl p-4 space-y-3"
+          className="absolute left-4 right-4 sm:left-6 sm:right-6 bottom-full mb-2 z-30 rounded-2xl bg-[#111520] border border-[#F0AA43]/35 shadow-[0_20px_50px_rgba(0,0,0,0.65)] p-4 space-y-3"
         >
           <div className="flex items-center justify-between gap-2">
             <div>
@@ -508,7 +508,7 @@ export function MessageComposer({
                 Kora Topluluk Komutları &amp; Etiketler
               </h4>
               <p className="text-[11px] text-zinc-400">
-                Bir komuta tıklayarak yazım alanına ekleyin; <strong className="text-[#F8D082]">@everyone</strong> veya <strong className="text-[#F8D082]">@here</strong> ile bildirim gönderin.
+                Bir komuta tıklayarak yazım alanına ekleyin; <strong className="text-[#F9D89C]">@everyone</strong> veya <strong className="text-[#F9D89C]">@here</strong> ile bildirim gönderin.
               </p>
             </div>
             <button
@@ -529,10 +529,10 @@ export function MessageComposer({
                   setShowCommandHelp(false);
                   applySlashCommand(cmd.command, false);
                 }}
-                className="p-2.5 rounded-xl bg-[#111318] hover:bg-[#1E222B] border border-white/[0.06] text-left transition-colors cursor-pointer"
+                className="p-2.5 rounded-xl bg-[#0D1017] hover:bg-[#171C2A] border border-white/[0.06] text-left transition-colors cursor-pointer"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono-nums text-xs font-bold text-[#F8D082]">
+                  <span className="font-mono-nums text-xs font-bold text-[#F9D89C]">
                     {cmd.usage}
                   </span>
                   <span className="text-[10px] font-semibold text-zinc-400">{cmd.badge}</span>
@@ -546,7 +546,7 @@ export function MessageComposer({
 
       {/* Emoji drawer */}
       {showEmoji && (
-        <div className="absolute right-6 bottom-20 z-30 p-2 rounded-xl bg-[#1A1C23] border border-white/10 shadow-2xl grid grid-cols-6 gap-1">
+        <div className="absolute right-6 bottom-20 z-30 p-2 rounded-xl bg-[#111520] border border-white/12 shadow-[0_20px_50px_rgba(0,0,0,0.65)] grid grid-cols-6 gap-1">
           {EMOJI_BANK.map((emoji) => (
             <button
               key={emoji}
@@ -588,18 +588,18 @@ export function MessageComposer({
         <div
           role="status"
           data-testid="composer-readonly-notice"
-          className="rounded-2xl bg-[#16181E] border border-white/[0.08] px-4 py-3 flex items-center gap-2.5 text-xs text-zinc-400"
+          className="rounded-2xl bg-[#111520] border border-white/[0.08] px-4 py-3 flex items-center gap-2.5 text-xs text-zinc-400"
         >
           <Lock className="w-4 h-4 text-amber-400 shrink-0" />
           <span>{disabledReason}</span>
         </div>
       ) : (
-        <div className="rounded-2xl bg-[#17191F] border border-white/10 focus-within:border-[#E8A33D]/50 transition-colors overflow-hidden">
+        <div className="rounded-2xl bg-[#111520] border border-white/[0.09] shadow-[inset_0_1px_0_rgba(255,255,255,0.03),0_12px_30px_rgba(0,0,0,0.3)] focus-within:border-[#F0AA43]/55 transition-colors overflow-hidden">
           {/* Reply banner */}
           {replyTo && (
-            <div className="px-3.5 py-2 bg-[#1D2028] border-b border-white/[0.07] flex items-center justify-between gap-2 text-xs">
+            <div className="px-3.5 py-2 bg-[#161B28] border-b border-white/[0.07] flex items-center justify-between gap-2 text-xs">
               <div className="flex items-center gap-2 min-w-0 text-zinc-300">
-                <Reply className="w-3.5 h-3.5 text-[#E8A33D] shrink-0" />
+                <Reply className="w-3.5 h-3.5 text-[#F0AA43] shrink-0" />
                 <span className="font-medium text-white shrink-0">
                   {replyTo.author.displayName}
                 </span>
@@ -620,11 +620,11 @@ export function MessageComposer({
 
           {/* Staged uploads progress & preview tray */}
           {stagedUploads.length > 0 && (
-            <div className="px-3.5 py-2.5 bg-[#121419] border-b border-white/[0.07] space-y-2 max-h-48 overflow-y-auto">
+            <div className="px-3.5 py-2.5 bg-[#0D1017] border-b border-white/[0.07] space-y-2 max-h-48 overflow-y-auto">
               {stagedUploads.map((item) => (
                 <div
                   key={item.localId}
-                  className="flex items-center gap-3 p-2 rounded-xl bg-[#1A1C23] border border-white/[0.07]"
+                  className="flex items-center gap-3 p-2 rounded-xl bg-[#151A27] border border-white/[0.07]"
                 >
                   <div className="w-9 h-9 rounded-lg bg-[#232630] flex items-center justify-center shrink-0 overflow-hidden">
                     {item.previewUrl && item.kind === 'image' ? (
@@ -748,10 +748,10 @@ export function MessageComposer({
               aria-label="Topluluk komutları"
               aria-expanded={showCommandHelp}
               title="Topluluk komutları (/yardim)"
-              className={`p-2 rounded-xl transition-all active:scale-90 shrink-0 ${
+              className={`p-2 rounded-xl transition-all active:scale-90 shrink-0 cursor-pointer ${
                 showCommandHelp
-                  ? 'bg-[#E8A33D]/15 text-[#F5C56B]'
-                  : 'text-zinc-400 hover:text-[#F5C56B] hover:bg-white/[0.06]'
+                  ? 'bg-[#F0AA43]/15 text-[#F9D89C]'
+                  : 'text-zinc-400 hover:text-[#F9D89C] hover:bg-white/[0.06]'
               }`}
             >
               <Slash className="w-4 h-4" />
@@ -767,10 +767,10 @@ export function MessageComposer({
               aria-label="GIF seç"
               aria-expanded={showGif}
               title="GIF gönder"
-              className={`px-2 py-1.5 rounded-xl text-xs font-bold tracking-wide border transition-all active:scale-95 shrink-0 ${
+              className={`px-2 py-1.5 rounded-xl text-xs font-bold tracking-wide border transition-all active:scale-95 shrink-0 cursor-pointer ${
                 showGif
-                  ? 'bg-[#E8A33D]/20 border-[#E8A33D]/50 text-[#F8D082]'
-                  : 'bg-[#1D2028] border-white/10 text-zinc-300 hover:text-[#F5C56B] hover:border-[#E8A33D]/40'
+                  ? 'bg-[#F0AA43]/20 border-[#F0AA43]/50 text-[#F9D89C]'
+                  : 'bg-[#171C28] border-white/10 text-zinc-300 hover:text-[#F9D89C] hover:border-[#F0AA43]/40'
               }`}
             >
               GIF
@@ -786,10 +786,10 @@ export function MessageComposer({
               aria-label="Emoji seç"
               aria-expanded={showEmoji}
               title="Emoji seç"
-              className={`p-2 rounded-xl transition-all active:scale-90 shrink-0 ${
+              className={`p-2 rounded-xl transition-all active:scale-90 shrink-0 cursor-pointer ${
                 showEmoji
-                  ? 'bg-[#E8A33D]/15 text-[#F5C56B]'
-                  : 'text-zinc-400 hover:text-[#F5C56B] hover:bg-white/[0.06]'
+                  ? 'bg-[#F0AA43]/15 text-[#F9D89C]'
+                  : 'text-zinc-400 hover:text-[#F9D89C] hover:bg-white/[0.06]'
               }`}
             >
               <Smile className="w-5 h-5" />
@@ -800,7 +800,7 @@ export function MessageComposer({
               onClick={() => void handleSubmit()}
               disabled={!canSend}
               aria-label="Mesajı gönder"
-              className="px-3.5 py-2 rounded-xl bg-[#E8A33D] hover:bg-[#F2B452] disabled:opacity-40 disabled:hover:bg-[#E8A33D] text-[#0C0D10] text-sm font-semibold flex items-center gap-1.5 transition-all active:scale-95 shrink-0 whitespace-nowrap"
+              className="px-3.5 py-2 rounded-xl bg-[#F0AA43] hover:bg-[#F7BD63] disabled:opacity-40 disabled:hover:bg-[#F0AA43] text-[#090B10] text-sm font-bold flex items-center gap-1.5 transition-all active:scale-95 shrink-0 whitespace-nowrap cursor-pointer shadow-[0_6px_20px_rgba(240,170,67,0.22)]"
             >
               <Send className="w-4 h-4" />
               <span className="hidden sm:inline">Gönder</span>

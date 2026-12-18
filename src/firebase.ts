@@ -1,5 +1,13 @@
 import { getApp, getApps, initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import {
+  browserLocalPersistence,
+  browserSessionPersistence,
+  getAuth,
+  GoogleAuthProvider,
+  indexedDBLocalPersistence,
+  initializeAuth,
+  type Auth,
+} from 'firebase/auth';
 import {
   doc,
   enableNetwork,
@@ -20,7 +28,22 @@ import {
 } from './utils/firebaseConnection';
 
 export const firebaseApp = getApps().length ? getApp() : initializeApp(firebaseConfig);
-export const auth = getAuth(firebaseApp);
+
+function createPersistentAuth(): Auth {
+  try {
+    return initializeAuth(firebaseApp, {
+      persistence: [
+        indexedDBLocalPersistence,
+        browserLocalPersistence,
+        browserSessionPersistence,
+      ],
+    });
+  } catch {
+    return getAuth(firebaseApp);
+  }
+}
+
+export const auth = createPersistentAuth();
 
 export function createGoogleAuthProvider(loginHint?: string): GoogleAuthProvider {
   const provider = new GoogleAuthProvider();
@@ -127,7 +150,7 @@ async function runConnectionProbe(): Promise<void> {
     return;
   }
 
-  // Wait for Firebase Auth to restore persisted credentials from IndexedDB
+  // Wait for Firebase Auth to restore persisted credentials from IndexedDB / localStorage
   // before opening the initial Watch stream so CredentialChange does not
   // tear down the first Listen/channel handshake mid-flight.
   await auth.authStateReady().catch(() => {});

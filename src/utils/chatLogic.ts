@@ -2085,8 +2085,34 @@ export function parseCachedUserProfile(
   }
 }
 
-
-
-
-
-
+export function buildFallbackUserProfile(params: {
+  uid: string;
+  email?: string | null;
+  displayName?: string | null;
+  photoURL?: string | null;
+  emailVerified?: boolean;
+}): UserProfile {
+  const email = typeof params.email === 'string' ? params.email.trim() : '';
+  const username = deriveUsernameFromEmail(email || `${params.uid.slice(0, 8)}@kora.app`);
+  const rawName = typeof params.displayName === 'string' ? params.displayName.trim() : '';
+  const displayName = (rawName.length >= 2 ? rawName : username).slice(0, 40);
+  return {
+    id: params.uid,
+    username,
+    displayName,
+    avatarUrl: typeof params.photoURL === 'string' && params.photoURL ? params.photoURL : null,
+    bio: '',
+    bannerColor: '#171A21',
+    bannerUrl: null,
+    customStatus: '',
+    statusEmoji: '',
+    profileTitle: '',
+    presenceStatus: 'online',
+    accentColor: '#F0AA43',
+    email: email || null,
+    emailVerified: Boolean(params.emailVerified),
+    online: true,
+    lastSeenAt: Date.now(),
+    createdAt: Date.now(),
+  };
+}

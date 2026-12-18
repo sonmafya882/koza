@@ -73,7 +73,6 @@ interface SettingsModalProps {
   onUserUpdated: (user: UserProfile) => void;
   onUpdateVoiceSettings: (partial: Partial<VoiceSettings>) => Promise<void> | void;
   onUpdateAppPreferences: (partial: Partial<AppPreferences>) => void;
-  onLockSession?: () => void;
   onLogout: () => Promise<void> | void;
 }
 
@@ -97,7 +96,6 @@ export function SettingsModal({
   onUserUpdated,
   onUpdateVoiceSettings,
   onUpdateAppPreferences,
-  onLockSession,
   onLogout,
 }: SettingsModalProps) {
   const [tab, setTab] = useState<SettingsTabId>(initialTab);
@@ -2006,33 +2004,6 @@ export function SettingsModal({
                     </div>
                   )}
                 </div>
-
-                {onLockSession && (
-                  <div className="p-4 rounded-2xl bg-[#E8A33D]/10 border border-[#E8A33D]/30 flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                      <div className="text-sm font-semibold text-[#F4C476]">
-                        Oturumu Kilitle (Tek Tıkla Dön)
-                      </div>
-                      <div className="text-xs text-zinc-400 mt-0.5">
-                        Hesabınızı bu cihazda hazır bekletin ve giriş ekranından tek tıkla geri dönün.
-                      </div>
-                    </div>
-                    <motion.button
-                      type="button"
-                      whileHover={{ scale: 1.02 }}
-                      whileTap={{ scale: 0.96 }}
-                      data-testid="settings-lock-session-btn"
-                      onClick={() => {
-                        onClose();
-                        onLockSession();
-                      }}
-                      className="px-4 py-2 rounded-xl bg-[#E8A33D] hover:bg-[#F2B452] text-[#0C0D10] text-xs font-bold flex items-center gap-2 transition-colors whitespace-nowrap cursor-pointer"
-                    >
-                      <Lock className="w-4 h-4" />
-                      <span>Oturumu Kilitle</span>
-                    </motion.button>
-                  </div>
-                )}
 
                 <div className="p-4 rounded-2xl bg-rose-500/8 border border-rose-500/25 flex flex-wrap items-center justify-between gap-3">
                   <div>

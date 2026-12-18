@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildFallbackUserProfile,
   buildProfileCacheKey,
   canUserWriteToChannel,
   categorizeChannels,
@@ -1090,5 +1091,17 @@ test('tournament template, voice capacity limits, server visibility 250+ thresho
     parseCachedUserProfile(JSON.stringify({ id: 'other', username: 'abc', displayName: 'Abc' }), 'u_123'),
     null,
   );
-});
 
+  const fallback = buildFallbackUserProfile({
+    uid: 'uid_abc123',
+    email: 'oyuncu@example.com',
+    displayName: 'Pro Oyuncu',
+    photoURL: null,
+    emailVerified: true,
+  });
+  assert.equal(fallback.id, 'uid_abc123');
+  assert.equal(fallback.username, 'oyuncu');
+  assert.equal(fallback.displayName, 'Pro Oyuncu');
+  assert.equal(fallback.emailVerified, true);
+  assert.equal(fallback.online, true);
+});

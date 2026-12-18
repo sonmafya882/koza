@@ -212,7 +212,7 @@ export function ChannelSidebar({
 
   const renderChannelIcon = (ch: Channel, active: boolean) => {
     const baseClass = `w-4 h-4 shrink-0 ${
-      active ? 'text-[#E8A33D]' : 'text-zinc-500 group-hover:text-zinc-300'
+      active ? 'text-[#F0AA43]' : 'text-zinc-500 group-hover:text-zinc-300'
     }`;
     if (ch.type === 'media') return <Film className={baseClass} />;
     if (ch.type === 'announcement') return <Megaphone className={baseClass} />;
@@ -244,7 +244,7 @@ export function ChannelSidebar({
         key={ch.id}
         className={`group relative w-full rounded-xl flex items-center gap-1 transition-all duration-150 ${
           active
-            ? 'bg-[#E8A33D]/14 text-[#F8D082] font-semibold'
+            ? 'bg-[#F0AA43]/14 text-[#F9D89C] font-semibold shadow-[inset_0_0_0_1px_rgba(240,170,67,0.22)]'
             : 'text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-100'
         }`}
       >
@@ -451,7 +451,7 @@ export function ChannelSidebar({
     <aside
       aria-label={activeMode === 'server' ? 'Sunucu Kanalları' : 'Direkt Mesajlar'}
       style={width ? { width: `${width}px` } : undefined}
-      className={`relative shrink-0 max-w-[calc(100vw-24px)] bg-[#15171C] border-r border-white/[0.08] flex flex-col h-full ${
+      className={`relative shrink-0 max-w-[calc(100vw-24px)] bg-[#0D1017] border-r border-white/[0.07] flex flex-col h-full ${
         width ? '' : 'w-[296px]'
       }`}
     >
@@ -471,9 +471,9 @@ export function ChannelSidebar({
 
       {/* Active Workspace Subheader */}
       {activeMode === 'server' && activeServer ? (
-        <div className="px-3.5 py-2.5 border-b border-white/[0.07] flex items-center justify-between gap-2 shrink-0 bg-[#13151A]">
+        <div className="px-3.5 py-2.5 border-b border-white/[0.06] flex items-center justify-between gap-2 shrink-0 bg-[#0B0E14]">
           <div className="min-w-0 flex-1">
-            <h2 className="font-display text-sm font-bold text-white truncate">
+            <h2 className="font-display text-sm font-bold text-white truncate tracking-tight">
               {activeServer.name}
             </h2>
             <div className="text-[10px] text-zinc-400 truncate">
@@ -491,7 +491,7 @@ export function ChannelSidebar({
                 onClick={() => onOpenServerSettings(activeServer.id)}
                 aria-label="Sunucu ayarları"
                 title="Sunucu Ayarları ve Roller"
-                className="p-1.5 rounded-lg bg-[#1C2029] hover:bg-[#252A36] border border-white/10 text-zinc-300 hover:text-white transition-colors shrink-0 cursor-pointer"
+                className="p-1.5 rounded-lg bg-[#141923] hover:bg-[#1C2331] border border-white/10 text-zinc-300 hover:text-white transition-colors shrink-0 cursor-pointer"
               >
                 <Settings className="w-3.5 h-3.5" />
               </motion.button>
@@ -503,7 +503,7 @@ export function ChannelSidebar({
               onClick={onOpenInviteModal}
               aria-label="Sunucuya davet et"
               title={`Davet Et (${activeServer.inviteCode})`}
-              className="px-2 py-1 rounded-lg bg-[#E8A33D]/15 hover:bg-[#E8A33D]/25 border border-[#E8A33D]/35 text-[11px] font-semibold text-[#F8D082] flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="px-2 py-1 rounded-lg bg-[#F0AA43]/15 hover:bg-[#F0AA43]/25 border border-[#F0AA43]/35 text-[11px] font-semibold text-[#F9D89C] flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Share2 className="w-3 h-3" />
               <span>Davet</span>
@@ -511,8 +511,8 @@ export function ChannelSidebar({
           </div>
         </div>
       ) : (
-        <div className="px-3.5 py-2.5 border-b border-white/[0.07] flex items-center justify-between gap-2 shrink-0 bg-[#13151A]">
-          <h2 className="font-display text-sm font-bold text-white whitespace-nowrap">
+        <div className="px-3.5 py-2.5 border-b border-white/[0.06] flex items-center justify-between gap-2 shrink-0 bg-[#0B0E14]">
+          <h2 className="font-display text-sm font-bold text-white whitespace-nowrap tracking-tight">
             Direkt Mesajlar
           </h2>
           <button
@@ -520,7 +520,7 @@ export function ChannelSidebar({
             onClick={onSelectFriendsView}
             aria-label="Arkadaşlar ve Arkadaş Ekle"
             aria-pressed={dmSubView === 'friends'}
-            className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+            className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
               dmSubView === 'friends'
                 ? 'bg-[#2EC486] text-[#08120E] border-[#2EC486]'
                 : 'bg-[#2EC486]/15 hover:bg-[#2EC486]/25 border-[#2EC486]/35 text-[#7CE5B5]'
@@ -704,7 +704,7 @@ export function ChannelSidebar({
                   }}
                   aria-label="DM sohbet veya kullanıcı adı ara"
                   placeholder="Sohbet veya @kullanici ara..."
-                  className="w-full pl-8 pr-3 py-2 rounded-xl bg-[#0E0F13] border border-white/[0.08] text-xs text-white placeholder:text-zinc-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E8A33D]"
+                  className="w-full pl-8 pr-3 py-2 rounded-xl bg-[#090B10] border border-white/[0.08] text-xs text-white placeholder:text-zinc-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F0AA43]"
                 />
               </div>
               {onStartDmByUsername && userFilter.trim().replace(/^@/, '').length >= 3 && (
@@ -726,7 +726,7 @@ export function ChannelSidebar({
                       setLookupBusy(false);
                     }
                   }}
-                  className="w-full px-2.5 py-1.5 rounded-xl bg-[#1D212A] hover:bg-[#272C38] border border-white/10 text-[11px] font-semibold text-[#F8D082] transition-all active:scale-[0.97]"
+                  className="w-full px-2.5 py-1.5 rounded-xl bg-[#151A24] hover:bg-[#1D2432] border border-white/10 text-[11px] font-semibold text-[#F9D89C] transition-all active:scale-[0.97]"
                 >
                   {lookupBusy
                     ? 'Aranıyor...'
@@ -740,10 +740,10 @@ export function ChannelSidebar({
             <button
               type="button"
               onClick={onSelectFriendsView}
-              className={`w-full px-3 py-2 rounded-xl flex items-center justify-between text-xs font-semibold transition-colors ${
+              className={`w-full px-3 py-2 rounded-xl flex items-center justify-between text-xs font-semibold transition-colors cursor-pointer ${
                 dmSubView === 'friends'
                   ? 'bg-[#2EC486]/15 text-[#7CE5B5] border border-[#2EC486]/35'
-                  : 'bg-[#101217] text-zinc-200 border border-white/[0.06] hover:bg-white/[0.04]'
+                  : 'bg-[#090B10] text-zinc-200 border border-white/[0.06] hover:bg-white/[0.04]'
               }`}
             >
               <span className="flex items-center gap-2">
@@ -776,7 +776,7 @@ export function ChannelSidebar({
                 <button
                   type="button"
                   onClick={onSelectFriendsView}
-                  className="w-full px-2.5 py-2 rounded-xl bg-[#101217] border border-dashed border-white/10 hover:border-[#2EC486]/40 text-xs text-zinc-400 hover:text-zinc-200 flex items-center justify-center gap-1.5 transition-colors"
+                  className="w-full px-2.5 py-2 rounded-xl bg-[#090B10] border border-dashed border-white/10 hover:border-[#2EC486]/40 text-xs text-zinc-400 hover:text-zinc-200 flex items-center justify-center gap-1.5 transition-colors"
                 >
                   <UserPlus className="w-3.5 h-3.5 text-[#2EC486]" />
                   <span>Arkadaş Ekle</span>
@@ -823,7 +823,7 @@ export function ChannelSidebar({
                         onClick={() => onSelectDmThread(dm.id)}
                         className={`w-full px-2.5 py-2 rounded-xl flex items-center gap-2.5 text-left transition-colors ${
                           active
-                            ? 'bg-[#E8A33D]/14 text-white'
+                            ? 'bg-[#F0AA43]/14 text-white shadow-[inset_0_0_0_1px_rgba(240,170,67,0.22)]'
                             : 'text-zinc-300 hover:bg-white/[0.04]'
                         }`}
                       >
@@ -855,7 +855,7 @@ export function ChannelSidebar({
 
       {/* Active Voice Studio Dock */}
       {activeVoiceChannel && (
-        <div className="mx-2.5 mb-2.5 p-3 rounded-xl bg-[#101216] border border-[#2EC486]/25 space-y-2.5 shrink-0">
+        <div className="mx-2.5 mb-2.5 p-3 rounded-xl bg-[#0B0E14] border border-[#2EC486]/25 space-y-2.5 shrink-0 shadow-[0_8px_24px_rgba(0,0,0,0.35)]">
           <div className="flex items-center justify-between gap-2">
             <button
               type="button"
@@ -903,7 +903,7 @@ export function ChannelSidebar({
                   ? 'bg-rose-500/25 text-rose-200 cursor-not-allowed'
                   : voiceMuted
                     ? 'bg-rose-500/20 text-rose-200 hover:bg-rose-500/30'
-                    : 'bg-[#1B1E26] text-zinc-200 hover:bg-[#242832]'
+                    : 'bg-[#141923] text-zinc-200 hover:bg-[#1C2331]'
               }`}
             >
               {voiceMuted || voiceServerMuted ? (
@@ -922,7 +922,7 @@ export function ChannelSidebar({
               className={`py-1.5 px-2 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors ${
                 voiceDeafened
                   ? 'bg-rose-500/20 text-rose-200 hover:bg-rose-500/30'
-                  : 'bg-[#1B1E26] text-zinc-200 hover:bg-[#242832]'
+                  : 'bg-[#141923] text-zinc-200 hover:bg-[#1C2331]'
               }`}
             >
               {voiceDeafened ? (
@@ -945,8 +945,8 @@ export function ChannelSidebar({
                   title="Kendi sesini kulaklıktan canlı duy"
                   className={`flex-1 py-1.5 px-2.5 rounded-lg text-[11px] font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer ${
                     selfMonitor
-                      ? 'bg-[#E8A33D] text-[#0C0D10]'
-                      : 'bg-[#1B1E26] text-zinc-300 hover:bg-[#242832] hover:text-white'
+                      ? 'bg-[#F0AA43] text-[#090B10]'
+                      : 'bg-[#141923] text-zinc-300 hover:bg-[#1C2331] hover:text-white'
                   }`}
                 >
                   <Volume2 className="w-3.5 h-3.5 shrink-0" />
@@ -988,7 +988,7 @@ export function ChannelSidebar({
       )}
 
       {/* Bottom current user strip — opens top quick profile drawer; Gear opens full-screen settings */}
-      <div className="p-2.5 bg-[#101216] border-t border-white/[0.07] flex items-center justify-between gap-2 shrink-0">
+      <div className="p-2.5 bg-[#090B10] border-t border-white/[0.06] flex items-center justify-between gap-2 shrink-0">
         <motion.button
           type="button"
           whileHover={{ scale: 1.01 }}
@@ -1063,7 +1063,7 @@ export function ChannelSidebar({
           <span
             aria-hidden="true"
             className={`block w-0.5 h-full mx-auto transition-colors ${
-              isResizing ? 'bg-[#E8A33D]' : 'bg-transparent group-hover:bg-[#E8A33D]/80'
+              isResizing ? 'bg-[#F0AA43]' : 'bg-transparent group-hover:bg-[#F0AA43]/80'
             }`}
           />
         </div>

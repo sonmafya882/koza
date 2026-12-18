@@ -17,13 +17,13 @@ function MemberSharedFileRow({
 }) {
   const resolvedUrl = useResolvedFileUrl(att.url);
   return (
-    <div className="flex items-center gap-1.5 pr-1.5 rounded-xl bg-[#1C1E25] border border-white/[0.06] overflow-hidden">
+    <div className="flex items-center gap-1.5 pr-1.5 rounded-xl bg-[#111520] border border-white/[0.06] overflow-hidden">
       <button
         type="button"
         onClick={() => onOpenAttachment?.(att, authorName, createdAt)}
-        className="flex items-center gap-2.5 p-2 flex-1 min-w-0 text-left hover:bg-[#242730] transition-colors"
+        className="flex items-center gap-2.5 p-2 flex-1 min-w-0 text-left hover:bg-[#171D2B] transition-colors"
       >
-        <FileIcon className="w-4 h-4 text-[#E8A33D] shrink-0" />
+        <FileIcon className="w-4 h-4 text-[#F0AA43] shrink-0" />
         <div className="min-w-0 flex-1">
           <div className="text-xs text-zinc-200 truncate">{att.fileName}</div>
           <div className="text-[10px] font-mono-nums text-zinc-400">
@@ -93,8 +93,8 @@ export function MemberSidebar({
   );
 
   const containerClass = isMobileDrawer
-    ? 'fixed inset-y-0 right-0 z-40 w-64 bg-[#15171C] border-l border-white/[0.08] p-4 space-y-5 overflow-y-auto shadow-2xl lg:hidden'
-    : 'hidden lg:block w-60 shrink-0 bg-[#15171C] border-l border-white/[0.08] p-4 space-y-5 overflow-y-auto';
+    ? 'fixed inset-y-0 right-0 z-40 w-64 bg-[#0D1017] border-l border-white/[0.07] p-4 space-y-5 overflow-y-auto shadow-2xl lg:hidden'
+    : 'hidden lg:block w-60 shrink-0 bg-[#0D1017] border-l border-white/[0.07] p-4 space-y-5 overflow-y-auto';
 
   if (activeMode === 'dm' && dmThread) {
     const sharedFiles = messages
@@ -129,12 +129,12 @@ export function MemberSidebar({
         <button
           type="button"
           onClick={() => onOpenProfile?.(dmThread.peer)}
-          className="w-full text-left rounded-2xl overflow-hidden bg-[#191C24] border border-white/[0.07] hover:border-white/15 transition-colors"
+          className="w-full text-left rounded-2xl overflow-hidden bg-[#111520] border border-white/[0.07] hover:border-white/15 transition-colors"
         >
           <div
             className="h-16 border-b border-white/[0.06]"
             style={{
-              backgroundColor: dmThread.peer.bannerColor || '#171A21',
+              backgroundColor: dmThread.peer.bannerColor || '#131722',
               backgroundImage: resolvedBannerSrc ? `url(${resolvedBannerSrc})` : undefined,
               backgroundSize: 'cover',
               backgroundPosition: 'center',
@@ -142,8 +142,8 @@ export function MemberSidebar({
           />
           <div className="px-3.5 pb-3.5 -mt-6 space-y-2.5">
             <div
-              className="inline-block rounded-2xl p-0.5 bg-[#191C24]"
-              style={{ boxShadow: `0 0 0 2px ${dmThread.peer.accentColor || '#E8A33D'}` }}
+              className="inline-block rounded-2xl p-0.5 bg-[#111520]"
+              style={{ boxShadow: `0 0 0 2px ${dmThread.peer.accentColor || '#F0AA43'}` }}
             >
               <Avatar
                 name={dmThread.peer.displayName}
@@ -161,16 +161,16 @@ export function MemberSidebar({
                 </h3>
                 {dmThread.peer.profileTitle && (
                   <span
-                    className="px-1.5 py-0.5 rounded bg-[#12141A] border border-white/10 text-[10px] font-semibold"
-                    style={{ color: dmThread.peer.accentColor || '#E8A33D' }}
+                    className="text-[11px] font-semibold"
+                    style={{ color: dmThread.peer.accentColor || '#F0AA43' }}
                   >
-                    {dmThread.peer.profileTitle}
+                    · {dmThread.peer.profileTitle}
                   </span>
                 )}
               </div>
               <p className="text-xs text-zinc-400">@{dmThread.peer.username}</p>
               {dmThread.peer.customStatus && (
-                <div className="mt-1.5 px-2.5 py-1.5 rounded-lg bg-[#12141A] border border-white/[0.06] text-xs text-zinc-200 flex items-center gap-1.5">
+                <div className="mt-1.5 px-2.5 py-1.5 rounded-lg bg-[#0B0E14] border border-white/[0.06] text-xs text-zinc-200 flex items-center gap-1.5">
                   {dmThread.peer.statusEmoji && <span>{dmThread.peer.statusEmoji}</span>}
                   <span className="truncate">{dmThread.peer.customStatus}</span>
                 </div>
@@ -230,7 +230,7 @@ export function MemberSidebar({
         <button
           type="button"
           onClick={onOpenRolesModal}
-          className="w-full px-3 py-1.5 rounded-xl bg-[#1A1D25] hover:bg-[#232734] border border-white/10 text-xs font-semibold text-zinc-200 flex items-center justify-center gap-1.5 transition-all active:scale-[0.97]"
+          className="w-full px-3 py-1.5 rounded-xl bg-[#111520] hover:bg-[#171D2B] border border-white/10 text-xs font-semibold text-zinc-200 flex items-center justify-center gap-1.5 transition-all active:scale-[0.97]"
         >
           <Shield className="w-3.5 h-3.5 text-[#2EC486]" />
           <span>Rolleri Yönet</span>

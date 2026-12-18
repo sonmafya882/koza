@@ -32,6 +32,7 @@ import { FriendsView } from './components/FriendsView';
 import { ForumChannelView } from './components/ForumChannelView';
 import { GoLiveModal } from './components/GoLiveModal';
 import { InviteModal } from './components/InviteModal';
+import { KoraBrandMark } from './components/KoraBrandMark';
 import { LeftEdgePullHandle } from './components/LeftEdgePullHandle';
 import { MediaLightbox } from './components/MediaLightbox';
 import { MemberSidebar } from './components/MemberSidebar';
@@ -72,6 +73,7 @@ import type {
 } from './types/chat';
 import {
   ALL_ROLE_PERMISSIONS,
+  buildFallbackUserProfile,
   buildProfileCacheKey,
   canModerateTargetMember,
   canUserWriteToChannel,
@@ -169,7 +171,6 @@ function loadAppPreferences(): AppPreferences {
 export default function App() {
   const [authChecked, setAuthChecked] = useState(false);
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
-  const [sessionLocked, setSessionLocked] = useState(false);
   const [blockedAccess, setBlockedAccess] = useState<BlockedAccessInfo | null>(null);
   const [servers, setServers] = useState<ServerSummary[]>([]);
   const [rawDmThreads, setRawDmThreads] = useState<DmThread[]>([]);
@@ -354,7 +355,6 @@ export default function App() {
 
   const shouldShowSelfOnline = Boolean(
     currentUser &&
-      !sessionLocked &&
       browserOnline &&
       isTabVisible &&
       isWindowFocused &&
@@ -690,9 +690,24 @@ export default function App() {
           setServerModalOpen(true);
         }
       } catch (err) {
-        console.error('Oturum başlatma hatası:', err);
+        console.warn('Profil önyüklemesi arka plana alındı:', err);
         if (!cancelled) {
-          setCurrentUser(null);
+          const fallbackProfile = buildFallbackUserProfile({
+            uid: fbUser.uid,
+            email: fbUser.email,
+            displayName: fbUser.displayName,
+            photoURL: fbUser.photoURL,
+            emailVerified: fbUser.emailVerified,
+          });
+          setCurrentUser(fallbackProfile);
+          try {
+            window.localStorage.setItem(cacheKey, JSON.stringify(fallbackProfile));
+          } catch {
+            // Ignore storage errors
+          }
+          if (urlInvite) {
+            setServerModalOpen(true);
+          }
         }
       } finally {
         if (!cancelled) {
@@ -2230,18 +2245,6 @@ export default function App() {
     );
   }, [currentUser, servers, membersByServerMap]);
 
-  const handleLockSession = () => {
-    setQuickProfileOpen(false);
-    setSettingsModalOpen(false);
-    setFriendsModalOpen(false);
-    setInviteModalOpen(false);
-    setServerSettingsId(null);
-    setChannelSettingsTarget(null);
-    setBanTarget(null);
-    setProfileCardUser(null);
-    setSessionLocked(true);
-  };
-
   const handleLogout = async () => {
     const uid = currentUser?.id;
     const activeVoice = activeVoiceChannelRef.current;
@@ -2262,7 +2265,6 @@ export default function App() {
       ).catch(() => {});
     }
     await signOut(auth).catch(() => {});
-    setSessionLocked(false);
     setCurrentUser(null);
     setServers([]);
     setRawDmThreads([]);
@@ -2312,47 +2314,31 @@ export default function App() {
     return (
       <div
         data-testid="kora-splash-screen"
-        className="min-h-screen w-full bg-[#0C0D10] relative overflow-hidden flex items-center justify-center p-6 select-none"
+        className="min-h-screen w-full bg-[#090B10] kora-studio-grid relative overflow-hidden flex items-center justify-center p-6 select-none"
       >
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -top-24 -left-24 w-96 h-96 rounded-full bg-[#E8A33D]/12 blur-3xl"
-        />
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -bottom-24 -right-24 w-96 h-96 rounded-full bg-[#2EC486]/10 blur-3xl"
-        />
         <div className="relative flex flex-col items-center gap-4 text-center">
-          <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-[#E8A33D] to-[#C87D1E] shadow-2xl shadow-[#E8A33D]/25 border border-white/20 flex items-center justify-center animate-pulse">
-            <svg viewBox="0 0 32 32" className="w-8 h-8 fill-[#0C0D10]" aria-hidden="true">
-              <rect x="6" y="6" width="5.5" height="20" rx="2.75" />
-              <path d="M13 16l9.5-9.2a2.6 2.6 0 0 1 3.7 3.7L18.4 16l7.8 5.5a2.6 2.6 0 0 1-3.7 3.7L13 16z" />
-            </svg>
-          </div>
+          <KoraBrandMark size="xl" className="animate-pulse" />
           <div className="space-y-1">
             <h1 className="font-display text-xl font-bold tracking-tight text-white">
               Kora Sohbet
             </h1>
-            <p className="text-xs text-zinc-400">Oturum ve ses kanalları senkronize ediliyor</p>
+            <p className="text-xs text-zinc-400">Oturum ve ses kanalları hazırlanıyor</p>
           </div>
           <div className="w-44 h-1 rounded-full bg-white/[0.08] overflow-hidden">
-            <div className="h-full w-1/2 rounded-full bg-gradient-to-r from-[#E8A33D] to-[#2EC486] animate-[pulse_1.1s_ease-in-out_infinite]" />
+            <div className="h-full w-1/2 rounded-full bg-gradient-to-r from-[#F0AA43] to-[#2EC486] animate-[pulse_1.1s_ease-in-out_infinite]" />
           </div>
         </div>
       </div>
     );
   }
 
-  if (!currentUser || sessionLocked) {
+  if (!currentUser) {
     return (
       <AuthScreen
         blockedAccess={blockedAccess}
-        lockedUser={sessionLocked ? currentUser : null}
-        onUnlockSession={() => setSessionLocked(false)}
         onAccessCleared={() => setBlockedAccess(null)}
         onAuthenticated={(user) => {
           setBlockedAccess(null);
-          setSessionLocked(false);
           setCurrentUser(user);
           if (pendingUrlInviteCode) {
             setServerModalOpen(true);
@@ -2388,10 +2374,10 @@ export default function App() {
 
   const rootSurfaceClass =
     appPreferences.themeSurface === 'midnight'
-      ? 'bg-[#0E131B]'
+      ? 'bg-[#090C12]'
       : appPreferences.themeSurface === 'charcoal'
-        ? 'bg-[#171615]'
-        : 'bg-[#121418]';
+        ? 'bg-[#131316]'
+        : 'bg-[#0B0E14]';
 
   const effectiveVoiceStageOpen = Boolean(activeVoiceChannel && voiceStageOpen);
 
@@ -2633,7 +2619,7 @@ export default function App() {
         />
 
         {!effectiveVoiceStageOpen && (activeVoiceChannel || voiceNotice || voiceErrorBanner) && (
-          <div className="px-3 sm:px-4 py-2 bg-[#14161B] border-b border-[#2EC486]/25 flex flex-wrap items-center justify-between gap-2 sm:gap-3 shrink-0">
+          <div className="px-3 sm:px-4 py-2 bg-[#0E121A]/95 backdrop-blur-md border-b border-[#2EC486]/20 flex flex-wrap items-center justify-between gap-2 sm:gap-3 shrink-0">
             <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 flex-1">
               {activeVoiceChannel && (
                 <>
@@ -3251,7 +3237,6 @@ export default function App() {
         onClose={() => setQuickProfileOpen(false)}
         onUserUpdated={(updated) => setCurrentUser(updated)}
         onOpenFullSettings={() => openSettingsModal('profile')}
-        onLockSession={handleLockSession}
         onLogout={handleLogout}
       />
 
@@ -3323,7 +3308,6 @@ export default function App() {
         onUserUpdated={(updated) => setCurrentUser(updated)}
         onUpdateVoiceSettings={updateVoiceSettings}
         onUpdateAppPreferences={updateAppPreferences}
-        onLockSession={handleLockSession}
         onLogout={handleLogout}
       />
 

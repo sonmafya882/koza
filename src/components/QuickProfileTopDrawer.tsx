@@ -1,5 +1,5 @@
 import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
-import { Lock, LogOut, Palette, Settings, Sparkles, Trash2, Upload, X } from 'lucide-react';
+import { LogOut, Palette, Settings, Sparkles, Trash2, Upload, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import type { PresenceStatus, UserProfile } from '../types/chat';
 import { useResolvedFileUrl } from '../utils/blobCache';
@@ -15,7 +15,6 @@ interface QuickProfileTopDrawerProps {
   onClose: () => void;
   onUserUpdated: (user: UserProfile) => void;
   onOpenFullSettings: () => void;
-  onLockSession?: () => void;
   onLogout: () => Promise<void> | void;
 }
 
@@ -35,7 +34,6 @@ export function QuickProfileTopDrawer({
   onClose,
   onUserUpdated,
   onOpenFullSettings,
-  onLockSession,
   onLogout,
 }: QuickProfileTopDrawerProps) {
   const [displayName, setDisplayName] = useState(user.displayName);
@@ -488,21 +486,6 @@ export function QuickProfileTopDrawer({
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-white/[0.07]">
                 <div className="flex items-center gap-2 flex-wrap">
-                  {onLockSession && (
-                    <motion.button
-                      type="button"
-                      whileTap={{ scale: 0.96 }}
-                      data-testid="quick-lock-session-btn"
-                      onClick={() => {
-                        onClose();
-                        onLockSession();
-                      }}
-                      className="px-3.5 py-2 rounded-xl bg-[#E8A33D]/14 hover:bg-[#E8A33D]/24 border border-[#E8A33D]/35 text-xs font-semibold text-[#F4C476] flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer"
-                    >
-                      <Lock className="w-3.5 h-3.5" />
-                      <span>Oturumu Kilitle</span>
-                    </motion.button>
-                  )}
                   <motion.button
                     type="button"
                     whileTap={{ scale: 0.96 }}

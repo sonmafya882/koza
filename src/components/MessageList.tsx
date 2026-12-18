@@ -51,12 +51,12 @@ function MessageAttachmentCard({
 
   if (att.kind === 'image') {
     return (
-      <div className="relative group/media rounded-2xl overflow-hidden border border-white/10 bg-[#0C0D10] max-w-sm">
+      <div className="relative group/media rounded-2xl overflow-hidden border border-white/10 bg-[#090B10] max-w-sm">
         <button
           type="button"
           onClick={() => onOpenLightbox(att, authorName, createdAt)}
           aria-label={`Görseli büyüt: ${att.fileName}`}
-          className="block w-full min-w-[180px] min-h-[120px] bg-[#14161B] flex items-center justify-center focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E8A33D]"
+          className="block w-full min-w-[180px] min-h-[120px] bg-[#0D1017] flex items-center justify-center focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F0AA43]"
         >
           {resolvedUrl ? (
             <img
@@ -69,7 +69,7 @@ function MessageAttachmentCard({
             <div className="w-44 h-28 animate-pulse bg-white/5" />
           )}
         </button>
-        <div className="px-3 py-1.5 bg-[#17191F] border-t border-white/[0.06] flex items-center justify-between gap-2 text-xs text-zinc-400">
+        <div className="px-3 py-1.5 bg-[#111520] border-t border-white/[0.06] flex items-center justify-between gap-2 text-xs text-zinc-400">
           <button
             type="button"
             onClick={() => onOpenLightbox(att, authorName, createdAt)}
@@ -97,7 +97,7 @@ function MessageAttachmentCard({
 
   if (att.kind === 'video') {
     return (
-      <div className="rounded-2xl overflow-hidden border border-white/10 bg-[#0C0D10] w-full max-w-lg">
+      <div className="rounded-2xl overflow-hidden border border-white/10 bg-[#090B10] w-full max-w-lg">
         {resolvedUrl ? (
           <video
             src={resolvedUrl}
@@ -109,7 +109,7 @@ function MessageAttachmentCard({
         ) : (
           <div className="w-full h-44 animate-pulse bg-white/5" />
         )}
-        <div className="px-3 py-2 bg-[#17191F] border-t border-white/[0.06] flex items-center justify-between gap-2 text-xs">
+        <div className="px-3 py-2 bg-[#111520] border-t border-white/[0.06] flex items-center justify-between gap-2 text-xs">
           <div className="min-w-0 flex items-center gap-2 text-zinc-300">
             <span className="truncate font-medium">{att.fileName}</span>
             <span className="text-zinc-500" aria-hidden="true">
@@ -146,7 +146,7 @@ function MessageAttachmentCard({
 
   if (att.kind === 'audio') {
     return (
-      <div className="rounded-2xl border border-white/10 bg-[#17191F] p-3 w-full max-w-md space-y-2">
+      <div className="rounded-2xl border border-white/10 bg-[#111520] p-3 w-full max-w-md space-y-2">
         <div className="flex items-center justify-between gap-2 text-xs">
           <span className="font-medium text-zinc-200 truncate">{att.fileName}</span>
           <div className="flex items-center gap-1.5 shrink-0">
@@ -173,15 +173,15 @@ function MessageAttachmentCard({
   }
 
   return (
-    <div className="flex items-center gap-2 pr-2 rounded-2xl bg-[#17191F] border border-white/10 max-w-sm overflow-hidden">
+    <div className="flex items-center gap-2 pr-2 rounded-2xl bg-[#111520] border border-white/10 max-w-sm overflow-hidden">
       <button
         type="button"
         onClick={() => onOpenLightbox(att, authorName, createdAt)}
         aria-label={`Eki aç: ${att.fileName}`}
-        className="flex items-center gap-3 px-3.5 py-2.5 flex-1 min-w-0 text-left hover:bg-[#1E2129] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#E8A33D]"
+        className="flex items-center gap-3 px-3.5 py-2.5 flex-1 min-w-0 text-left hover:bg-[#161B28] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#F0AA43]"
       >
-        <div className="w-10 h-10 rounded-xl bg-[#E8A33D]/15 border border-[#E8A33D]/25 flex items-center justify-center shrink-0">
-          <FileIcon className="w-5 h-5 text-[#E8A33D]" />
+        <div className="w-10 h-10 rounded-xl bg-[#F0AA43]/15 border border-[#F0AA43]/25 flex items-center justify-center shrink-0">
+          <FileIcon className="w-5 h-5 text-[#F0AA43]" />
         </div>
         <div className="min-w-0 flex-1">
           <div className="text-sm font-medium text-white truncate">{att.fileName}</div>
@@ -430,12 +430,12 @@ export function MessageList({
   return (
     <div className={`flex-1 overflow-y-auto px-4 sm:px-6 ${compactMode ? 'py-2 space-y-0.5' : 'py-4 space-y-1'}`}>
       {isAnnouncement && (
-        <div className="mb-4 rounded-2xl bg-[#161920] border border-[#E8A33D]/25 px-4 py-3 flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl bg-[#E8A33D]/15 border border-[#E8A33D]/30 flex items-center justify-center shrink-0">
-            <Megaphone className="w-4 h-4 text-[#E8A33D]" />
+        <div className="mb-4 rounded-2xl bg-[#111520] border border-[#F0AA43]/25 px-4 py-3 flex items-center gap-3">
+          <div className="w-9 h-9 rounded-xl bg-[#F0AA43]/15 border border-[#F0AA43]/30 flex items-center justify-center shrink-0">
+            <Megaphone className="w-4 h-4 text-[#F0AA43]" />
           </div>
           <div className="min-w-0">
-            <div className="text-xs font-bold text-[#F8D082]">Duyuru Kanalı</div>
+            <div className="text-xs font-bold text-[#F9D89C]">Duyuru Kanalı</div>
             <p className="text-xs text-zinc-400 truncate">
               Önemli topluluk haberleri, güncellemeler ve duyurular burada yayınlanır.
             </p>
@@ -445,14 +445,14 @@ export function MessageList({
 
       {groups.length === 0 ? (
         <div className="h-full min-h-[280px] flex flex-col items-center justify-center text-center px-4">
-          <div className="w-14 h-14 rounded-2xl bg-[#17191F] border border-white/10 flex items-center justify-center mb-4">
+          <div className="w-14 h-14 rounded-2xl bg-[#111520] border border-white/[0.09] shadow-[0_12px_30px_rgba(0,0,0,0.35)] flex items-center justify-center mb-4">
             {isAnnouncement ? (
-              <Megaphone className="w-6 h-6 text-[#E8A33D]" />
+              <Megaphone className="w-6 h-6 text-[#F0AA43]" />
             ) : (
-              <FileIcon className="w-6 h-6 text-[#E8A33D]" />
+              <FileIcon className="w-6 h-6 text-[#F0AA43]" />
             )}
           </div>
-          <h3 className="font-display text-lg font-bold text-white">{emptyTitle}</h3>
+          <h3 className="font-display text-lg font-bold text-white tracking-tight">{emptyTitle}</h3>
           <p className="text-sm text-zinc-400 mt-1.5 max-w-md">{emptySubtitle}</p>
         </div>
       ) : (
@@ -469,7 +469,7 @@ export function MessageList({
                   data-testid="chat-message"
                   className={`group relative rounded-xl transition-colors ${
                     isAnnouncement && isHead
-                      ? 'bg-[#16181E] border border-[#E8A33D]/18 px-3.5 py-2.5'
+                      ? 'bg-[#111520] border border-[#F0AA43]/18 px-3.5 py-2.5'
                       : `px-3 -mx-3 hover:bg-white/[0.025] ${compactMode ? 'py-0.5' : 'py-1.5'}`
                   } ${isHead ? 'mt-1' : ''}`}
                 >
@@ -477,7 +477,7 @@ export function MessageList({
                   {!isEditing && (
                     <div
                       data-reaction-popover="true"
-                      className={`${reactionPickerFor === msg.id ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus-within:opacity-100'} transition-opacity absolute right-2 -top-3 z-10 flex items-center gap-0.5 p-0.5 rounded-xl bg-[#1A1C23] border border-white/10 shadow-lg`}
+                      className={`${reactionPickerFor === msg.id ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus-within:opacity-100'} transition-opacity absolute right-2 -top-3 z-10 flex items-center gap-0.5 p-0.5 rounded-xl bg-[#111520] border border-white/12 shadow-[0_10px_28px_rgba(0,0,0,0.5)]`}
                     >
                       <button
                         type="button"
@@ -489,8 +489,8 @@ export function MessageList({
                         title="Tepki ekle"
                         className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
                           reactionPickerFor === msg.id
-                            ? 'text-[#F5C56B] bg-[#E8A33D]/15'
-                            : 'text-zinc-300 hover:text-[#F5C56B] hover:bg-white/10'
+                            ? 'text-[#F9D89C] bg-[#F0AA43]/15'
+                            : 'text-zinc-300 hover:text-[#F9D89C] hover:bg-white/10'
                         }`}
                       >
                         <SmilePlus className="w-3.5 h-3.5" />
@@ -500,7 +500,7 @@ export function MessageList({
                         onClick={() => onReply(msg)}
                         aria-label="Mesajı yanıtla"
                         title="Yanıtla"
-                        className="p-1.5 rounded-lg text-zinc-300 hover:text-[#F5C56B] hover:bg-white/10 cursor-pointer"
+                        className="p-1.5 rounded-lg text-zinc-300 hover:text-[#F9D89C] hover:bg-white/10 cursor-pointer"
                       >
                         <Reply className="w-3.5 h-3.5" />
                       </button>
@@ -537,7 +537,7 @@ export function MessageList({
                       data-testid="message-reaction-picker"
                       role="menu"
                       aria-label="Mesaja tepki seç"
-                      className="absolute right-2 top-6 z-20 grid grid-cols-6 gap-1 p-2 rounded-2xl bg-[#1A1C23] border border-white/15 shadow-2xl"
+                      className="absolute right-2 top-6 z-20 grid grid-cols-6 gap-1 p-2 rounded-2xl bg-[#111520] border border-white/15 shadow-[0_20px_50px_rgba(0,0,0,0.65)]"
                     >
                       {QUICK_REACTIONS.map((emoji) => {
                         const alreadyReacted = msg.reactions.some(
@@ -744,8 +744,8 @@ export function MessageList({
 
                       {/* Rich Server Invite Card */}
                       {msg.invite && (
-                        <div className="mt-2 w-full max-w-sm rounded-2xl bg-[#17191F] border border-[#E8A33D]/25 p-3.5 space-y-3 shadow-lg">
-                          <div className="text-[11px] font-semibold uppercase tracking-wider text-[#F5C56B]">
+                        <div className="mt-2 w-full max-w-sm rounded-2xl bg-[#111520] border border-[#F0AA43]/25 p-3.5 space-y-3 shadow-[0_12px_32px_rgba(0,0,0,0.45)]">
+                          <div className="text-[11px] font-semibold uppercase tracking-wider text-[#F9D89C]">
                             Sunucu Daveti
                           </div>
                           <div className="flex items-center gap-3">
@@ -828,8 +828,8 @@ export function MessageList({
                                 aria-pressed={reacted}
                                 className={`px-2 py-0.5 rounded-lg text-xs flex items-center gap-1.5 border transition-colors cursor-pointer ${
                                   reacted
-                                    ? 'bg-[#E8A33D]/18 border-[#E8A33D]/45 text-[#F8D082]'
-                                    : 'bg-[#17191F] border-white/10 text-zinc-300 hover:border-white/20'
+                                    ? 'bg-[#F0AA43]/18 border-[#F0AA43]/45 text-[#F9D89C]'
+                                    : 'bg-[#111520] border-white/10 text-zinc-300 hover:border-white/20'
                                 }`}
                               >
                                 <span>{r.emoji}</span>
@@ -845,7 +845,7 @@ export function MessageList({
                             }
                             aria-label="Başka tepki ekle"
                             title="Başka tepki ekle"
-                            className="px-2 py-0.5 rounded-lg text-xs flex items-center justify-center bg-[#17191F] border border-white/10 text-zinc-400 hover:text-[#F5C56B] hover:border-[#E8A33D]/35 transition-colors cursor-pointer"
+                            className="px-2 py-0.5 rounded-lg text-xs flex items-center justify-center bg-[#111520] border border-white/10 text-zinc-400 hover:text-[#F9D89C] hover:border-[#F0AA43]/35 transition-colors cursor-pointer"
                           >
                             <SmilePlus className="w-3.5 h-3.5" />
                           </button>
