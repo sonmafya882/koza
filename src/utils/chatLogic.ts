@@ -1,9 +1,11 @@
 import type {
+  AppLanguage,
   AppPreferences,
   AttachmentKind,
   Channel,
   ChannelType,
   ChatMessage,
+  KoraColorPalette,
   PollOption,
   PresenceStatus,
   ReactionGroup,
@@ -15,6 +17,7 @@ import type {
   VoiceParticipant,
   VoiceSettings,
 } from '../types/chat';
+import { normalizeAppLanguage } from '../i18n/translations';
 
 export interface MessageGroup {
   id: string;
@@ -348,9 +351,13 @@ export function validateEmailAuthInput(
   return null;
 }
 
-export function formatShortTime(timestamp: number, timeFormat: '24h' | '12h' = '24h'): string {
+export function formatShortTime(
+  timestamp: number,
+  timeFormat: '24h' | '12h' = '24h',
+  locale = 'tr-TR',
+): string {
   const date = new Date(timestamp);
-  return date.toLocaleTimeString('tr-TR', {
+  return date.toLocaleTimeString(locale, {
     hour: '2-digit',
     minute: '2-digit',
     hour12: timeFormat === '12h',
@@ -361,20 +368,45 @@ export function formatMessageTimestamp(
   timestamp: number,
   now = Date.now(),
   timeFormat: '24h' | '12h' = '24h',
+  locale = 'tr-TR',
 ): string {
   const date = new Date(timestamp);
   const current = new Date(now);
   const startOfToday = new Date(current.getFullYear(), current.getMonth(), current.getDate()).getTime();
   const startOfYesterday = startOfToday - 24 * 60 * 60 * 1000;
-  const timeStr = formatShortTime(timestamp, timeFormat);
+  const timeStr = formatShortTime(timestamp, timeFormat, locale);
+  const todayLabel =
+    locale.startsWith('en')
+      ? 'Today'
+      : locale.startsWith('de')
+        ? 'Heute'
+        : locale.startsWith('es')
+          ? 'Hoy'
+          : locale.startsWith('fr')
+            ? "Aujourd'hui"
+            : locale.startsWith('ja')
+              ? '今日'
+              : 'Bugün';
+  const yesterdayLabel =
+    locale.startsWith('en')
+      ? 'Yesterday'
+      : locale.startsWith('de')
+        ? 'Gestern'
+        : locale.startsWith('es')
+          ? 'Ayer'
+          : locale.startsWith('fr')
+            ? 'Hier'
+            : locale.startsWith('ja')
+              ? '昨日'
+              : 'Dün';
 
   if (timestamp >= startOfToday) {
-    return `Bugün ${timeStr}`;
+    return `${todayLabel} ${timeStr}`;
   }
   if (timestamp >= startOfYesterday) {
-    return `Dün ${timeStr}`;
+    return `${yesterdayLabel} ${timeStr}`;
   }
-  return `${date.toLocaleDateString('tr-TR', {
+  return `${date.toLocaleDateString(locale, {
     day: '2-digit',
     month: 'short',
   })} ${timeStr}`;
@@ -630,7 +662,140 @@ export const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
   voiceClarity: true,
 };
 
+export interface KoraColorPaletteDef {
+  id: KoraColorPalette;
+  names: Record<AppLanguage, string>;
+  accent: string;
+  accentHover: string;
+  accentContrast: string;
+  secondary: string;
+  canvas: string;
+  rail: string;
+  surface: string;
+  elevated: string;
+  header: string;
+}
+
+export const KORA_COLOR_PALETTES: KoraColorPaletteDef[] = [
+  {
+    id: 'cobalt',
+    names: {
+      tr: 'Elektrik Kobalt',
+      en: 'Electric Cobalt',
+      de: 'Elektro-Kobalt',
+      es: 'Cobalto Eléctrico',
+      fr: 'Cobalt Électrique',
+      ja: 'エレクトリック・コバルト',
+    },
+    accent: '#22D3EE',
+    accentHover: '#4CE3FA',
+    accentContrast: '#04141C',
+    secondary: '#34D399',
+    canvas: '#070B14',
+    rail: '#0A0F1D',
+    surface: '#0E1627',
+    elevated: '#152036',
+    header: '#0B111F',
+  },
+  {
+    id: 'coral',
+    names: {
+      tr: 'Solar Mercan',
+      en: 'Solar Coral',
+      de: 'Solar-Koralle',
+      es: 'Coral Solar',
+      fr: 'Corail Solaire',
+      ja: 'ソーラー・コーラル',
+    },
+    accent: '#FF6B4A',
+    accentHover: '#FF866B',
+    accentContrast: '#1A0703',
+    secondary: '#FBBF24',
+    canvas: '#0D080C',
+    rail: '#120B10',
+    surface: '#191016',
+    elevated: '#241720',
+    header: '#130C11',
+  },
+  {
+    id: 'jade',
+    names: {
+      tr: 'Neon Zümrüt',
+      en: 'Jade Volt',
+      de: 'Jade-Volt',
+      es: 'Jade Volt',
+      fr: 'Jade Volt',
+      ja: 'ジェイド・ボルト',
+    },
+    accent: '#10B981',
+    accentHover: '#34D399',
+    accentContrast: '#031911',
+    secondary: '#A3E635',
+    canvas: '#060E0B',
+    rail: '#08130F',
+    surface: '#0D1C16',
+    elevated: '#142920',
+    header: '#091511',
+  },
+  {
+    id: 'ruby',
+    names: {
+      tr: 'Yakut Altın',
+      en: 'Ruby Gold',
+      de: 'Rubin-Gold',
+      es: 'Rubí Dorado',
+      fr: 'Rubis Or',
+      ja: 'ルビー・ゴールド',
+    },
+    accent: '#F43F5E',
+    accentHover: '#FB7185',
+    accentContrast: '#FFFFFF',
+    secondary: '#FBBF24',
+    canvas: '#0E080B',
+    rail: '#130B0F',
+    surface: '#1B1016',
+    elevated: '#271720',
+    header: '#140B10',
+  },
+  {
+    id: 'amber',
+    names: {
+      tr: 'Sıcak Kehribar',
+      en: 'Warm Amber',
+      de: 'Warmer Bernstein',
+      es: 'Ámbar Cálido',
+      fr: 'Ambre Chaud',
+      ja: 'ウォーム・アンバー',
+    },
+    accent: '#F0AA43',
+    accentHover: '#F7BD63',
+    accentContrast: '#090B10',
+    secondary: '#2EC486',
+    canvas: '#090B10',
+    rail: '#0B0E15',
+    surface: '#10141D',
+    elevated: '#161B26',
+    header: '#0C0F16',
+  },
+];
+
+export function normalizeColorPalette(raw: unknown): KoraColorPalette {
+  if (raw === 'cobalt' || raw === 'coral' || raw === 'jade' || raw === 'ruby' || raw === 'amber') {
+    return raw;
+  }
+  return 'cobalt';
+}
+
+export function getKoraPaletteDef(palette: KoraColorPalette): KoraColorPaletteDef {
+  return KORA_COLOR_PALETTES.find((p) => p.id === palette) ?? KORA_COLOR_PALETTES[0];
+}
+
 export const DEFAULT_APP_PREFS: AppPreferences = {
+  language: 'tr',
+  colorPalette: 'cobalt',
+  reduceMotion: false,
+  highContrast: false,
+  showFloatingQuickActions: true,
   soundEffects: true,
   compactMode: false,
   enterToSend: true,
@@ -721,6 +886,16 @@ export function sanitizeAppPreferences(raw: unknown): AppPreferences {
   }
   const obj = raw as Record<string, unknown>;
   return {
+    language: normalizeAppLanguage(obj.language),
+    colorPalette: normalizeColorPalette(obj.colorPalette),
+    reduceMotion:
+      typeof obj.reduceMotion === 'boolean' ? obj.reduceMotion : DEFAULT_APP_PREFS.reduceMotion,
+    highContrast:
+      typeof obj.highContrast === 'boolean' ? obj.highContrast : DEFAULT_APP_PREFS.highContrast,
+    showFloatingQuickActions:
+      typeof obj.showFloatingQuickActions === 'boolean'
+        ? obj.showFloatingQuickActions
+        : DEFAULT_APP_PREFS.showFloatingQuickActions,
     soundEffects: typeof obj.soundEffects === 'boolean' ? obj.soundEffects : DEFAULT_APP_PREFS.soundEffects,
     compactMode: typeof obj.compactMode === 'boolean' ? obj.compactMode : DEFAULT_APP_PREFS.compactMode,
     enterToSend: typeof obj.enterToSend === 'boolean' ? obj.enterToSend : DEFAULT_APP_PREFS.enterToSend,
@@ -1846,21 +2021,21 @@ export function isSeededOrDemoMemberRecord(member: {
 }
 
 export const STUDIO_BANNER_COLORS = [
-  { id: 'antrasit', label: 'Antrasit', color: '#171A21' },
+  { id: 'kobalt', label: 'Kobalt Gece', color: '#0B1D36' },
+  { id: 'orman', label: 'Orman Yeşili', color: '#102921' },
+  { id: 'mercan', label: 'Derin Mercan', color: '#33151B' },
   { id: 'gece', label: 'Gece Mavisi', color: '#1B2230' },
-  { id: 'orman', label: 'Orman Yeşili', color: '#162621' },
   { id: 'amber', label: 'Sıcak Amber', color: '#282018' },
-  { id: 'murdum', label: 'Mürdüm', color: '#241D2C' },
-  { id: 'bordo', label: 'Bordo', color: '#2A1A1E' },
+  { id: 'antrasit', label: 'Antrasit', color: '#171A21' },
 ] as const;
 
 export const STUDIO_ACCENT_COLORS = [
-  { color: '#E8A33D', label: 'Kehribar' },
-  { color: '#2EC486', label: 'Zümrüt' },
+  { color: '#22D3EE', label: 'Elektrik Camgöbeği' },
+  { color: '#FF6B4A', label: 'Solar Mercan' },
+  { color: '#10B981', label: 'Neon Zümrüt' },
+  { color: '#F43F5E', label: 'Yakut' },
+  { color: '#F0AA43', label: 'Kehribar' },
   { color: '#38BDF8', label: 'Buz Mavi' },
-  { color: '#A78BFA', label: 'Lavanta' },
-  { color: '#F472B6', label: 'Gül' },
-  { color: '#FB923C', label: 'Mercan' },
 ] as const;
 
 export function shouldHideServerMembers(

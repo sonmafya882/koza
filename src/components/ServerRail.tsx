@@ -60,14 +60,14 @@ export function ServerRail({
       <nav
         aria-label="Sunucular ve Direkt Mesajlar"
         data-testid="discord-server-rail"
-        className="w-[74px] shrink-0 bg-[#080A0F] border-r border-white/[0.065] py-3.5 flex flex-col items-center gap-2.5 h-full select-none"
+        className="w-[74px] shrink-0 bg-[var(--kora-rail)] border-r border-[var(--kora-hairline)] py-3.5 flex flex-col items-center gap-2.5 h-full select-none"
       >
         {/* Studio Brand / DM Home */}
         <div className="relative flex items-center justify-center w-full">
           {activeMode === 'dm' && (
             <span
               aria-hidden="true"
-              className="absolute left-0 w-1 h-7 rounded-r-full bg-[#F0AA43]"
+              className="absolute left-0 w-1 h-7 rounded-r-full bg-[var(--kora-accent)]"
             />
           )}
           <motion.button
@@ -78,10 +78,10 @@ export function ServerRail({
             aria-label="Direkt Mesajlar"
             title="Direkt Mesajlar ve Arkadaşlar"
             aria-pressed={activeMode === 'dm'}
-            className={`w-11 h-11 flex items-center justify-center transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F0AA43] cursor-pointer ${
+            className={`w-11 h-11 flex items-center justify-center transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kora-accent)] cursor-pointer ${
               activeMode === 'dm'
-                ? 'rounded-2xl bg-[#F0AA43] text-[#090B10] shadow-[0_8px_22px_-6px_rgba(240,170,67,0.55)]'
-                : 'rounded-[18px] hover:rounded-2xl bg-[#131722] text-zinc-300 hover:bg-[#1A202E] hover:text-white border border-white/[0.07]'
+                ? 'rounded-2xl bg-[var(--kora-accent)] text-[var(--kora-accent-fg)] shadow-[0_8px_22px_-6px_var(--kora-accent-glow)]'
+                : 'rounded-[18px] hover:rounded-2xl bg-[var(--kora-surface)] text-zinc-300 hover:bg-[var(--kora-elevated)] hover:text-white border border-[var(--kora-hairline)]'
             }`}
           >
             {activeMode === 'dm' ? (
@@ -92,7 +92,7 @@ export function ServerRail({
           </motion.button>
         </div>
 
-        <span className="w-7 h-px bg-white/[0.08] shrink-0" aria-hidden="true" />
+        <span className="w-7 h-px bg-[var(--kora-hairline)] shrink-0" aria-hidden="true" />
 
         {/* Server List */}
         <div className="flex-1 w-full overflow-y-auto no-scrollbar flex flex-col items-center gap-2.5 px-1">
@@ -104,7 +104,7 @@ export function ServerRail({
                 {isActive && (
                   <span
                     aria-hidden="true"
-                    className="absolute left-0 w-1 h-8 rounded-r-full bg-[#F0AA43]"
+                    className="absolute left-0 w-1 h-8 rounded-r-full bg-[var(--kora-accent)]"
                   />
                 )}
                 <motion.button
@@ -136,12 +136,12 @@ export function ServerRail({
                   aria-label={`Sunucu: ${server.name}`}
                   title={`${server.name} · Ayarlar için basılı tut veya sağ tıkla`}
                   aria-pressed={isActive}
-                  className={`w-11 h-11 overflow-hidden shrink-0 flex items-center justify-center font-display font-bold text-sm transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F0AA43] cursor-pointer ${
+                  className={`w-11 h-11 overflow-hidden shrink-0 flex items-center justify-center font-display font-bold text-sm transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kora-accent)] cursor-pointer ${
                     isHolding
-                      ? 'rounded-2xl ring-2 ring-[#2EC486] scale-95 text-white'
+                      ? 'rounded-2xl ring-2 ring-[var(--kora-secondary)] scale-95 text-white'
                       : isActive
-                        ? 'rounded-2xl ring-2 ring-[#F0AA43] bg-[#1D2230] text-white shadow-[0_8px_22px_-8px_rgba(240,170,67,0.45)]'
-                        : 'rounded-[18px] hover:rounded-2xl bg-[#131722] hover:bg-[#1A202E] text-zinc-300 border border-white/[0.07]'
+                        ? 'rounded-2xl ring-2 ring-[var(--kora-accent)] bg-[var(--kora-elevated)] text-white shadow-[0_8px_22px_-8px_var(--kora-accent-glow)]'
+                        : 'rounded-[18px] hover:rounded-2xl bg-[var(--kora-surface)] hover:bg-[var(--kora-elevated)] text-zinc-300 border border-[var(--kora-hairline)]'
                   }`}
                   style={
                     !server.avatarUrl
@@ -172,7 +172,7 @@ export function ServerRail({
             onClick={onOpenServerModal}
             aria-label="Sunucu Oluştur veya Katıl"
             title="Sunucu Oluştur veya Katıl"
-            className="w-11 h-11 rounded-[18px] hover:rounded-2xl shrink-0 bg-[#121621] hover:bg-[#2EC486]/15 border border-dashed border-white/15 hover:border-[#2EC486]/60 text-zinc-400 hover:text-[#7CE5B5] flex items-center justify-center transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F0AA43] cursor-pointer"
+            className="w-11 h-11 rounded-[18px] hover:rounded-2xl shrink-0 bg-[var(--kora-surface)] hover:bg-[var(--kora-secondary-soft)] border border-dashed border-white/15 hover:border-[var(--kora-secondary)] text-zinc-400 hover:text-[var(--kora-secondary)] flex items-center justify-center transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kora-accent)] cursor-pointer"
           >
             <Plus className="w-5 h-5" />
           </motion.button>
@@ -184,7 +184,7 @@ export function ServerRail({
   return (
     <nav
       aria-label="Sunucular ve Direkt Mesajlar"
-      className="px-3 py-2.5 bg-[#0A0D13] border-b border-white/[0.065] flex items-center justify-between gap-2 shrink-0"
+      className="px-3 py-2.5 bg-[var(--kora-rail)] border-b border-[var(--kora-hairline)] flex items-center justify-between gap-2 shrink-0"
     >
       <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-x-auto no-scrollbar">
         {/* DM Switcher Tile */}
@@ -196,16 +196,16 @@ export function ServerRail({
           aria-label="Direkt Mesajlar"
           title="Direkt Mesajlar"
           aria-pressed={activeMode === 'dm'}
-          className={`relative w-9 h-9 rounded-xl shrink-0 flex items-center justify-center transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F0AA43] cursor-pointer ${
+          className={`relative w-9 h-9 rounded-xl shrink-0 flex items-center justify-center transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kora-accent)] cursor-pointer ${
             activeMode === 'dm'
-              ? 'bg-[#F0AA43] text-[#090B10]'
-              : 'bg-[#141824] text-zinc-300 hover:bg-[#1C2130] hover:text-white border border-white/[0.07]'
+              ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-fg)]'
+              : 'bg-[var(--kora-surface)] text-zinc-300 hover:bg-[var(--kora-elevated)] hover:text-white border border-[var(--kora-hairline)]'
           }`}
         >
           <MessageCircle className="w-4 h-4" />
         </motion.button>
 
-        <span className="w-px h-5 bg-white/10 shrink-0 mx-0.5" aria-hidden="true" />
+        <span className="w-px h-5 bg-[var(--kora-hairline)] shrink-0 mx-0.5" aria-hidden="true" />
 
         {/* Server Tiles */}
         {servers.map((server) => {
@@ -242,12 +242,12 @@ export function ServerRail({
               aria-label={`Sunucu: ${server.name}`}
               title={`${server.name} · Ayarlar için basılı tut veya sağ tıkla`}
               aria-pressed={isActive}
-              className={`relative w-9 h-9 rounded-xl overflow-hidden shrink-0 flex items-center justify-center font-display font-bold text-xs transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F0AA43] cursor-pointer select-none ${
+              className={`relative w-9 h-9 rounded-xl overflow-hidden shrink-0 flex items-center justify-center font-display font-bold text-xs transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kora-accent)] cursor-pointer select-none ${
                 isHolding
-                  ? 'ring-2 ring-[#2EC486] scale-95 text-white'
+                  ? 'ring-2 ring-[var(--kora-secondary)] scale-95 text-white'
                   : isActive
-                    ? 'ring-2 ring-[#F0AA43] bg-[#1E2332] text-white'
-                    : 'bg-[#141824] hover:bg-[#1C2130] text-zinc-300 border border-white/[0.07]'
+                    ? 'ring-2 ring-[var(--kora-accent)] bg-[var(--kora-elevated)] text-white'
+                    : 'bg-[var(--kora-surface)] hover:bg-[var(--kora-elevated)] text-zinc-300 border border-[var(--kora-hairline)]'
               }`}
               style={!server.avatarUrl ? { backgroundColor: isActive ? server.iconColor : undefined } : undefined}
             >
@@ -264,7 +264,7 @@ export function ServerRail({
               {isActive && (
                 <span
                   aria-hidden="true"
-                  className="absolute bottom-0 inset-x-2 h-0.5 rounded-t-full bg-[#F0AA43]"
+                  className="absolute bottom-0 inset-x-2 h-0.5 rounded-t-full bg-[var(--kora-accent)]"
                 />
               )}
             </motion.button>
@@ -279,7 +279,7 @@ export function ServerRail({
           onClick={onOpenServerModal}
           aria-label="Sunucu Oluştur veya Katıl"
           title="Sunucu Oluştur veya Katıl"
-          className="w-9 h-9 rounded-xl shrink-0 bg-[#141824] hover:bg-[#F0AA43]/15 border border-dashed border-white/15 hover:border-[#F0AA43]/60 text-zinc-400 hover:text-[#F5C56B] flex items-center justify-center transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F0AA43] cursor-pointer"
+          className="w-9 h-9 rounded-xl shrink-0 bg-[var(--kora-surface)] hover:bg-[var(--kora-accent-soft)] border border-dashed border-white/15 hover:border-[var(--kora-accent-ring)] text-zinc-400 hover:text-[var(--kora-accent)] flex items-center justify-center transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kora-accent)] cursor-pointer"
         >
           <Plus className="w-4 h-4" />
         </motion.button>

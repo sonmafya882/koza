@@ -22,12 +22,14 @@ import {
   type User as FirebaseUser,
 } from 'firebase/auth';
 import { auth, createGoogleAuthProvider } from '../firebase';
-import type { UserProfile } from '../types/chat';
+import { LANGUAGE_OPTIONS, t } from '../i18n/translations';
+import type { AppLanguage, KoraColorPalette, UserProfile } from '../types/chat';
 import {
   buildFallbackUserProfile,
   buildProfileCacheKey,
   deriveUsernameFromEmail,
   isValidEmailAddress,
+  KORA_COLOR_PALETTES,
   parseRememberedAccounts,
   REMEMBERED_ACCOUNTS_STORAGE_KEY,
   REMEMBER_SESSION_STORAGE_KEY,
@@ -48,6 +50,10 @@ export interface BlockedAccessInfo {
 interface AuthScreenProps {
   blockedAccess?: BlockedAccessInfo | null;
   lockedUser?: UserProfile | null;
+  language?: AppLanguage;
+  colorPalette?: KoraColorPalette;
+  onSelectLanguage?: (lang: AppLanguage) => void;
+  onSelectPalette?: (palette: KoraColorPalette) => void;
   onUnlockSession?: () => void;
   onAccessCleared?: () => void;
   onAuthenticated: (user: UserProfile) => void;
@@ -163,6 +169,10 @@ function mapFirebaseAuthError(err: unknown): MappedAuthError {
 
 export function AuthScreen({
   lockedUser,
+  language = 'tr',
+  colorPalette = 'cobalt',
+  onSelectLanguage,
+  onSelectPalette,
   onUnlockSession,
   onAccessCleared,
   onAuthenticated,
@@ -420,16 +430,72 @@ export function AuthScreen({
   };
 
   return (
-    <div className="min-h-screen w-full bg-[#090B10] kora-studio-grid text-zinc-100 flex flex-col justify-between p-4 sm:p-8 lg:p-12">
+    <div className="min-h-screen w-full bg-[var(--kora-canvas)] kora-studio-grid text-zinc-100 flex flex-col justify-between p-4 sm:p-8 lg:p-12">
       {/* Top Studio Bar */}
-      <header className="w-full max-w-5xl mx-auto flex items-center justify-between gap-4 pb-4">
+      <header className="w-full max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-3 pb-4">
         <div className="flex items-center gap-3">
           <KoraBrandMark size="md" />
           <span className="font-display text-lg font-bold tracking-tight text-white whitespace-nowrap">
-            Kora Sohbet
+            {t(language, 'appName')}
           </span>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          {onSelectPalette && (
+            <div
+              className="flex items-center gap-1 p-1 rounded-full kora-floating-dock backdrop-blur-xl"
+              aria-label={t(language, 'floatingPaletteTitle')}
+            >
+              {KORA_COLOR_PALETTES.map((pal) => {
+                const active = pal.id === colorPalette;
+                return (
+                  <button
+                    key={pal.id}
+                    type="button"
+                    data-testid={`auth-palette-${pal.id}`}
+                    onClick={() => onSelectPalette(pal.id)}
+                    title={pal.names[language]}
+                    aria-label={pal.names[language]}
+                    aria-pressed={active}
+                    className={`w-5 h-5 rounded-full transition-transform cursor-pointer ${
+                      active ? 'ring-2 ring-white scale-110' : 'opacity-75 hover:opacity-100'
+                    }`}
+                    style={{
+                      background: `linear-gradient(135deg, ${pal.accent} 55%, ${pal.secondary} 100%)`,
+                    }}
+                  />
+                );
+              })}
+            </div>
+          )}
+
+          {onSelectLanguage && (
+            <div
+              className="flex items-center gap-0.5 p-1 rounded-full kora-floating-dock backdrop-blur-xl"
+              aria-label={t(language, 'floatingLanguageTitle')}
+            >
+              {LANGUAGE_OPTIONS.map((opt) => {
+                const active = opt.code === language;
+                return (
+                  <button
+                    key={opt.code}
+                    type="button"
+                    data-testid={`auth-lang-${opt.code}`}
+                    onClick={() => onSelectLanguage(opt.code)}
+                    title={opt.nativeName}
+                    aria-pressed={active}
+                    className={`px-2 py-1 rounded-full text-[11px] font-bold transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-fg)]'
+                        : 'text-zinc-300 hover:text-white'
+                    }`}
+                  >
+                    {opt.shortLabel}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           <PWAInstallButton />
         </div>
       </header>
@@ -440,59 +506,58 @@ export function AuthScreen({
         <section className="hidden lg:flex flex-col justify-between py-4 pr-4">
           <div className="space-y-6">
             <div className="text-xs font-medium text-zinc-400 flex items-center gap-2">
-              <span>Sesli Odalar</span>
+              <span>{t(language, 'authTagVoice')}</span>
               <span aria-hidden="true">·</span>
-              <span>Ekran Paylaşımı</span>
+              <span>{t(language, 'authTagScreen')}</span>
               <span aria-hidden="true">·</span>
-              <span>Turnuva Sunucuları</span>
+              <span>{t(language, 'authTagTournament')}</span>
             </div>
 
             <h1
               className="font-display font-bold tracking-tight text-white leading-[1.08]"
               style={{ fontSize: 'clamp(2.25rem, 3.6vw, 3.25rem)', textWrap: 'balance' }}
             >
-              Ekibinle tek tıkla bağlan, kesintisiz konuş ve paylaş.
+              {t(language, 'authHeroHeadline')}
             </h1>
 
             <p className="text-[15px] text-zinc-400 leading-relaxed max-w-lg">
-              Kora Sohbet; düşük gecikmeli ses kanalları, 25 MB’a kadar doğrudan dosya aktarımı ve
-              özelleştirilebilir sunucu odalarıyla tek bir stüdyo arayüzünde buluşur.
+              {t(language, 'authHeroSub')}
             </p>
           </div>
 
-          <div className="pt-8 border-t border-white/[0.08] space-y-4">
+          <div className="pt-8 border-t border-[var(--kora-hairline)] space-y-4">
             <div className="flex items-start gap-3.5">
-              <div className="w-9 h-9 rounded-xl bg-[#131824] border border-white/[0.08] flex items-center justify-center shrink-0 text-[#F0AA43]">
+              <div className="w-9 h-9 rounded-xl bg-[var(--kora-elevated)] border border-[var(--kora-hairline)] flex items-center justify-center shrink-0 text-[var(--kora-accent)]">
                 <AudioLines className="w-4 h-4" />
               </div>
               <div>
-                <h2 className="text-sm font-semibold text-white">Net Ses &amp; Turnuva Limiti</h2>
+                <h2 className="text-sm font-semibold text-white">{t(language, 'authFeat1Title')}</h2>
                 <p className="text-xs text-zinc-400 mt-0.5 leading-relaxed">
-                  Takım odalarına kişi sınırı belirle, anlık ekran yayını aç ve kendi sesini test et.
+                  {t(language, 'authFeat1Desc')}
                 </p>
               </div>
             </div>
 
             <div className="flex items-start gap-3.5">
-              <div className="w-9 h-9 rounded-xl bg-[#131824] border border-white/[0.08] flex items-center justify-center shrink-0 text-[#2EC486]">
+              <div className="w-9 h-9 rounded-xl bg-[var(--kora-elevated)] border border-[var(--kora-hairline)] flex items-center justify-center shrink-0 text-[var(--kora-secondary)]">
                 <Trophy className="w-4 h-4" />
               </div>
               <div>
-                <h2 className="text-sm font-semibold text-white">Özel ve Açık Topluluklar</h2>
+                <h2 className="text-sm font-semibold text-white">{t(language, 'authFeat2Title')}</h2>
                 <p className="text-xs text-zinc-400 mt-0.5 leading-relaxed">
-                  Davet koduyla özel sunucu kur veya 250+ kişilik açık topluluk alanları oluştur.
+                  {t(language, 'authFeat2Desc')}
                 </p>
               </div>
             </div>
 
             <div className="flex items-start gap-3.5">
-              <div className="w-9 h-9 rounded-xl bg-[#131824] border border-white/[0.08] flex items-center justify-center shrink-0 text-[#F0AA43]">
+              <div className="w-9 h-9 rounded-xl bg-[var(--kora-elevated)] border border-[var(--kora-hairline)] flex items-center justify-center shrink-0 text-[var(--kora-accent)]">
                 <FolderUp className="w-4 h-4" />
               </div>
               <div>
-                <h2 className="text-sm font-semibold text-white">Tek Seferlik Kalıcı Oturum</h2>
+                <h2 className="text-sm font-semibold text-white">{t(language, 'authFeat3Title')}</h2>
                 <p className="text-xs text-zinc-400 mt-0.5 leading-relaxed">
-                  Hesabını bir kez doğrula; siteyi her açtığında şifre sormadan doğrudan sohbete gir.
+                  {t(language, 'authFeat3Desc')}
                 </p>
               </div>
             </div>
@@ -518,9 +583,11 @@ export function AuthScreen({
                 data-testid="forgot-password-panel"
               >
                 <div className="space-y-1.5">
-                  <h2 className="font-display text-2xl font-bold text-white">Şifremi Unuttum</h2>
+                  <h2 className="font-display text-2xl font-bold text-white">
+                    {t(language, 'authForgotHeading')}
+                  </h2>
                   <p className="text-sm text-zinc-400 leading-relaxed">
-                    Kayıtlı e-posta adresinizi girin, sıfırlama bağlantısı gönderelim.
+                    {t(language, 'authForgotDesc')}
                   </p>
                 </div>
 
@@ -530,7 +597,7 @@ export function AuthScreen({
                       htmlFor="reset-email"
                       className="block text-xs font-medium text-zinc-300 mb-1.5"
                     >
-                      E-posta Adresi
+                      {t(language, 'authEmailLabel')}
                     </label>
                     <input
                       id="reset-email"
@@ -540,16 +607,16 @@ export function AuthScreen({
                       value={resetEmail}
                       onChange={(e) => setResetEmail(e.target.value)}
                       placeholder="ornek@gmail.com"
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#090B10] border border-white/10 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F0AA43]"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--kora-canvas)] border border-white/10 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kora-accent)]"
                     />
                   </div>
 
                   {infoNotice && (
                     <div
                       role="status"
-                      className="px-3.5 py-2.5 rounded-xl bg-[#2EC486]/12 border border-[#2EC486]/30 text-xs text-emerald-200 flex items-start gap-2"
+                      className="px-3.5 py-2.5 rounded-xl bg-[var(--kora-secondary-soft)] border border-[var(--kora-secondary)]/35 text-xs text-emerald-100 flex items-start gap-2"
                     >
-                      <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-[#2EC486]" />
+                      <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-[var(--kora-secondary)]" />
                       <span>{infoNotice}</span>
                     </div>
                   )}
@@ -559,9 +626,11 @@ export function AuthScreen({
                   <button
                     type="submit"
                     disabled={loading}
-                    className="w-full py-2.5 px-4 rounded-xl bg-[#F0AA43] hover:bg-[#F5BA5D] disabled:opacity-60 text-sm font-semibold text-[#090B10] flex items-center justify-center gap-2 transition-colors whitespace-nowrap cursor-pointer"
+                    className="w-full py-2.5 px-4 rounded-xl bg-[var(--kora-accent)] hover:bg-[var(--kora-accent-hover)] disabled:opacity-60 text-sm font-semibold text-[var(--kora-accent-fg)] flex items-center justify-center gap-2 transition-colors whitespace-nowrap cursor-pointer shadow-[0_10px_28px_-8px_var(--kora-accent-glow)]"
                   >
-                    <span>{loading ? 'Gönderiliyor...' : 'Sıfırlama Bağlantısı Gönder'}</span>
+                    <span>
+                      {loading ? t(language, 'authSendingBtn') : t(language, 'authSendResetBtn')}
+                    </span>
                     <ArrowRight className="w-4 h-4" />
                   </button>
                 </form>
@@ -578,7 +647,7 @@ export function AuthScreen({
                   className="w-full py-2 px-3 rounded-xl text-xs text-zinc-400 hover:text-zinc-200 flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" />
-                  <span>Giriş Yap ekranına dön</span>
+                  <span>{t(language, 'authBackToLogin')}</span>
                 </button>
               </motion.div>
             ) : (
@@ -593,14 +662,16 @@ export function AuthScreen({
               >
                 <div className="space-y-1">
                   <h2 className="font-display text-xl sm:text-2xl font-bold text-white">
-                    {mode === 'login' ? 'Hesabına Giriş Yap' : 'Yeni Hesap Oluştur'}
+                    {mode === 'login'
+                      ? t(language, 'authLoginHeading')
+                      : t(language, 'authRegisterHeading')}
                   </h2>
                   <p className="text-xs text-zinc-400">
-                    Bir kez giriş yaptığınızda çıkış yapana kadar tekrar şifre sorulmaz.
+                    {t(language, 'authOneTimeNote')}
                   </p>
                 </div>
 
-                <div className="flex items-center gap-1 p-1 bg-[#090B10] rounded-xl border border-white/[0.08]">
+                <div className="flex items-center gap-1 p-1 bg-[var(--kora-canvas)] rounded-xl border border-[var(--kora-hairline)]">
                   <button
                     type="button"
                     onClick={() => {
@@ -612,11 +683,11 @@ export function AuthScreen({
                     }}
                     className={`flex-1 py-2 px-3 text-sm font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
                       mode === 'login'
-                        ? 'bg-[#F0AA43] text-[#090B10]'
+                        ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-fg)]'
                         : 'text-zinc-400 hover:text-zinc-200'
                     }`}
                   >
-                    Giriş Yap
+                    {t(language, 'authLoginTab')}
                   </button>
                   <button
                     type="button"
@@ -629,11 +700,11 @@ export function AuthScreen({
                     }}
                     className={`flex-1 py-2 px-3 text-sm font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
                       mode === 'register'
-                        ? 'bg-[#F0AA43] text-[#090B10]'
+                        ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-fg)]'
                         : 'text-zinc-400 hover:text-zinc-200'
                     }`}
                   >
-                    Hesap Oluştur
+                    {t(language, 'authRegisterTab')}
                   </button>
                 </div>
 
@@ -643,7 +714,7 @@ export function AuthScreen({
                       htmlFor="auth-email"
                       className="block text-xs font-medium text-zinc-300 mb-1.5"
                     >
-                      E-posta Adresi
+                      {t(language, 'authEmailLabel')}
                     </label>
                     <input
                       id="auth-email"
@@ -653,7 +724,7 @@ export function AuthScreen({
                       value={identifierOrEmail}
                       onChange={(e) => setIdentifierOrEmail(e.target.value)}
                       placeholder="ornek@gmail.com"
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#090B10] border border-white/10 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F0AA43]"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--kora-canvas)] border border-white/10 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kora-accent)]"
                     />
                   </div>
 
@@ -664,7 +735,7 @@ export function AuthScreen({
                           htmlFor="auth-username"
                           className="block text-xs font-medium text-zinc-300 mb-1.5"
                         >
-                          Kullanıcı Adı
+                          {t(language, 'authUsernameLabel')}
                         </label>
                         <input
                           id="auth-username"
@@ -674,7 +745,7 @@ export function AuthScreen({
                           value={username}
                           onChange={(e) => setUsername(e.target.value)}
                           placeholder="ornek_kullanici"
-                          className="w-full px-3.5 py-2.5 rounded-xl bg-[#090B10] border border-white/10 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F0AA43]"
+                          className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--kora-canvas)] border border-white/10 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kora-accent)]"
                         />
                       </div>
                       <div>
@@ -682,7 +753,7 @@ export function AuthScreen({
                           htmlFor="auth-displayname"
                           className="block text-xs font-medium text-zinc-300 mb-1.5"
                         >
-                          Görünen Ad
+                          {t(language, 'authDisplayNameLabel')}
                         </label>
                         <input
                           id="auth-displayname"
@@ -692,7 +763,7 @@ export function AuthScreen({
                           value={displayName}
                           onChange={(e) => setDisplayName(e.target.value)}
                           placeholder="Adınız Soyadınız"
-                          className="w-full px-3.5 py-2.5 rounded-xl bg-[#090B10] border border-white/10 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F0AA43]"
+                          className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--kora-canvas)] border border-white/10 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kora-accent)]"
                         />
                       </div>
                     </div>
@@ -701,7 +772,7 @@ export function AuthScreen({
                   <div>
                     <div className="flex items-center justify-between gap-2 mb-1.5">
                       <label htmlFor="auth-password" className="block text-xs font-medium text-zinc-300">
-                        Şifre
+                        {t(language, 'authPasswordLabel')}
                       </label>
                       {mode === 'login' && (
                         <button
@@ -714,9 +785,9 @@ export function AuthScreen({
                             setResetEmail(identifierOrEmail.trim());
                             setStage('forgot');
                           }}
-                          className="text-xs font-medium text-[#F0AA43] hover:text-[#F5BA5D] transition-colors whitespace-nowrap cursor-pointer"
+                          className="text-xs font-medium text-[var(--kora-accent)] hover:text-[var(--kora-accent-hover)] transition-colors whitespace-nowrap cursor-pointer"
                         >
-                          Şifremi Unuttum
+                          {t(language, 'authForgotPassword')}
                         </button>
                       )}
                     </div>
@@ -727,8 +798,8 @@ export function AuthScreen({
                       autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
-                      placeholder="En az 6 karakter"
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#090B10] border border-white/10 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F0AA43]"
+                      placeholder={t(language, 'authPasswordPlaceholder')}
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--kora-canvas)] border border-white/10 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kora-accent)]"
                     />
                   </div>
 
@@ -742,9 +813,10 @@ export function AuthScreen({
                       type="checkbox"
                       checked={rememberSession}
                       onChange={(e) => setRememberSession(e.target.checked)}
-                      className="h-4 w-4 rounded border-white/20 bg-[#090B10] accent-[#F0AA43] cursor-pointer"
+                      className="h-4 w-4 rounded border-white/20 bg-[var(--kora-canvas)] cursor-pointer"
+                      style={{ accentColor: 'var(--kora-accent)' }}
                     />
-                    <span>Bu cihazda oturumu açık tut (doğrudan açılış)</span>
+                    <span>{t(language, 'authRememberSession')}</span>
                   </label>
 
                   {renderErrorAlert()}
@@ -752,20 +824,20 @@ export function AuthScreen({
                   <button
                     type="submit"
                     disabled={loading}
-                    className="w-full py-2.5 px-4 rounded-xl bg-[#F0AA43] hover:bg-[#F5BA5D] disabled:opacity-60 text-sm font-semibold text-[#090B10] flex items-center justify-center gap-2 transition-colors whitespace-nowrap cursor-pointer"
+                    className="w-full py-2.5 px-4 rounded-xl bg-[var(--kora-accent)] hover:bg-[var(--kora-accent-hover)] disabled:opacity-60 text-sm font-semibold text-[var(--kora-accent-fg)] flex items-center justify-center gap-2 transition-colors whitespace-nowrap cursor-pointer shadow-[0_10px_28px_-8px_var(--kora-accent-glow)]"
                   >
                     <span>
                       {loading
-                        ? 'İşleniyor...'
+                        ? t(language, 'authProcessing')
                         : mode === 'login'
-                          ? 'Giriş Yap'
-                          : 'Hesap Oluştur'}
+                          ? t(language, 'authLoginTab')
+                          : t(language, 'authRegisterTab')}
                     </span>
                     <ArrowRight className="w-4 h-4" />
                   </button>
                 </form>
 
-                <div className="pt-4 border-t border-white/[0.08] space-y-3">
+                <div className="pt-4 border-t border-[var(--kora-hairline)] space-y-3">
                   <button
                     type="button"
                     onClick={() => void handleGoogleSignIn()}
@@ -790,12 +862,12 @@ export function AuthScreen({
                         d="M12 4.75c1.8 0 3.41.62 4.68 1.84l3.51-3.51C18.07 1.19 15.3 0 12 0 7.21 0 3.05 2.8 1.01 6.84l4 3.14c.99-2.95 3.74-5.23 6.99-5.23Z"
                       />
                     </svg>
-                    <span>Google ile Devam Et</span>
+                    <span>{t(language, 'authGoogleBtn')}</span>
                   </button>
 
                   <div className="flex items-center justify-center gap-1.5 text-[11px] text-zinc-500">
-                    <ShieldCheck className="w-3.5 h-3.5 text-[#2EC486] shrink-0" />
-                    <span>Doğrulanan oturumunuz cihazınızda kalıcı olarak saklanır.</span>
+                    <ShieldCheck className="w-3.5 h-3.5 text-[var(--kora-secondary)] shrink-0" />
+                    <span>{t(language, 'authSessionBadge')}</span>
                   </div>
                 </div>
               </motion.div>
@@ -805,8 +877,8 @@ export function AuthScreen({
       </main>
 
       <footer className="w-full max-w-5xl mx-auto pt-4 flex items-center justify-between text-xs text-zinc-500">
-        <span>Kora Sohbet</span>
-        <span>Gerçek Zamanlı İletişim Stüdyosu</span>
+        <span>{t(language, 'appName')}</span>
+        <span>{t(language, 'appTagline')}</span>
       </footer>
     </div>
   );

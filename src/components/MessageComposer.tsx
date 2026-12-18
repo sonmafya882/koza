@@ -20,7 +20,8 @@ import {
   Smile,
   X,
 } from 'lucide-react';
-import type { ChatMessage, ServerRole, StagedUpload, UserProfile } from '../types/chat';
+import { t } from '../i18n/translations';
+import type { AppLanguage, ChatMessage, ServerRole, StagedUpload, UserProfile } from '../types/chat';
 import {
   formatFileSize,
   KORA_SLASH_COMMANDS,
@@ -54,6 +55,7 @@ interface MessageComposerProps {
   mentionMembers?: UserProfile[];
   mentionRoles?: ServerRole[];
   disabledReason?: string | null;
+  language?: AppLanguage;
 }
 
 const EMOJI_BANK = ['😀', '😂', '🔥', '❤️', '👏', '🎉', '🙌', '🚀', '✨', '😎', '💯', '🎬'];
@@ -73,6 +75,7 @@ export function MessageComposer({
   mentionMembers = [],
   mentionRoles = [],
   disabledReason = null,
+  language = 'tr',
 }: MessageComposerProps) {
   const [content, setContent] = useState('');
   const [sending, setSending] = useState(false);
@@ -377,21 +380,21 @@ export function MessageComposer({
   );
 
   return (
-    <div className="px-4 sm:px-6 pb-4 pt-2 bg-[#0B0E14] shrink-0 relative">
+    <div className="px-4 sm:px-6 pb-4 pt-2 bg-[var(--kora-canvas)] shrink-0 relative">
       {/* Slash Command Autocomplete Popover */}
       {showSlashPopup && (
         <div
           role="listbox"
           aria-label="Kora Topluluk Komutları"
           data-testid="slash-command-menu"
-          className="absolute left-4 right-4 sm:left-6 sm:right-6 bottom-full mb-1 z-30 rounded-2xl bg-[#111520] border border-white/12 shadow-[0_20px_50px_rgba(0,0,0,0.65)] overflow-hidden max-h-72 flex flex-col"
+          className="absolute left-4 right-4 sm:left-6 sm:right-6 bottom-full mb-1 z-30 rounded-2xl bg-[var(--kora-surface)] border border-[var(--kora-hairline)] shadow-[0_20px_50px_rgba(0,0,0,0.65)] overflow-hidden max-h-72 flex flex-col"
         >
-          <div className="px-3.5 py-2 bg-[#0D1017] border-b border-white/[0.08] flex items-center justify-between text-[11px]">
-            <span className="font-bold text-[#F5C56B] flex items-center gap-1.5">
+          <div className="px-3.5 py-2 bg-[var(--kora-rail)] border-b border-[var(--kora-hairline)] flex items-center justify-between text-[11px]">
+            <span className="font-bold text-[var(--kora-accent)] flex items-center gap-1.5">
               <Slash className="w-3.5 h-3.5" />
               <span>Kora Topluluk Komutları</span>
             </span>
-            <span className="text-zinc-500">Seçmek için Tab veya tıkla</span>
+            <span className="text-zinc-500">Tab</span>
           </div>
           <div className="overflow-y-auto p-1.5 space-y-0.5">
             {slashSuggestions.map((cmd, idx) => {
@@ -405,12 +408,12 @@ export function MessageComposer({
                   onMouseEnter={() => setSelectedIndex(idx)}
                   onClick={() => applySlashCommand(cmd.command, cmd.command === 'davet')}
                   className={`w-full px-3 py-2 rounded-xl flex items-center justify-between gap-3 text-left transition-colors cursor-pointer ${
-                    active ? 'bg-[#F0AA43]/15 text-white' : 'text-zinc-300 hover:bg-white/[0.04]'
+                    active ? 'bg-[var(--kora-accent-soft)] text-white' : 'text-zinc-300 hover:bg-white/[0.04]'
                   }`}
                 >
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
-                      <span className="font-mono-nums text-xs font-bold text-[#F9D89C]">
+                      <span className="font-mono-nums text-xs font-bold text-[var(--kora-accent)]">
                         {cmd.usage}
                       </span>
                     </div>
@@ -588,18 +591,18 @@ export function MessageComposer({
         <div
           role="status"
           data-testid="composer-readonly-notice"
-          className="rounded-2xl bg-[#111520] border border-white/[0.08] px-4 py-3 flex items-center gap-2.5 text-xs text-zinc-400"
+          className="rounded-2xl bg-[var(--kora-surface)] border border-[var(--kora-hairline)] px-4 py-3 flex items-center gap-2.5 text-xs text-zinc-400"
         >
-          <Lock className="w-4 h-4 text-amber-400 shrink-0" />
+          <Lock className="w-4 h-4 text-[var(--kora-accent)] shrink-0" />
           <span>{disabledReason}</span>
         </div>
       ) : (
-        <div className="rounded-2xl bg-[#111520] border border-white/[0.09] shadow-[inset_0_1px_0_rgba(255,255,255,0.03),0_12px_30px_rgba(0,0,0,0.3)] focus-within:border-[#F0AA43]/55 transition-colors overflow-hidden">
+        <div className="rounded-2xl bg-[var(--kora-surface)] border border-[var(--kora-hairline)] shadow-[inset_0_1px_0_rgba(255,255,255,0.03),0_12px_30px_rgba(0,0,0,0.3)] focus-within:border-[var(--kora-accent-ring)] transition-colors overflow-hidden">
           {/* Reply banner */}
           {replyTo && (
-            <div className="px-3.5 py-2 bg-[#161B28] border-b border-white/[0.07] flex items-center justify-between gap-2 text-xs">
+            <div className="px-3.5 py-2 bg-[var(--kora-elevated)] border-b border-[var(--kora-hairline)] flex items-center justify-between gap-2 text-xs">
               <div className="flex items-center gap-2 min-w-0 text-zinc-300">
-                <Reply className="w-3.5 h-3.5 text-[#F0AA43] shrink-0" />
+                <Reply className="w-3.5 h-3.5 text-[var(--kora-accent)] shrink-0" />
                 <span className="font-medium text-white shrink-0">
                   {replyTo.author.displayName}
                 </span>
@@ -713,7 +716,7 @@ export function MessageComposer({
               onClick={() => fileInputRef.current?.click()}
               aria-label="Dosya, görsel veya video yükle (25 MB'a kadar)"
               title="Dosya, görsel veya video yükle (25 MB'a kadar)"
-              className="p-2 rounded-xl text-zinc-300 hover:text-[#F5C56B] hover:bg-white/[0.06] transition-all active:scale-90 shrink-0"
+              className="p-2 rounded-xl text-zinc-300 hover:text-[var(--kora-accent)] hover:bg-white/[0.06] transition-all active:scale-90 shrink-0"
             >
               <Paperclip className="w-5 h-5" />
             </button>
@@ -734,7 +737,7 @@ export function MessageComposer({
               onKeyDown={handleKeyDown}
               onPaste={handlePaste}
               aria-label={placeholder}
-              placeholder={`${placeholder} (/ komutlar, @ bahset)`}
+              placeholder={`${placeholder} ${t(language, 'composerCommandsHint')}`}
               className="flex-1 bg-transparent py-2 text-sm leading-5 text-white placeholder:text-zinc-500 placeholder:truncate resize-none max-h-36 focus:outline-none min-w-0"
             />
 
@@ -747,11 +750,11 @@ export function MessageComposer({
               }}
               aria-label="Topluluk komutları"
               aria-expanded={showCommandHelp}
-              title="Topluluk komutları (/yardim)"
+              title="/yardim"
               className={`p-2 rounded-xl transition-all active:scale-90 shrink-0 cursor-pointer ${
                 showCommandHelp
-                  ? 'bg-[#F0AA43]/15 text-[#F9D89C]'
-                  : 'text-zinc-400 hover:text-[#F9D89C] hover:bg-white/[0.06]'
+                  ? 'bg-[var(--kora-accent-soft)] text-[var(--kora-accent)]'
+                  : 'text-zinc-400 hover:text-[var(--kora-accent)] hover:bg-white/[0.06]'
               }`}
             >
               <Slash className="w-4 h-4" />
@@ -764,13 +767,13 @@ export function MessageComposer({
                 setShowEmoji(false);
                 setShowCommandHelp(false);
               }}
-              aria-label="GIF seç"
+              aria-label="GIF"
               aria-expanded={showGif}
-              title="GIF gönder"
+              title="GIF"
               className={`px-2 py-1.5 rounded-xl text-xs font-bold tracking-wide border transition-all active:scale-95 shrink-0 cursor-pointer ${
                 showGif
-                  ? 'bg-[#F0AA43]/20 border-[#F0AA43]/50 text-[#F9D89C]'
-                  : 'bg-[#171C28] border-white/10 text-zinc-300 hover:text-[#F9D89C] hover:border-[#F0AA43]/40'
+                  ? 'bg-[var(--kora-accent-soft)] border-[var(--kora-accent-ring)] text-white'
+                  : 'bg-[var(--kora-elevated)] border-[var(--kora-hairline)] text-zinc-300 hover:text-white hover:border-[var(--kora-accent-ring)]'
               }`}
             >
               GIF
@@ -783,13 +786,13 @@ export function MessageComposer({
                 setShowGif(false);
                 setShowCommandHelp(false);
               }}
-              aria-label="Emoji seç"
+              aria-label="Emoji"
               aria-expanded={showEmoji}
-              title="Emoji seç"
+              title="Emoji"
               className={`p-2 rounded-xl transition-all active:scale-90 shrink-0 cursor-pointer ${
                 showEmoji
-                  ? 'bg-[#F0AA43]/15 text-[#F9D89C]'
-                  : 'text-zinc-400 hover:text-[#F9D89C] hover:bg-white/[0.06]'
+                  ? 'bg-[var(--kora-accent-soft)] text-[var(--kora-accent)]'
+                  : 'text-zinc-400 hover:text-[var(--kora-accent)] hover:bg-white/[0.06]'
               }`}
             >
               <Smile className="w-5 h-5" />
@@ -799,11 +802,11 @@ export function MessageComposer({
               type="button"
               onClick={() => void handleSubmit()}
               disabled={!canSend}
-              aria-label="Mesajı gönder"
-              className="px-3.5 py-2 rounded-xl bg-[#F0AA43] hover:bg-[#F7BD63] disabled:opacity-40 disabled:hover:bg-[#F0AA43] text-[#090B10] text-sm font-bold flex items-center gap-1.5 transition-all active:scale-95 shrink-0 whitespace-nowrap cursor-pointer shadow-[0_6px_20px_rgba(240,170,67,0.22)]"
+              aria-label={t(language, 'sendLabel')}
+              className="px-3.5 py-2 rounded-xl bg-[var(--kora-accent)] hover:bg-[var(--kora-accent-hover)] disabled:opacity-40 disabled:hover:bg-[var(--kora-accent)] text-[var(--kora-accent-fg)] text-sm font-bold flex items-center gap-1.5 transition-all active:scale-95 shrink-0 whitespace-nowrap cursor-pointer shadow-[0_6px_20px_-4px_var(--kora-accent-glow)]"
             >
               <Send className="w-4 h-4" />
-              <span className="hidden sm:inline">Gönder</span>
+              <span className="hidden sm:inline">{t(language, 'sendLabel')}</span>
             </button>
           </div>
         </div>

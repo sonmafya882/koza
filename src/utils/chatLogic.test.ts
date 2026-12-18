@@ -26,7 +26,9 @@ import {
   isValidEmailAddress,
   isValidGifUrl,
   isVoiceChannelFull,
+  KORA_COLOR_PALETTES,
   makeServerInitials,
+  normalizeColorPalette,
   normalizeInviteCode,
   normalizeServerVisibility,
   parseCachedUserProfile,
@@ -931,9 +933,16 @@ test('channel write locks, Kora Topluluk hidden members, voice clarity/monitor, 
   assert.equal(customVoice.voiceClarity, false);
   assert.equal(customVoice.vadSensitivity, 0.08);
 
-  // App preferences sanitization (layout, notifications, privacy, zero spotify fields)
+  // App preferences sanitization (layout, notifications, privacy, palette, language, zero spotify fields)
   assert.deepEqual(sanitizeAppPreferences(null), DEFAULT_APP_PREFS);
+  assert.equal(DEFAULT_APP_PREFS.colorPalette, 'cobalt');
+  assert.equal(DEFAULT_APP_PREFS.language, 'tr');
   const sanitizedPrefs = sanitizeAppPreferences({
+    language: 'ja',
+    colorPalette: 'coral',
+    reduceMotion: true,
+    highContrast: true,
+    showFloatingQuickActions: false,
     sidebarLayout: 'drawer',
     desktopNotifications: true,
     messagePreviewNotification: false,
@@ -942,6 +951,11 @@ test('channel write locks, Kora Topluluk hidden members, voice clarity/monitor, 
     allowDmFromNonFriends: false,
     showSpotifyEdgeHandle: true,
   });
+  assert.equal(sanitizedPrefs.language, 'ja');
+  assert.equal(sanitizedPrefs.colorPalette, 'coral');
+  assert.equal(sanitizedPrefs.reduceMotion, true);
+  assert.equal(sanitizedPrefs.highContrast, true);
+  assert.equal(sanitizedPrefs.showFloatingQuickActions, false);
   assert.equal(sanitizedPrefs.sidebarLayout, 'drawer');
   assert.equal(sanitizedPrefs.desktopNotifications, true);
   assert.equal(sanitizedPrefs.messagePreviewNotification, false);
@@ -949,6 +963,10 @@ test('channel write locks, Kora Topluluk hidden members, voice clarity/monitor, 
   assert.equal(sanitizedPrefs.showStatusInServers, false);
   assert.equal(sanitizedPrefs.allowDmFromNonFriends, false);
   assert.equal('showSpotifyEdgeHandle' in sanitizedPrefs, false);
+
+  assert.equal(normalizeColorPalette('invalid'), 'cobalt');
+  assert.equal(normalizeColorPalette('jade'), 'jade');
+  assert.ok(KORA_COLOR_PALETTES.length >= 5);
 
   // Studio palettes are distinct & non-empty
   assert.ok(STUDIO_BANNER_COLORS.length >= 6);

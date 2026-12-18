@@ -4,6 +4,7 @@ import {
   Check,
   Copy,
   Download,
+  Globe,
   KeyRound,
   Keyboard,
   Lock,
@@ -23,6 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import { motion } from 'motion/react';
+import { getLanguageOption, getStatusLabel, LANGUAGE_OPTIONS, t } from '../i18n/translations';
 import type {
   AccessInviteEntry,
   AllowedFriendEntry,
@@ -35,6 +37,7 @@ import { useResolvedFileUrl } from '../utils/blobCache';
 import {
   computeSelfMonitorGain,
   isAdminEmail,
+  KORA_COLOR_PALETTES,
   STUDIO_ACCENT_COLORS,
   STUDIO_BANNER_COLORS,
 } from '../utils/chatLogic';
@@ -56,6 +59,7 @@ export type SettingsTabId =
   | 'profile'
   | 'voice'
   | 'appearance'
+  | 'language'
   | 'notifications'
   | 'privacy'
   | 'shortcuts'
@@ -98,6 +102,7 @@ export function SettingsModal({
   onUpdateAppPreferences,
   onLogout,
 }: SettingsModalProps) {
+  const lang = appPreferences.language;
   const [tab, setTab] = useState<SettingsTabId>(initialTab);
 
   // Profile form state
@@ -588,44 +593,86 @@ export function SettingsModal({
     <motion.div
       role="dialog"
       aria-modal="true"
-      aria-label="Kora Ayarlarım"
+      aria-label={t(lang, 'settingsTitle')}
       data-testid="settings-fullscreen-modal"
       initial={{ opacity: 0, scale: 0.99 }}
       animate={{ opacity: 1, scale: 1 }}
       transition={{ duration: 0.18 }}
-      className="fixed inset-0 z-50 bg-[#111318] flex flex-col md:flex-row overflow-hidden"
+      className="fixed inset-0 z-50 bg-[var(--kora-canvas)] flex flex-col md:flex-row overflow-hidden"
     >
       {/* Settings Left Navigation */}
-      <div className="w-full md:w-64 shrink-0 bg-[#0D0F13] border-b md:border-b-0 md:border-r border-white/[0.08] p-3 md:p-5 flex md:flex-col gap-1.5 overflow-x-auto no-scrollbar">
-        <div className="hidden md:block px-2.5 pb-3 mb-2 border-b border-white/[0.07]">
-          <h2 className="font-display text-base font-bold text-white">Ayarlarım</h2>
+      <div className="w-full md:w-64 shrink-0 bg-[var(--kora-rail)] border-b md:border-b-0 md:border-r border-[var(--kora-hairline)] p-3 md:p-5 flex md:flex-col gap-1.5 overflow-x-auto no-scrollbar">
+        <div className="hidden md:block px-2.5 pb-3 mb-2 border-b border-[var(--kora-hairline)]">
+          <h2 className="font-display text-base font-bold text-white">{t(lang, 'settingsTitle')}</h2>
           <p className="text-xs text-zinc-400 truncate mt-0.5">@{user.username}</p>
         </div>
 
         {[
-          { id: 'profile' as const, label: 'Profilim', icon: UserIcon, activeClass: 'bg-[#E8A33D]/15 text-[#F8D082]' },
-          { id: 'voice' as const, label: 'Ses ve Mikrofon', icon: Mic, activeClass: 'bg-[#2EC486]/15 text-[#7CE5B5]' },
-          { id: 'appearance' as const, label: 'Görünüm ve Düzen', icon: Sliders, activeClass: 'bg-[#E8A33D]/15 text-[#F8D082]' },
-          { id: 'notifications' as const, label: 'Bildirimler', icon: Bell, activeClass: 'bg-[#E8A33D]/15 text-[#F8D082]' },
-          { id: 'privacy' as const, label: 'Gizlilik', icon: Shield, activeClass: 'bg-[#2EC486]/15 text-[#7CE5B5]' },
-          { id: 'shortcuts' as const, label: 'Kurulum ve Kısayollar', icon: Keyboard, activeClass: 'bg-[#E8A33D]/15 text-[#F8D082]' },
+          {
+            id: 'profile' as const,
+            label: t(lang, 'tabProfile'),
+            icon: UserIcon,
+            activeClass: 'bg-[var(--kora-accent-soft)] text-white ring-1 ring-[var(--kora-accent-ring)]',
+          },
+          {
+            id: 'voice' as const,
+            label: t(lang, 'tabVoice'),
+            icon: Mic,
+            activeClass: 'bg-[var(--kora-secondary-soft)] text-white ring-1 ring-[var(--kora-secondary)]/40',
+          },
+          {
+            id: 'appearance' as const,
+            label: t(lang, 'tabAppearance'),
+            icon: Sliders,
+            activeClass: 'bg-[var(--kora-accent-soft)] text-white ring-1 ring-[var(--kora-accent-ring)]',
+          },
+          {
+            id: 'language' as const,
+            label: t(lang, 'tabLanguage'),
+            icon: Globe,
+            activeClass: 'bg-[var(--kora-accent-soft)] text-white ring-1 ring-[var(--kora-accent-ring)]',
+          },
+          {
+            id: 'notifications' as const,
+            label: t(lang, 'tabNotifications'),
+            icon: Bell,
+            activeClass: 'bg-[var(--kora-accent-soft)] text-white ring-1 ring-[var(--kora-accent-ring)]',
+          },
+          {
+            id: 'privacy' as const,
+            label: t(lang, 'tabPrivacy'),
+            icon: Shield,
+            activeClass: 'bg-[var(--kora-secondary-soft)] text-white ring-1 ring-[var(--kora-secondary)]/40',
+          },
+          {
+            id: 'shortcuts' as const,
+            label: t(lang, 'tabShortcuts'),
+            icon: Keyboard,
+            activeClass: 'bg-[var(--kora-accent-soft)] text-white ring-1 ring-[var(--kora-accent-ring)]',
+          },
           ...(isAdmin
             ? [
                 {
                   id: 'access' as const,
-                  label: 'Özel Erişim (Arkadaşlar)',
+                  label: t(lang, 'tabAccess'),
                   icon: Lock,
-                  activeClass: 'bg-[#2EC486]/15 text-[#7CE5B5]',
+                  activeClass: 'bg-[var(--kora-secondary-soft)] text-white ring-1 ring-[var(--kora-secondary)]/40',
                 },
               ]
             : []),
-          { id: 'account' as const, label: 'Hesap ve Çıkış', icon: ShieldCheck, activeClass: 'bg-rose-500/15 text-rose-200' },
+          {
+            id: 'account' as const,
+            label: t(lang, 'tabAccount'),
+            icon: ShieldCheck,
+            activeClass: 'bg-rose-500/15 text-rose-200 ring-1 ring-rose-500/35',
+          },
         ].map((item) => {
           const Icon = item.icon;
           return (
             <motion.button
               key={item.id}
               type="button"
+              data-testid={`settings-tab-${item.id}`}
               whileTap={{ scale: 0.97 }}
               onClick={() => setTab(item.id)}
               className={`px-3.5 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-2.5 whitespace-nowrap shrink-0 transition-all cursor-pointer ${
@@ -642,35 +689,37 @@ export function SettingsModal({
       </div>
 
       {/* Settings Main Content */}
-      <div className="flex-1 min-w-0 flex flex-col overflow-hidden bg-[#13151B]">
-        <div className="px-5 sm:px-8 py-4 border-b border-white/[0.08] flex items-center justify-between gap-2 shrink-0 bg-[#151820]">
+      <div className="flex-1 min-w-0 flex flex-col overflow-hidden bg-[var(--kora-surface)]">
+        <div className="px-5 sm:px-8 py-4 border-b border-[var(--kora-hairline)] flex items-center justify-between gap-2 shrink-0 bg-[var(--kora-header)]">
           <h3 className="font-display text-base sm:text-lg font-bold text-white">
             {tab === 'profile'
-              ? 'Profilim ve Görünüm Kartı'
+              ? t(lang, 'headerProfile')
               : tab === 'voice'
-                ? 'Ses, Mikrofon ve Hoparlör Ayarları'
+                ? t(lang, 'headerVoice')
                 : tab === 'appearance'
-                  ? 'Görünüm ve Sunucu Düzeni'
-                  : tab === 'notifications'
-                    ? 'Bildirimler ve Ses Uyarıları'
-                    : tab === 'privacy'
-                      ? 'Gizlilik ve Etkileşim Tercihleri'
-                      : tab === 'shortcuts'
-                        ? 'Windows Kurulumu (.exe) ve Kısayollar'
-                        : tab === 'access'
-                          ? 'Özel Erişim ve Arkadaş İzinleri'
-                          : 'Hesap ve Oturum Yönetimi'}
+                  ? t(lang, 'headerAppearance')
+                  : tab === 'language'
+                    ? t(lang, 'headerLanguage')
+                    : tab === 'notifications'
+                      ? t(lang, 'headerNotifications')
+                      : tab === 'privacy'
+                        ? t(lang, 'headerPrivacy')
+                        : tab === 'shortcuts'
+                          ? t(lang, 'headerShortcuts')
+                          : tab === 'access'
+                            ? t(lang, 'headerAccess')
+                            : t(lang, 'headerAccount')}
           </h3>
           <motion.button
             type="button"
             whileHover={{ scale: 1.04 }}
             whileTap={{ scale: 0.94 }}
             onClick={onClose}
-            aria-label="Ayarları kapat"
+            aria-label={t(lang, 'closeBtn')}
             className="px-3 py-1.5 rounded-xl bg-white/[0.06] hover:bg-white/12 text-zinc-300 hover:text-white text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />
-            <span className="hidden sm:inline">Kapat</span>
+            <span className="hidden sm:inline">{t(lang, 'closeBtn')}</span>
           </motion.button>
         </div>
 
@@ -864,7 +913,7 @@ export function SettingsModal({
                 {/* Presence Status */}
                 <div>
                   <span className="block text-xs font-medium text-zinc-300 mb-2">
-                    Durum Göstergesi
+                    {t(lang, 'floatingStatusTitle')}
                   </span>
                   <div className="flex flex-wrap gap-2">
                     {PRESENCE_OPTIONS.map((opt) => (
@@ -874,12 +923,12 @@ export function SettingsModal({
                         onClick={() => setPresenceStatus(opt.value)}
                         className={`px-3 py-2 rounded-xl border text-xs font-medium flex items-center gap-2 whitespace-nowrap transition-colors cursor-pointer ${
                           presenceStatus === opt.value
-                            ? 'border-[#E8A33D] bg-[#E8A33D]/12 text-white'
-                            : 'border-white/10 bg-[#0C0D10] text-zinc-400 hover:text-zinc-200'
+                            ? 'border-[var(--kora-accent)] bg-[var(--kora-accent-soft)] text-white'
+                            : 'border-[var(--kora-hairline)] bg-[var(--kora-canvas)] text-zinc-400 hover:text-zinc-200'
                         }`}
                       >
                         <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${opt.dot}`} />
-                        <span>{opt.label}</span>
+                        <span>{getStatusLabel(lang, opt.value)}</span>
                       </button>
                     ))}
                   </div>
@@ -901,7 +950,7 @@ export function SettingsModal({
                       value={displayName}
                       onChange={(e) => setDisplayName(e.target.value)}
                       placeholder="İstediğiniz adı yazın..."
-                      className="w-full px-3.5 py-2 rounded-xl bg-[#0C0D10] border border-white/10 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E8A33D]"
+                      className="w-full px-3.5 py-2 rounded-xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)] text-sm text-white placeholder:text-zinc-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kora-accent)]"
                     />
                   </div>
                   <div>
@@ -918,7 +967,7 @@ export function SettingsModal({
                       value={profileTitle}
                       onChange={(e) => setProfileTitle(e.target.value)}
                       placeholder="Örn: Ses Mühendisi, Oyuncu..."
-                      className="w-full px-3.5 py-2 rounded-xl bg-[#0C0D10] border border-white/10 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E8A33D]"
+                      className="w-full px-3.5 py-2 rounded-xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)] text-sm text-white placeholder:text-zinc-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kora-accent)]"
                     />
                   </div>
                 </div>
@@ -940,8 +989,8 @@ export function SettingsModal({
                           aria-label={em ? `Durum ikonu ${em}` : 'Durum ikonunu kaldır'}
                           className={`px-2 py-1 rounded-lg border text-xs transition-colors cursor-pointer ${
                             statusEmoji === em
-                              ? 'border-[#E8A33D] bg-[#E8A33D]/15 text-white'
-                              : 'border-white/10 bg-[#0C0D10] text-zinc-400 hover:text-white'
+                              ? 'border-[var(--kora-accent)] bg-[var(--kora-accent-soft)] text-white'
+                              : 'border-[var(--kora-hairline)] bg-[var(--kora-canvas)] text-zinc-400 hover:text-white'
                           }`}
                         >
                           {em || 'Yok'}
@@ -956,7 +1005,7 @@ export function SettingsModal({
                     value={customStatus}
                     onChange={(e) => setCustomStatus(e.target.value)}
                     placeholder="Örn: Yayında, Kahve molasında, Oyunda..."
-                    className="w-full px-3.5 py-2 rounded-xl bg-[#0C0D10] border border-white/10 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E8A33D]"
+                    className="w-full px-3.5 py-2 rounded-xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)] text-sm text-white placeholder:text-zinc-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kora-accent)]"
                   />
                 </div>
 
@@ -974,7 +1023,7 @@ export function SettingsModal({
                     value={bio}
                     onChange={(e) => setBio(e.target.value)}
                     placeholder="Kendinizden kısaca bahsedin..."
-                    className="w-full px-3.5 py-2 rounded-xl bg-[#0C0D10] border border-white/10 text-sm text-white placeholder:text-zinc-500 resize-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E8A33D]"
+                    className="w-full px-3.5 py-2 rounded-xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)] text-sm text-white placeholder:text-zinc-500 resize-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kora-accent)]"
                   />
                 </div>
 
@@ -982,7 +1031,7 @@ export function SettingsModal({
                   <div
                     className={`px-3 py-2 rounded-xl border text-xs ${
                       profileMsg.type === 'ok'
-                        ? 'bg-[#2EC486]/15 border-[#2EC486]/35 text-[#7CE5B5]'
+                        ? 'bg-[var(--kora-secondary-soft)] border-[var(--kora-secondary)]/35 text-white'
                         : 'bg-rose-500/15 border-rose-500/30 text-rose-200'
                     }`}
                   >
@@ -994,9 +1043,9 @@ export function SettingsModal({
                   <button
                     type="submit"
                     disabled={saving || uploadingAvatar || uploadingBanner}
-                    className="px-4 py-2 rounded-xl bg-[#E8A33D] hover:bg-[#F2B452] disabled:opacity-50 text-sm font-semibold text-[#0C0D10]"
+                    className="px-4 py-2 rounded-xl bg-[var(--kora-accent)] hover:bg-[var(--kora-accent-hover)] disabled:opacity-50 text-sm font-bold text-[var(--kora-accent-fg)] cursor-pointer"
                   >
-                    {saving ? 'Kaydediliyor...' : 'Profili Kaydet'}
+                    {saving ? t(lang, 'savingBtn') : t(lang, 'saveProfileBtn')}
                   </button>
                 </div>
               </form>
@@ -1391,12 +1440,64 @@ export function SettingsModal({
 
             {tab === 'appearance' && (
               <div className="space-y-4">
-                {/* Sunucu Panel Düzeni (Discord Tarzı vs Klasik Çekmece) */}
-                <div className="p-4 rounded-2xl bg-[#0E1014] border border-white/10 space-y-3">
+                {/* Vibrant Live Interface Color Palettes */}
+                <div className="p-4 rounded-2xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)] space-y-3">
                   <div>
-                    <div className="text-xs font-semibold text-white">Sunucu Panel Düzeni</div>
+                    <div className="text-xs font-semibold text-white flex items-center gap-1.5">
+                      <Palette className="w-4 h-4 text-[var(--kora-accent)]" />
+                      <span>{t(lang, 'paletteSectionTitle')}</span>
+                    </div>
                     <div className="text-[11px] text-zinc-400 mt-0.5">
-                      Sunucuların ve kanalların ekranda nasıl konumlanacağını seçin.
+                      {t(lang, 'paletteSectionDesc')}
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                    {KORA_COLOR_PALETTES.map((pal) => {
+                      const active = appPreferences.colorPalette === pal.id;
+                      return (
+                        <button
+                          key={pal.id}
+                          type="button"
+                          data-testid={`settings-palette-${pal.id}`}
+                          onClick={() => onUpdateAppPreferences({ colorPalette: pal.id })}
+                          className={`p-3 rounded-xl border text-left transition-all cursor-pointer flex items-center gap-3 ${
+                            active
+                              ? 'border-[var(--kora-accent)] bg-[var(--kora-accent-soft)] text-white shadow-[0_10px_24px_-14px_var(--kora-accent-glow)]'
+                              : 'border-[var(--kora-hairline)] bg-[var(--kora-elevated)]/60 text-zinc-300 hover:border-white/25 hover:text-white'
+                          }`}
+                        >
+                          <div className="flex items-center gap-1 shrink-0 p-1 rounded-lg bg-black/35 border border-white/10">
+                            <span
+                              className="w-3.5 h-6 rounded"
+                              style={{ backgroundColor: pal.canvas }}
+                            />
+                            <span
+                              className="w-3.5 h-6 rounded"
+                              style={{ backgroundColor: pal.accent }}
+                            />
+                            <span
+                              className="w-3.5 h-6 rounded"
+                              style={{ backgroundColor: pal.secondary }}
+                            />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="text-xs font-bold truncate">{pal.names[lang]}</div>
+                            <div className="text-[10px] font-mono-nums text-zinc-400">
+                              {pal.accent}
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Sunucu Panel Düzeni (Discord Tarzı vs Klasik Çekmece) */}
+                <div className="p-4 rounded-2xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)] space-y-3">
+                  <div>
+                    <div className="text-xs font-semibold text-white">{t(lang, 'layoutSectionTitle')}</div>
+                    <div className="text-[11px] text-zinc-400 mt-0.5">
+                      {t(lang, 'layoutSectionDesc')}
                     </div>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -1421,8 +1522,8 @@ export function SettingsModal({
                           onClick={() => onUpdateAppPreferences({ sidebarLayout: opt.id })}
                           className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
                             active
-                              ? 'border-[#E8A33D] bg-[#E8A33D]/12 text-white'
-                              : 'border-white/10 bg-[#151820] text-zinc-300 hover:border-white/25'
+                              ? 'border-[var(--kora-accent)] bg-[var(--kora-accent-soft)] text-white'
+                              : 'border-[var(--kora-hairline)] bg-[var(--kora-elevated)]/60 text-zinc-300 hover:border-white/25'
                           }`}
                         >
                           <div className="text-xs font-semibold">{opt.title}</div>
@@ -1435,46 +1536,46 @@ export function SettingsModal({
 
                 {/* Theme Surface, Font Size & Time Format */}
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div className="p-3.5 rounded-xl bg-[#0E1014] border border-white/10 space-y-2">
-                    <span className="block text-xs font-semibold text-white">Stüdyo Yüzeyi</span>
+                  <div className="p-3.5 rounded-xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)] space-y-2">
+                    <span className="block text-xs font-semibold text-white">{t(lang, 'surfaceSectionTitle')}</span>
                     <div className="flex flex-col gap-1.5">
                       {[
-                        { id: 'obsidian' as const, label: 'Obsidyen Siyah' },
+                        { id: 'obsidian' as const, label: 'Obsidyen' },
                         { id: 'midnight' as const, label: 'Gece Mavisi' },
-                        { id: 'charcoal' as const, label: 'Sıcak Kömür' },
-                      ].map((t) => (
+                        { id: 'charcoal' as const, label: 'Kömür' },
+                      ].map((surf) => (
                         <button
-                          key={t.id}
+                          key={surf.id}
                           type="button"
-                          onClick={() => onUpdateAppPreferences({ themeSurface: t.id })}
-                          className={`px-2.5 py-1.5 rounded-lg text-xs font-medium text-left transition-colors cursor-pointer ${
-                            appPreferences.themeSurface === t.id
-                              ? 'bg-[#E8A33D] text-[#0C0D10]'
-                              : 'bg-[#171A21] text-zinc-300 hover:text-white'
+                          onClick={() => onUpdateAppPreferences({ themeSurface: surf.id })}
+                          className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold text-left transition-colors cursor-pointer ${
+                            appPreferences.themeSurface === surf.id
+                              ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-fg)]'
+                              : 'bg-[var(--kora-elevated)] text-zinc-300 hover:text-white'
                           }`}
                         >
-                          {t.label}
+                          {surf.label}
                         </button>
                       ))}
                     </div>
                   </div>
 
-                  <div className="p-3.5 rounded-xl bg-[#0E1014] border border-white/10 space-y-2">
-                    <span className="block text-xs font-semibold text-white">Mesaj Yazı Boyutu</span>
+                  <div className="p-3.5 rounded-xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)] space-y-2">
+                    <span className="block text-xs font-semibold text-white">{t(lang, 'fontSizeSectionTitle')}</span>
                     <div className="flex flex-col gap-1.5">
                       {[
-                        { id: 'sm' as const, label: 'Küçük (13px)' },
-                        { id: 'md' as const, label: 'Orta (15px)' },
-                        { id: 'lg' as const, label: 'Büyük (17px)' },
+                        { id: 'sm' as const, label: '13px' },
+                        { id: 'md' as const, label: '15px' },
+                        { id: 'lg' as const, label: '17px' },
                       ].map((fs) => (
                         <button
                           key={fs.id}
                           type="button"
                           onClick={() => onUpdateAppPreferences({ fontSize: fs.id })}
-                          className={`px-2.5 py-1.5 rounded-lg text-xs font-medium text-left transition-colors cursor-pointer ${
+                          className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold text-left transition-colors cursor-pointer ${
                             appPreferences.fontSize === fs.id
-                              ? 'bg-[#E8A33D] text-[#0C0D10]'
-                              : 'bg-[#171A21] text-zinc-300 hover:text-white'
+                              ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-fg)]'
+                              : 'bg-[var(--kora-elevated)] text-zinc-300 hover:text-white'
                           }`}
                         >
                           {fs.label}
@@ -1483,21 +1584,21 @@ export function SettingsModal({
                     </div>
                   </div>
 
-                  <div className="p-3.5 rounded-xl bg-[#0E1014] border border-white/10 space-y-2">
-                    <span className="block text-xs font-semibold text-white">Saat Biçimi</span>
+                  <div className="p-3.5 rounded-xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)] space-y-2">
+                    <span className="block text-xs font-semibold text-white">{t(lang, 'timeFormatSectionTitle')}</span>
                     <div className="flex flex-col gap-1.5">
                       {[
-                        { id: '24h' as const, label: '24 Saat (14:30)' },
-                        { id: '12h' as const, label: '12 Saat (02:30 ÖS)' },
+                        { id: '24h' as const, label: '24h (14:30)' },
+                        { id: '12h' as const, label: '12h (02:30 PM)' },
                       ].map((tf) => (
                         <button
                           key={tf.id}
                           type="button"
                           onClick={() => onUpdateAppPreferences({ timeFormat: tf.id })}
-                          className={`px-2.5 py-1.5 rounded-lg text-xs font-medium text-left transition-colors cursor-pointer ${
+                          className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold text-left transition-colors cursor-pointer ${
                             appPreferences.timeFormat === tf.id
-                              ? 'bg-[#E8A33D] text-[#0C0D10]'
-                              : 'bg-[#171A21] text-zinc-300 hover:text-white'
+                              ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-fg)]'
+                              : 'bg-[var(--kora-elevated)] text-zinc-300 hover:text-white'
                           }`}
                         >
                           {tf.label}
@@ -1505,6 +1606,46 @@ export function SettingsModal({
                       ))}
                     </div>
                   </div>
+                </div>
+
+                {/* Accessibility & Floating Dock Controls */}
+                <div className="p-4 rounded-2xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)] space-y-2.5">
+                  <div className="text-xs font-semibold text-white">
+                    {t(lang, 'accessibilitySectionTitle')}
+                  </div>
+                  {[
+                    {
+                      key: 'showFloatingQuickActions' as const,
+                      title: t(lang, 'floatingQuickTitle'),
+                      desc: t(lang, 'floatingQuickDesc'),
+                    },
+                    {
+                      key: 'highContrast' as const,
+                      title: t(lang, 'highContrastTitle'),
+                      desc: t(lang, 'highContrastDesc'),
+                    },
+                    {
+                      key: 'reduceMotion' as const,
+                      title: t(lang, 'reduceMotionTitle'),
+                      desc: t(lang, 'reduceMotionDesc'),
+                    },
+                  ].map((item) => (
+                    <label
+                      key={item.key}
+                      className="flex items-center justify-between gap-3 p-3 rounded-xl bg-[var(--kora-elevated)]/60 border border-[var(--kora-hairline)] cursor-pointer hover:border-white/25"
+                    >
+                      <div>
+                        <div className="text-xs font-semibold text-white">{item.title}</div>
+                        <div className="text-[11px] text-zinc-400 mt-0.5">{item.desc}</div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={appPreferences[item.key]}
+                        onChange={(e) => onUpdateAppPreferences({ [item.key]: e.target.checked })}
+                        className="w-4 h-4 accent-[var(--kora-accent)]"
+                      />
+                    </label>
+                  ))}
                 </div>
 
                 {/* Chat toggles */}
@@ -1538,7 +1679,7 @@ export function SettingsModal({
                   ].map((item) => (
                     <label
                       key={item.key}
-                      className="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-[#0E1014] border border-white/[0.08] cursor-pointer hover:border-white/15"
+                      className="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)] cursor-pointer hover:border-white/25"
                     >
                       <div>
                         <div className="text-xs font-semibold text-white">{item.title}</div>
@@ -1548,10 +1689,98 @@ export function SettingsModal({
                         type="checkbox"
                         checked={appPreferences[item.key]}
                         onChange={(e) => onUpdateAppPreferences({ [item.key]: e.target.checked })}
-                        className="w-4 h-4 accent-[#E8A33D]"
+                        className="w-4 h-4 accent-[var(--kora-accent)]"
                       />
                     </label>
                   ))}
+                </div>
+              </div>
+            )}
+
+            {tab === 'language' && (
+              <div className="space-y-5">
+                <div className="p-4 rounded-2xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)] space-y-3">
+                  <div>
+                    <div className="text-xs font-semibold text-white flex items-center gap-1.5">
+                      <Globe className="w-4 h-4 text-[var(--kora-accent)]" />
+                      <span>{t(lang, 'languageSectionTitle')}</span>
+                    </div>
+                    <p className="text-[11px] text-zinc-400 mt-0.5">
+                      {t(lang, 'languageSectionDesc')}
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                    {LANGUAGE_OPTIONS.map((opt) => {
+                      const active = appPreferences.language === opt.code;
+                      return (
+                        <button
+                          key={opt.code}
+                          type="button"
+                          data-testid={`settings-lang-${opt.code}`}
+                          onClick={() => onUpdateAppPreferences({ language: opt.code })}
+                          className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer flex items-center justify-between gap-3 ${
+                            active
+                              ? 'border-[var(--kora-accent)] bg-[var(--kora-accent-soft)] text-white shadow-[0_10px_24px_-14px_var(--kora-accent-glow)]'
+                              : 'border-[var(--kora-hairline)] bg-[var(--kora-elevated)]/60 text-zinc-300 hover:border-white/25 hover:text-white'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span
+                              className={`w-8 h-8 rounded-lg text-[11px] font-bold flex items-center justify-center shrink-0 ${
+                                active
+                                  ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-fg)]'
+                                  : 'bg-[var(--kora-canvas)] text-zinc-300 border border-[var(--kora-hairline)]'
+                              }`}
+                            >
+                              {opt.shortLabel}
+                            </span>
+                            <div className="min-w-0">
+                              <div className="text-xs font-bold truncate">{opt.nativeName}</div>
+                              <div className="text-[11px] text-zinc-400 truncate">
+                                {opt.englishName}
+                              </div>
+                            </div>
+                          </div>
+                          {active && <Check className="w-4 h-4 text-[var(--kora-accent)] shrink-0" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="p-4 rounded-2xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)] space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-white">
+                      {t(lang, 'timeFormatSectionTitle')}
+                    </span>
+                    <span className="text-xs font-mono-nums text-[var(--kora-accent)]">
+                      {new Intl.DateTimeFormat(getLanguageOption(lang).locale, {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                        hour12: appPreferences.timeFormat === '12h',
+                      }).format(new Date())}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    {[
+                      { id: '24h' as const, label: '24h (14:30)' },
+                      { id: '12h' as const, label: '12h (02:30 PM)' },
+                    ].map((tf) => (
+                      <button
+                        key={tf.id}
+                        type="button"
+                        onClick={() => onUpdateAppPreferences({ timeFormat: tf.id })}
+                        className={`px-3 py-2 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
+                          appPreferences.timeFormat === tf.id
+                            ? 'border-[var(--kora-accent)] bg-[var(--kora-accent)] text-[var(--kora-accent-fg)]'
+                            : 'border-[var(--kora-hairline)] bg-[var(--kora-elevated)]/60 text-zinc-300 hover:text-white'
+                        }`}
+                      >
+                        {tf.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
             )}
@@ -2007,9 +2236,9 @@ export function SettingsModal({
 
                 <div className="p-4 rounded-2xl bg-rose-500/8 border border-rose-500/25 flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <div className="text-sm font-semibold text-rose-200">Oturumu Kapat</div>
+                    <div className="text-sm font-semibold text-rose-200">{t(lang, 'logoutHeading')}</div>
                     <div className="text-xs text-zinc-400 mt-0.5">
-                      Hesabınızdan çıkış yapın ve giriş ekranına dönün.
+                      {t(lang, 'logoutDesc')}
                     </div>
                   </div>
                   <motion.button
@@ -2023,7 +2252,7 @@ export function SettingsModal({
                     className="px-4 py-2 rounded-xl bg-rose-500 hover:bg-rose-400 text-white text-xs font-bold flex items-center gap-2 transition-colors whitespace-nowrap cursor-pointer"
                   >
                     <LogOut className="w-4 h-4" />
-                    <span>Çıkış Yap</span>
+                    <span>{t(lang, 'logoutBtn')}</span>
                   </motion.button>
                 </div>
               </div>

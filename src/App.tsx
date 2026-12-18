@@ -49,6 +49,7 @@ import { ServerSettingsModal, type ServerSettingsTab } from './components/Server
 import { SettingsModal, type SettingsTabId } from './components/SettingsModal';
 import { VoiceStageView, type VoiceFloatingReaction } from './components/VoiceStageView';
 import { auth, firestoreDb } from './firebase';
+import { t } from './i18n/translations';
 import { useVoiceChat } from './hooks/useVoiceChat';
 import type {
   AppPreferences,
@@ -61,6 +62,7 @@ import type {
   ForumReply,
   FriendRelation,
   PollItem,
+  PresenceStatus,
   RolePermissions,
   ServerBan,
   ServerInviteCard,
@@ -152,6 +154,7 @@ import {
   subscribeVoiceReactions,
   toggleMessageReactionInFirestore,
   unbanServerMemberInFirestore,
+  updateMyProfileInFirestore,
   updateVoiceStateInFirestore,
 } from './utils/firebaseData';
 import { uploadFileInChunks, type UploadScopeTarget } from './utils/uploader';
@@ -221,7 +224,7 @@ export default function App() {
   const [appPreferences, setAppPreferences] = useState<AppPreferences>(loadAppPreferences);
   const updateAppPreferences = useCallback((partial: Partial<AppPreferences>) => {
     setAppPreferences((prev) => {
-      const next = { ...prev, ...partial };
+      const next = sanitizeAppPreferences({ ...prev, ...partial });
       try {
         window.localStorage.setItem(APP_PREFS_STORAGE_KEY, JSON.stringify(next));
       } catch {
@@ -230,6 +233,19 @@ export default function App() {
       return next;
     });
   }, []);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.documentElement.dataset.koraPalette = appPreferences.colorPalette;
+    document.documentElement.lang = appPreferences.language;
+    document.documentElement.dataset.reduceMotion = appPreferences.reduceMotion ? 'true' : 'false';
+    document.documentElement.dataset.highContrast = appPreferences.highContrast ? 'true' : 'false';
+  }, [
+    appPreferences.colorPalette,
+    appPreferences.language,
+    appPreferences.reduceMotion,
+    appPreferences.highContrast,
+  ]);
 
   const updateLeftPanelOpen = useCallback((open: boolean) => {
     setLeftPanelOpen(open);
@@ -2314,18 +2330,18 @@ export default function App() {
     return (
       <div
         data-testid="kora-splash-screen"
-        className="min-h-screen w-full bg-[#090B10] kora-studio-grid relative overflow-hidden flex items-center justify-center p-6 select-none"
+        className="min-h-screen w-full bg-[var(--kora-canvas)] kora-studio-grid relative overflow-hidden flex items-center justify-center p-6 select-none"
       >
         <div className="relative flex flex-col items-center gap-4 text-center">
           <KoraBrandMark size="xl" className="animate-pulse" />
           <div className="space-y-1">
             <h1 className="font-display text-xl font-bold tracking-tight text-white">
-              Kora Sohbet
+              {t(appPreferences.language, 'appName')}
             </h1>
-            <p className="text-xs text-zinc-400">Oturum ve ses kanalları hazırlanıyor</p>
+            <p className="text-xs text-zinc-400">{t(appPreferences.language, 'splashSubtitle')}</p>
           </div>
           <div className="w-44 h-1 rounded-full bg-white/[0.08] overflow-hidden">
-            <div className="h-full w-1/2 rounded-full bg-gradient-to-r from-[#F0AA43] to-[#2EC486] animate-[pulse_1.1s_ease-in-out_infinite]" />
+            <div className="h-full w-1/2 rounded-full bg-gradient-to-r from-[var(--kora-accent)] to-[var(--kora-secondary)] animate-[pulse_1.1s_ease-in-out_infinite]" />
           </div>
         </div>
       </div>
@@ -2336,6 +2352,10 @@ export default function App() {
     return (
       <AuthScreen
         blockedAccess={blockedAccess}
+        language={appPreferences.language}
+        colorPalette={appPreferences.colorPalette}
+        onSelectLanguage={(language) => updateAppPreferences({ language })}
+        onSelectPalette={(colorPalette) => updateAppPreferences({ colorPalette })}
         onAccessCleared={() => setBlockedAccess(null)}
         onAuthenticated={(user) => {
           setBlockedAccess(null);
@@ -2358,10 +2378,12 @@ export default function App() {
 
   const composerPlaceholder =
     activeMode === 'server' && activeChannel
-      ? `${activeChannel.name} odasına mesaj, GIF veya dosya gönder...`
+      ? t(appPreferences.language, 'composerServerPlaceholder', { name: activeChannel.name })
       : activeDmThread
-        ? `${activeDmThread.peer.displayName} kişisine mesaj, GIF veya dosya gönder...`
-        : 'Bir sohbet seçin...';
+        ? t(appPreferences.language, 'composerDmPlaceholder', {
+            name: activeDmThread.peer.displayName,
+          })
+        : t(appPreferences.language, 'composerSelectRoomPlaceholder');
 
   const voiceStatusLabel =
     voiceConnectionState === 'reconnecting'
@@ -2374,10 +2396,10 @@ export default function App() {
 
   const rootSurfaceClass =
     appPreferences.themeSurface === 'midnight'
-      ? 'bg-[#090C12]'
+      ? 'bg-[var(--kora-rail)]'
       : appPreferences.themeSurface === 'charcoal'
-        ? 'bg-[#131316]'
-        : 'bg-[#0B0E14]';
+        ? 'bg-[var(--kora-surface)]'
+        : 'bg-[var(--kora-canvas)]';
 
   const effectiveVoiceStageOpen = Boolean(activeVoiceChannel && voiceStageOpen);
 
@@ -2478,6 +2500,31 @@ export default function App() {
     },
     onOpenQuickProfile: () => setQuickProfileOpen(true),
     onOpenSettingsModal: openSettingsModal,
+    language: appPreferences.language,
+    colorPalette: appPreferences.colorPalette,
+    showFloatingQuickActions: appPreferences.showFloatingQuickActions,
+    onSelectPalette: (colorPalette: AppPreferences['colorPalette']) =>
+      updateAppPreferences({ colorPalette }),
+    onSelectLanguage: (language: AppPreferences['language']) => updateAppPreferences({ language }),
+    onChangePresence: async (presenceStatus: PresenceStatus) => {
+      const updated = await updateMyProfileInFirestore(
+        currentUser,
+        {
+          displayName: currentUser.displayName,
+          bio: currentUser.bio,
+          avatarUrl: currentUser.avatarUrl,
+          bannerColor: currentUser.bannerColor,
+          bannerUrl: currentUser.bannerUrl,
+          customStatus: currentUser.customStatus,
+          statusEmoji: currentUser.statusEmoji,
+          profileTitle: currentUser.profileTitle,
+          presenceStatus,
+          accentColor: currentUser.accentColor,
+        },
+        servers.map((s) => s.id),
+      );
+      setCurrentUser(updated);
+    },
   };
 
   return (
@@ -2496,8 +2543,8 @@ export default function App() {
     >
       {/* Drag-and-drop overlay */}
       {isDraggingOver && (
-        <div className="fixed inset-0 z-40 bg-[#0C0D10]/85 border-2 border-dashed border-[#E8A33D] m-3 rounded-2xl flex flex-col items-center justify-center pointer-events-none">
-          <UploadCloud className="w-12 h-12 text-[#E8A33D] mb-3" />
+        <div className="fixed inset-0 z-40 bg-[var(--kora-canvas)]/88 border-2 border-dashed border-[var(--kora-accent)] m-3 rounded-2xl flex flex-col items-center justify-center pointer-events-none">
+          <UploadCloud className="w-12 h-12 text-[var(--kora-accent)] mb-3" />
           <p className="font-display text-xl font-bold text-white">
             Dosya veya Görselleri Buraya Bırakın
           </p>
@@ -2616,10 +2663,24 @@ export default function App() {
           activeVoiceChannel={activeVoiceChannel}
           voiceStageOpen={effectiveVoiceStageOpen}
           onOpenVoiceStage={() => setVoiceStageOpen(true)}
+          currentUser={currentUser}
+          wsConnected={realtimeConnected}
+          language={appPreferences.language}
+          colorPalette={appPreferences.colorPalette}
+          showFloatingQuickActions={appPreferences.showFloatingQuickActions}
+          voiceMuted={voiceMuted}
+          voiceDeafened={voiceDeafened}
+          onToggleVoiceMute={toggleVoiceMute}
+          onToggleVoiceDeafen={toggleVoiceDeafen}
+          onSelectPalette={sharedSidebarProps.onSelectPalette}
+          onSelectLanguage={sharedSidebarProps.onSelectLanguage}
+          onChangePresence={sharedSidebarProps.onChangePresence}
+          onOpenQuickProfile={() => setQuickProfileOpen(true)}
+          onOpenSettingsModal={openSettingsModal}
         />
 
         {!effectiveVoiceStageOpen && (activeVoiceChannel || voiceNotice || voiceErrorBanner) && (
-          <div className="px-3 sm:px-4 py-2 bg-[#0E121A]/95 backdrop-blur-md border-b border-[#2EC486]/20 flex flex-wrap items-center justify-between gap-2 sm:gap-3 shrink-0">
+          <div className="px-3 sm:px-4 py-2 bg-[var(--kora-header)]/95 backdrop-blur-md border-b border-[var(--kora-secondary)]/25 flex flex-wrap items-center justify-between gap-2 sm:gap-3 shrink-0">
             <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 flex-1">
               {activeVoiceChannel && (
                 <>
@@ -2892,12 +2953,14 @@ export default function App() {
         ) : !hasActiveConversation ? (
           <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">
             <h2 className="font-display text-xl font-bold text-white">
-              {activeMode === 'dm' ? 'Direkt Mesaj Başlatın' : 'Bir Oda Seçin'}
+              {activeMode === 'dm'
+                ? t(appPreferences.language, 'startDmHeading')
+                : t(appPreferences.language, 'selectRoomHeading')}
             </h2>
             <p className="text-sm text-zinc-400 mt-1.5 max-w-md">
               {activeMode === 'dm'
-                ? 'Sol taraftaki arkadaş veya kişi listesinden birini seçerek mesaj, GIF veya dosya göndermeye başlayın.'
-                : 'Soldaki listeden bir sunucu ve oda seçin.'}
+                ? t(appPreferences.language, 'startDmDesc')
+                : t(appPreferences.language, 'selectRoomDesc')}
             </p>
           </div>
         ) : activeMode === 'server' && activeChannel?.type === 'poll' ? (
@@ -2974,10 +3037,12 @@ export default function App() {
               loading={messagesLoading}
               emptyTitle={
                 activeMode === 'server' && activeChannel
-                  ? `${activeChannel.name} odasına hoş geldiniz`
-                  : `${activeDmThread?.peer.displayName ?? ''} ile sohbet`
+                  ? t(appPreferences.language, 'emptyRoomTitle', { name: activeChannel.name })
+                  : t(appPreferences.language, 'emptyDmTitle', {
+                      name: activeDmThread?.peer.displayName ?? '',
+                    })
               }
-              emptySubtitle="İlk mesajı yazın, GIF gönderin veya görselleri ve dosyaları sohbete sürükleyip bırakın."
+              emptySubtitle={t(appPreferences.language, 'emptyChatSubtitle')}
               typingUsers={[...typingMap.values()]}
               compactMode={appPreferences.compactMode}
               channelType={activeMode === 'server' ? activeChannel?.type : 'text'}
@@ -2990,6 +3055,7 @@ export default function App() {
                   ? activeServerPermissions.administrator || activeServerPermissions.manageMessages
                   : false
               }
+              language={appPreferences.language}
               onReply={(msg) => setReplyTo(msg)}
               onToggleReaction={handleToggleReaction}
               onEditMessage={handleEditMessage}
@@ -3015,6 +3081,7 @@ export default function App() {
               enterToSend={appPreferences.enterToSend}
               activeMode={activeMode}
               disabledReason={composerWriteCheck.allowed ? null : composerWriteCheck.reason}
+              language={appPreferences.language}
               mentionMembers={
                 activeMode === 'server'
                   ? serverMembers.filter((m) => m.id !== currentUser.id)
@@ -3080,6 +3147,7 @@ export default function App() {
             onOpenAttachment={(attachment, authorName, createdAt) =>
               setLightboxItem({ attachment, authorName, createdAt })
             }
+            language={appPreferences.language}
           />
         )}
 
@@ -3136,6 +3204,7 @@ export default function App() {
               }
               isMobileDrawer
               onCloseMobile={() => setMobileMembersOpen(false)}
+              language={appPreferences.language}
             />
           </>
         )}
@@ -3234,6 +3303,7 @@ export default function App() {
         open={quickProfileOpen}
         user={currentUser}
         joinedServerIds={servers.map((s) => s.id)}
+        language={appPreferences.language}
         onClose={() => setQuickProfileOpen(false)}
         onUserUpdated={(updated) => setCurrentUser(updated)}
         onOpenFullSettings={() => openSettingsModal('profile')}

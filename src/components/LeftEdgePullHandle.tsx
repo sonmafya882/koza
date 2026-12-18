@@ -53,14 +53,14 @@ export function LeftEdgePullHandle({
       aria-expanded={false}
       title="Sunucular ve kanalları açmak için sağa çekin veya tıklayın (Ctrl+B)"
       style={{ touchAction: 'none' }}
-      className={`group w-6 sm:w-8 h-full shrink-0 bg-[#0C0D10] hover:bg-[#14161B] border-r border-white/[0.08] hover:border-[#E8A33D]/50 flex flex-col items-center justify-between py-3.5 select-none transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#E8A33D] ${
-        isDragging ? 'cursor-grabbing bg-[#14161B]' : 'cursor-grab'
+      className={`group w-6 sm:w-8 h-full shrink-0 bg-[var(--kora-rail)] hover:bg-[var(--kora-surface)] border-r border-[var(--kora-hairline)] hover:border-[var(--kora-accent-ring)] flex flex-col items-center justify-between py-3.5 select-none transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--kora-accent)] ${
+        isDragging ? 'cursor-grabbing bg-[var(--kora-surface)]' : 'cursor-grab'
       }`}
     >
       {/* Active workspace miniature indicator */}
-      <div className="w-5 h-5 rounded-lg overflow-hidden bg-[#1A1C22] border border-white/10 flex items-center justify-center shrink-0">
+      <div className="w-5 h-5 rounded-lg overflow-hidden bg-[var(--kora-elevated)] border border-white/10 flex items-center justify-center shrink-0">
         {activeMode === 'dm' ? (
-          <MessageCircle className="w-3 h-3 text-[#E8A33D]" />
+          <MessageCircle className="w-3 h-3 text-[var(--kora-accent)]" />
         ) : activeServer?.avatarUrl ? (
           <img
             src={activeServer.avatarUrl}
@@ -77,10 +77,10 @@ export function LeftEdgePullHandle({
 
       {/* Tactile center drag grip + chevron */}
       <div className="flex flex-col items-center gap-2 pointer-events-none">
-        <ChevronRight className="w-3.5 h-3.5 text-zinc-500 group-hover:text-[#E8A33D] group-hover:translate-x-0.5 transition-all duration-150" />
+        <ChevronRight className="w-3.5 h-3.5 text-zinc-500 group-hover:text-[var(--kora-accent)] group-hover:translate-x-0.5 transition-all duration-150" />
         <span
           aria-hidden="true"
-          className="w-1 h-12 rounded-full bg-zinc-700/80 group-hover:bg-[#E8A33D] transition-colors duration-150"
+          className="w-1 h-12 rounded-full bg-zinc-700/80 group-hover:bg-[var(--kora-accent)] transition-colors duration-150"
         />
       </div>
 
@@ -88,7 +88,7 @@ export function LeftEdgePullHandle({
       <span
         aria-hidden="true"
         className={`w-2 h-2 rounded-full ${
-          wsConnected ? 'bg-[#2EC486]' : 'bg-zinc-600'
+          wsConnected ? 'bg-[var(--kora-secondary)]' : 'bg-zinc-600'
         }`}
       />
     </button>

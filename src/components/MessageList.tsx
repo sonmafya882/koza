@@ -21,7 +21,8 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import type { Attachment, ChannelType, ChatMessage, ServerSummary } from '../types/chat';
+import { getLanguageOption, t } from '../i18n/translations';
+import type { AppLanguage, Attachment, ChannelType, ChatMessage, ServerSummary } from '../types/chat';
 import { useResolvedFileUrl } from '../utils/blobCache';
 import {
   extractCalloutBlock,
@@ -220,6 +221,7 @@ interface MessageListProps {
   showAvatars?: boolean;
   largeMediaPreview?: boolean;
   canModerateMessages?: boolean;
+  language?: AppLanguage;
   onReply: (message: ChatMessage) => void;
   onToggleReaction: (messageId: string, emoji: string) => void;
   onEditMessage: (messageId: string, content: string) => Promise<void>;
@@ -347,6 +349,7 @@ export function MessageList({
   showAvatars = true,
   largeMediaPreview = true,
   canModerateMessages = false,
+  language = 'tr',
   onReply,
   onToggleReaction,
   onEditMessage,
@@ -355,6 +358,7 @@ export function MessageList({
   onOpenProfile,
   onJoinInvite,
 }: MessageListProps) {
+  const locale = getLanguageOption(language).locale;
   const isAnnouncement = channelType === 'announcement';
   const bodySizeClass =
     fontSize === 'sm' ? 'text-[13px]' : fontSize === 'lg' ? 'text-[17px]' : 'text-[15px]';
@@ -430,12 +434,12 @@ export function MessageList({
   return (
     <div className={`flex-1 overflow-y-auto px-4 sm:px-6 ${compactMode ? 'py-2 space-y-0.5' : 'py-4 space-y-1'}`}>
       {isAnnouncement && (
-        <div className="mb-4 rounded-2xl bg-[#111520] border border-[#F0AA43]/25 px-4 py-3 flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl bg-[#F0AA43]/15 border border-[#F0AA43]/30 flex items-center justify-center shrink-0">
-            <Megaphone className="w-4 h-4 text-[#F0AA43]" />
+        <div className="mb-4 rounded-2xl bg-[var(--kora-surface)] border border-[var(--kora-accent-ring)] px-4 py-3 flex items-center gap-3">
+          <div className="w-9 h-9 rounded-xl bg-[var(--kora-accent-soft)] border border-[var(--kora-accent-ring)] flex items-center justify-center shrink-0">
+            <Megaphone className="w-4 h-4 text-[var(--kora-accent)]" />
           </div>
           <div className="min-w-0">
-            <div className="text-xs font-bold text-[#F9D89C]">Duyuru Kanalı</div>
+            <div className="text-xs font-bold text-[var(--kora-accent)]">Duyuru Kanalı</div>
             <p className="text-xs text-zinc-400 truncate">
               Önemli topluluk haberleri, güncellemeler ve duyurular burada yayınlanır.
             </p>
@@ -445,11 +449,11 @@ export function MessageList({
 
       {groups.length === 0 ? (
         <div className="h-full min-h-[280px] flex flex-col items-center justify-center text-center px-4">
-          <div className="w-14 h-14 rounded-2xl bg-[#111520] border border-white/[0.09] shadow-[0_12px_30px_rgba(0,0,0,0.35)] flex items-center justify-center mb-4">
+          <div className="w-14 h-14 rounded-2xl bg-[var(--kora-surface)] border border-[var(--kora-hairline)] shadow-[0_12px_30px_rgba(0,0,0,0.35)] flex items-center justify-center mb-4">
             {isAnnouncement ? (
-              <Megaphone className="w-6 h-6 text-[#F0AA43]" />
+              <Megaphone className="w-6 h-6 text-[var(--kora-accent)]" />
             ) : (
-              <FileIcon className="w-6 h-6 text-[#F0AA43]" />
+              <FileIcon className="w-6 h-6 text-[var(--kora-accent)]" />
             )}
           </div>
           <h3 className="font-display text-lg font-bold text-white tracking-tight">{emptyTitle}</h3>
@@ -595,7 +599,7 @@ export function MessageList({
                       ) : (
                         <div className={`${compactMode ? 'w-8' : 'w-10'} shrink-0 flex items-center justify-end pr-1 pt-1`}>
                           <span className="opacity-0 group-hover:opacity-100 text-[10px] font-mono-nums text-zinc-500">
-                            {formatShortTime(msg.createdAt, timeFormat)}
+                            {formatShortTime(msg.createdAt, timeFormat, locale)}
                           </span>
                         </div>
                       )
@@ -608,7 +612,7 @@ export function MessageList({
                             <button
                               type="button"
                               onClick={() => onOpenProfile?.(msg.author.id)}
-                              className="font-display text-sm font-semibold text-white hover:text-[#F8D082] hover:underline truncate max-w-[160px] sm:max-w-none text-left transition-colors"
+                              className="font-display text-sm font-semibold text-white hover:text-[var(--kora-accent)] hover:underline truncate max-w-[160px] sm:max-w-none text-left transition-colors"
                             >
                               {msg.author.displayName}
                             </button>
@@ -616,7 +620,7 @@ export function MessageList({
                               @{msg.author.username}
                             </span>
                             <span className="text-[11px] font-mono-nums text-zinc-500 whitespace-nowrap shrink-0">
-                              {formatMessageTimestamp(msg.createdAt, undefined, timeFormat)}
+                              {formatMessageTimestamp(msg.createdAt, Date.now(), timeFormat, locale)}
                             </span>
                           </div>
                           {!isEditing && (
@@ -828,8 +832,8 @@ export function MessageList({
                                 aria-pressed={reacted}
                                 className={`px-2 py-0.5 rounded-lg text-xs flex items-center gap-1.5 border transition-colors cursor-pointer ${
                                   reacted
-                                    ? 'bg-[#F0AA43]/18 border-[#F0AA43]/45 text-[#F9D89C]'
-                                    : 'bg-[#111520] border-white/10 text-zinc-300 hover:border-white/20'
+                                    ? 'bg-[var(--kora-accent-soft)] border-[var(--kora-accent-ring)] text-white'
+                                    : 'bg-[var(--kora-surface)] border-[var(--kora-hairline)] text-zinc-300 hover:border-white/25'
                                 }`}
                               >
                                 <span>{r.emoji}</span>
@@ -845,7 +849,7 @@ export function MessageList({
                             }
                             aria-label="Başka tepki ekle"
                             title="Başka tepki ekle"
-                            className="px-2 py-0.5 rounded-lg text-xs flex items-center justify-center bg-[#111520] border border-white/10 text-zinc-400 hover:text-[#F9D89C] hover:border-[#F0AA43]/35 transition-colors cursor-pointer"
+                            className="px-2 py-0.5 rounded-lg text-xs flex items-center justify-center bg-[var(--kora-surface)] border border-[var(--kora-hairline)] text-zinc-400 hover:text-[var(--kora-accent)] hover:border-[var(--kora-accent-ring)] transition-colors cursor-pointer"
                           >
                             <SmilePlus className="w-3.5 h-3.5" />
                           </button>
@@ -863,7 +867,7 @@ export function MessageList({
       {/* Typing indicator */}
       {typingUsers.length > 0 && (
         <div className="px-2 pt-2 text-xs text-zinc-400">
-          {typingUsers.join(', ')} yazıyor...
+          {typingUsers.join(', ')} {t(language, 'typingSuffix')}
         </div>
       )}
 

@@ -1,5 +1,6 @@
 import { Ban, Download, File as FileIcon, MessageSquare, PhoneOff, Shield, X } from 'lucide-react';
-import type { Attachment, ChatMessage, DmThread, ServerRole, UserProfile } from '../types/chat';
+import { t } from '../i18n/translations';
+import type { AppLanguage, Attachment, ChatMessage, DmThread, ServerRole, UserProfile } from '../types/chat';
 import { useResolvedFileUrl } from '../utils/blobCache';
 import { formatFileSize, resolveMemberRoles } from '../utils/chatLogic';
 import { Avatar } from './Avatar';
@@ -65,6 +66,7 @@ interface MemberSidebarProps {
   onOpenAttachment?: (attachment: Attachment, authorName: string, createdAt: number) => void;
   isMobileDrawer?: boolean;
   onCloseMobile?: () => void;
+  language?: AppLanguage;
 }
 
 export function MemberSidebar({
@@ -87,14 +89,15 @@ export function MemberSidebar({
   onOpenAttachment,
   isMobileDrawer = false,
   onCloseMobile,
+  language = 'tr',
 }: MemberSidebarProps) {
   const resolvedBannerSrc = useResolvedFileUrl(
     activeMode === 'dm' && dmThread ? dmThread.peer.bannerUrl : null,
   );
 
   const containerClass = isMobileDrawer
-    ? 'fixed inset-y-0 right-0 z-40 w-64 bg-[#0D1017] border-l border-white/[0.07] p-4 space-y-5 overflow-y-auto shadow-2xl lg:hidden'
-    : 'hidden lg:block w-60 shrink-0 bg-[#0D1017] border-l border-white/[0.07] p-4 space-y-5 overflow-y-auto';
+    ? 'fixed inset-y-0 right-0 z-40 w-64 bg-[var(--kora-surface)] border-l border-[var(--kora-hairline)] p-4 space-y-5 overflow-y-auto shadow-2xl lg:hidden'
+    : 'hidden lg:block w-60 shrink-0 bg-[var(--kora-surface)] border-l border-[var(--kora-hairline)] p-4 space-y-5 overflow-y-auto';
 
   if (activeMode === 'dm' && dmThread) {
     const sharedFiles = messages
@@ -109,15 +112,15 @@ export function MemberSidebar({
       .reverse();
 
     return (
-      <aside aria-label="Sohbet Bilgileri" className={containerClass}>
+      <aside aria-label={t(language, 'chatInfoHeading')} className={containerClass}>
         {isMobileDrawer && (
-          <div className="flex items-center justify-between pb-2 border-b border-white/[0.08]">
-            <span className="text-xs font-semibold text-zinc-300">Sohbet Bilgileri</span>
+          <div className="flex items-center justify-between pb-2 border-b border-[var(--kora-hairline)]">
+            <span className="text-xs font-semibold text-zinc-300">{t(language, 'chatInfoHeading')}</span>
             {onCloseMobile && (
               <button
                 type="button"
                 onClick={onCloseMobile}
-                aria-label="Paneli kapat"
+                aria-label={t(language, 'closeBtn')}
                 className="p-1 rounded-lg text-zinc-400 hover:text-white"
               >
                 <X className="w-4 h-4" />
@@ -183,9 +186,9 @@ export function MemberSidebar({
         </button>
 
         <div>
-          <h4 className="text-xs font-medium text-zinc-400 mb-2.5">Paylaşılan Son Dosyalar</h4>
+          <h4 className="text-xs font-medium text-zinc-400 mb-2.5">{t(language, 'sharedFiles')}</h4>
           {sharedFiles.length === 0 ? (
-            <p className="text-xs text-zinc-500">Henüz dosya paylaşılmadı.</p>
+            <p className="text-xs text-zinc-500">{t(language, 'noSharedFiles')}</p>
           ) : (
             <div className="space-y-2">
               {sharedFiles.map(({ att, authorName, createdAt }) => (
@@ -208,17 +211,17 @@ export function MemberSidebar({
   const offlineMembers = members.filter((m) => !m.online);
 
   return (
-    <aside aria-label="Sunucu Üyeleri" className={containerClass}>
-      <div className="flex items-center justify-between pb-2.5 border-b border-white/[0.08]">
+    <aside aria-label={t(language, 'membersHeading')} className={containerClass}>
+      <div className="flex items-center justify-between pb-2.5 border-b border-[var(--kora-hairline)]">
         <div className="flex items-center gap-2">
-          <span className="text-xs font-bold text-white">Sunucu Üyeleri</span>
+          <span className="text-xs font-bold text-white">{t(language, 'membersHeading')}</span>
           <span className="text-[11px] font-mono-nums text-zinc-400">{members.length}</span>
         </div>
         {isMobileDrawer && onCloseMobile && (
           <button
             type="button"
             onClick={onCloseMobile}
-            aria-label="Paneli kapat"
+            aria-label={t(language, 'closeBtn')}
             className="p-1 rounded-lg text-zinc-400 hover:text-white"
           >
             <X className="w-4 h-4" />
@@ -230,16 +233,16 @@ export function MemberSidebar({
         <button
           type="button"
           onClick={onOpenRolesModal}
-          className="w-full px-3 py-1.5 rounded-xl bg-[#111520] hover:bg-[#171D2B] border border-white/10 text-xs font-semibold text-zinc-200 flex items-center justify-center gap-1.5 transition-all active:scale-[0.97]"
+          className="w-full px-3 py-1.5 rounded-xl bg-[var(--kora-elevated)] hover:bg-white/[0.08] border border-[var(--kora-hairline)] text-xs font-semibold text-zinc-200 flex items-center justify-center gap-1.5 transition-all active:scale-[0.97]"
         >
-          <Shield className="w-3.5 h-3.5 text-[#2EC486]" />
-          <span>Rolleri Yönet</span>
+          <Shield className="w-3.5 h-3.5 text-[var(--kora-secondary)]" />
+          <span>{t(language, 'manageRolesBtn')}</span>
         </button>
       )}
 
       <div>
         <div className="px-2 mb-2 text-xs font-medium text-zinc-400">
-          Çevrimiçi — <span className="font-mono-nums">{onlineMembers.length}</span>
+          {t(language, 'onlineMembers')} — <span className="font-mono-nums">{onlineMembers.length}</span>
         </div>
         <div className="space-y-1">
           {onlineMembers.map((member) => {
@@ -332,7 +335,7 @@ export function MemberSidebar({
       {offlineMembers.length > 0 && (
         <div>
           <div className="px-2 mb-2 text-xs font-medium text-zinc-500">
-            Çevrimdışı — <span className="font-mono-nums">{offlineMembers.length}</span>
+            {t(language, 'offlineMembers')} — <span className="font-mono-nums">{offlineMembers.length}</span>
           </div>
           <div className="space-y-1 opacity-75">
             {offlineMembers.map((member) => {

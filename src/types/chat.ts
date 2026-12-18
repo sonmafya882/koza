@@ -212,7 +212,16 @@ export interface VoiceSettings {
 
 export type SidebarLayoutMode = 'discord' | 'drawer';
 
+export type AppLanguage = 'tr' | 'en' | 'de' | 'es' | 'fr' | 'ja';
+
+export type KoraColorPalette = 'cobalt' | 'coral' | 'jade' | 'ruby' | 'amber';
+
 export interface AppPreferences {
+  language: AppLanguage;
+  colorPalette: KoraColorPalette;
+  reduceMotion: boolean;
+  highContrast: boolean;
+  showFloatingQuickActions: boolean;
   soundEffects: boolean;
   compactMode: boolean;
   enterToSend: boolean;

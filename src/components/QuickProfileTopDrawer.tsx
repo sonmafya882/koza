@@ -1,7 +1,8 @@
 import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
 import { LogOut, Palette, Settings, Sparkles, Trash2, Upload, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import type { PresenceStatus, UserProfile } from '../types/chat';
+import { getStatusLabel, t } from '../i18n/translations';
+import type { AppLanguage, PresenceStatus, UserProfile } from '../types/chat';
 import { useResolvedFileUrl } from '../utils/blobCache';
 import { STUDIO_ACCENT_COLORS, STUDIO_BANNER_COLORS } from '../utils/chatLogic';
 import { updateMyProfileInFirestore } from '../utils/firebaseData';
@@ -12,18 +13,19 @@ interface QuickProfileTopDrawerProps {
   open: boolean;
   user: UserProfile;
   joinedServerIds: string[];
+  language?: AppLanguage;
   onClose: () => void;
   onUserUpdated: (user: UserProfile) => void;
   onOpenFullSettings: () => void;
   onLogout: () => Promise<void> | void;
 }
 
-const PRESENCE_OPTIONS: Array<{ value: PresenceStatus; label: string; dot: string }> = [
-  { value: 'online', label: 'Çevrimiçi', dot: 'bg-[#2EC486]' },
-  { value: 'busy', label: 'Meşgul', dot: 'bg-amber-400' },
-  { value: 'dnd', label: 'Rahatsız Etmeyin', dot: 'bg-rose-500' },
-  { value: 'invisible', label: 'Görünmez', dot: 'bg-zinc-500' },
-];
+const PRESENCE_DOTS: Record<PresenceStatus, string> = {
+  online: 'bg-emerald-400',
+  busy: 'bg-amber-400',
+  dnd: 'bg-rose-500',
+  invisible: 'bg-zinc-500',
+};
 
 const QUICK_STATUS_EMOJIS = ['', '🎧', '🎮', '💻', '☕', '🔥', '✨'];
 
@@ -31,6 +33,7 @@ export function QuickProfileTopDrawer({
   open,
   user,
   joinedServerIds,
+  language = 'tr',
   onClose,
   onUserUpdated,
   onOpenFullSettings,
@@ -161,14 +164,14 @@ export function QuickProfileTopDrawer({
             animate={{ y: 0, opacity: 1 }}
             exit={{ y: '-100%', opacity: 0 }}
             transition={{ type: 'spring', stiffness: 360, damping: 32 }}
-            className="relative z-10 w-full max-w-3xl mx-auto rounded-b-3xl bg-[#15171C] border-x border-b border-white/12 shadow-[0_28px_70px_-10px_rgba(0,0,0,0.85)] max-h-[88vh] flex flex-col overflow-hidden"
+            className="relative z-10 w-full max-w-3xl mx-auto rounded-b-3xl bg-[var(--kora-surface)] border-x border-b border-[var(--kora-hairline)] shadow-[0_28px_70px_-10px_rgba(0,0,0,0.85)] max-h-[88vh] flex flex-col overflow-hidden"
           >
             {/* Top Header */}
-            <div className="px-5 py-3.5 bg-[#101216] border-b border-white/[0.08] flex items-center justify-between gap-3 shrink-0">
+            <div className="px-5 py-3.5 bg-[var(--kora-header)] border-b border-[var(--kora-hairline)] flex items-center justify-between gap-3 shrink-0">
               <div className="flex items-center gap-2 min-w-0">
-                <Sparkles className="w-4 h-4 text-[#E8A33D] shrink-0" />
+                <Sparkles className="w-4 h-4 text-[var(--kora-accent)] shrink-0" />
                 <h2 className="font-display text-sm sm:text-base font-bold text-white truncate">
-                  Hızlı Profil Ayarları
+                  {t(language, 'floatingQuickProfile')}
                 </h2>
                 <span className="hidden sm:inline text-xs text-zinc-400 truncate">
                   @{user.username}
@@ -184,16 +187,16 @@ export function QuickProfileTopDrawer({
                     onClose();
                     onOpenFullSettings();
                   }}
-                  className="px-3 py-1.5 rounded-xl bg-[#1E212B] hover:bg-[#282C38] border border-white/10 text-xs font-semibold text-zinc-100 flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer"
+                  className="px-3 py-1.5 rounded-xl bg-[var(--kora-elevated)] hover:bg-white/[0.1] border border-[var(--kora-hairline)] text-xs font-semibold text-zinc-100 flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer"
                 >
-                  <Settings className="w-3.5 h-3.5 text-[#E8A33D]" />
-                  <span>Ayarlarımı Aç</span>
+                  <Settings className="w-3.5 h-3.5 text-[var(--kora-accent)]" />
+                  <span>{t(language, 'floatingFullSettings')}</span>
                 </motion.button>
                 <motion.button
                   type="button"
                   whileTap={{ scale: 0.94 }}
                   onClick={onClose}
-                  aria-label="Kapat"
+                  aria-label={t(language, 'closeBtn')}
                   className="p-1.5 rounded-xl text-zinc-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
                 >
                   <X className="w-4 h-4" />
@@ -292,23 +295,23 @@ export function QuickProfileTopDrawer({
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
                   <span className="block text-xs font-medium text-zinc-300 mb-2">
-                    Durum Göstergesi
+                    {t(language, 'floatingStatusTitle')}
                   </span>
                   <div className="grid grid-cols-2 gap-1.5">
-                    {PRESENCE_OPTIONS.map((opt) => (
+                    {(['online', 'busy', 'dnd', 'invisible'] as PresenceStatus[]).map((statusVal) => (
                       <motion.button
-                        key={opt.value}
+                        key={statusVal}
                         type="button"
                         whileTap={{ scale: 0.96 }}
-                        onClick={() => setPresenceStatus(opt.value)}
+                        onClick={() => setPresenceStatus(statusVal)}
                         className={`px-2.5 py-2 rounded-xl border text-xs font-medium flex items-center gap-2 whitespace-nowrap transition-colors cursor-pointer ${
-                          presenceStatus === opt.value
-                            ? 'border-[#E8A33D] bg-[#E8A33D]/14 text-white'
-                            : 'border-white/10 bg-[#0C0D10] text-zinc-400 hover:text-zinc-200'
+                          presenceStatus === statusVal
+                            ? 'border-[var(--kora-accent)] bg-[var(--kora-accent-soft)] text-white'
+                            : 'border-white/10 bg-[var(--kora-canvas)] text-zinc-400 hover:text-zinc-200'
                         }`}
                       >
-                        <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${opt.dot}`} />
-                        <span className="truncate">{opt.label}</span>
+                        <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${PRESENCE_DOTS[statusVal]}`} />
+                        <span className="truncate">{getStatusLabel(language, statusVal)}</span>
                       </motion.button>
                     ))}
                   </div>
@@ -496,7 +499,7 @@ export function QuickProfileTopDrawer({
                     className="px-3.5 py-2 rounded-xl bg-rose-500/12 hover:bg-rose-500/20 border border-rose-500/30 text-xs font-semibold text-rose-200 flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer"
                   >
                     <LogOut className="w-3.5 h-3.5" />
-                    <span>Çıkış Yap</span>
+                    <span>{t(language, 'logoutBtn')}</span>
                   </motion.button>
                 </div>
 
@@ -507,16 +510,16 @@ export function QuickProfileTopDrawer({
                     onClick={onClose}
                     className="px-4 py-2 rounded-xl bg-white/[0.06] hover:bg-white/10 text-xs font-medium text-zinc-300 cursor-pointer"
                   >
-                    Kapat
+                    {t(language, 'closeBtn')}
                   </motion.button>
                   <motion.button
                     type="submit"
                     disabled={saving || uploadingAvatar}
                     whileHover={{ scale: 1.02 }}
                     whileTap={{ scale: 0.96 }}
-                    className="px-4 py-2 rounded-xl bg-[#E8A33D] hover:bg-[#F2B452] disabled:opacity-50 text-xs font-bold text-[#0C0D10] whitespace-nowrap cursor-pointer"
+                    className="px-4 py-2 rounded-xl bg-[var(--kora-accent)] hover:bg-[var(--kora-accent-hover)] disabled:opacity-50 text-xs font-bold text-[var(--kora-accent-fg)] whitespace-nowrap cursor-pointer"
                   >
-                    {saving ? 'Kaydediliyor...' : 'Kaydet'}
+                    {saving ? t(language, 'savingBtn') : t(language, 'saveProfileBtn')}
                   </motion.button>
                 </div>
               </div>
