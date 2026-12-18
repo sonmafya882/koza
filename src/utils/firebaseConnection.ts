@@ -14,9 +14,33 @@ export function getFirestoreTransportSettings(): FirestoreSettings {
 
 export function isFirestoreOfflineError(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
-  return error.message.toLowerCase().includes('the client is offline');
+  const code =
+    'code' in error && typeof (error as { code?: unknown }).code === 'string'
+      ? (error as { code: string }).code.toLowerCase()
+      : '';
+  const msg = error.message.toLowerCase();
+  if (
+    msg.includes('the client is offline') ||
+    msg.includes('client is offline') ||
+    msg.includes('could not reach cloud firestore backend')
+  ) {
+    return true;
+  }
+  if (code === 'unavailable' && !msg.includes('permission')) {
+    return true;
+  }
+  return false;
 }
 
 export function shouldDeferConnectionProbe(isNavigatorOnline?: boolean): boolean {
   return isNavigatorOnline === false;
+}
+
+export function shouldRetryOfflineFirestoreOp(
+  attempt: number,
+  maxRetries: number,
+  isNavigatorOnline?: boolean,
+): boolean {
+  if (isNavigatorOnline === false) return false;
+  return attempt < maxRetries;
 }

@@ -23,8 +23,10 @@ import {
   firestoreDb,
   handleFirestoreError,
   OperationType,
+  resilientGetDoc,
   syncVerifiedUserProfileDoc,
 } from '../firebase';
+import { isFirestoreOfflineError } from './firebaseConnection';
 import type {
   AccessInviteEntry,
   AllowedFriendEntry,
@@ -231,13 +233,13 @@ export async function ensureUserWorkspaceBootstrap(
 
     const srvRef = doc(firestoreDb, 'servers', DEFAULT_SERVER_ID);
     const [existingPrivateSnap, existingPublicSnap, preloadedSrvSnap] = await Promise.all([
-      getDoc(doc(firestoreDb, 'users', uid)).catch((err) =>
+      resilientGetDoc(doc(firestoreDb, 'users', uid)).catch((err) =>
         handleFirestoreError(err, OperationType.GET, `users/${uid}`),
       ),
-      getDoc(doc(firestoreDb, 'public_profiles', uid)).catch((err) =>
+      resilientGetDoc(doc(firestoreDb, 'public_profiles', uid)).catch((err) =>
         handleFirestoreError(err, OperationType.GET, `public_profiles/${uid}`),
       ),
-      getDoc(srvRef).catch(() => null),
+      resilientGetDoc(srvRef).catch(() => null),
     ]);
 
     const existingPrivate = existingPrivateSnap.exists() ? existingPrivateSnap.data() : null;
@@ -317,7 +319,7 @@ export async function ensureUserWorkspaceBootstrap(
 
     const syncUsernameTask = async (): Promise<void> => {
       try {
-        const uSnap = await getDoc(usernameRef);
+        const uSnap = await resilientGetDoc(usernameRef);
         if (!uSnap.exists()) {
           await setDoc(usernameRef, {
             uid,
@@ -377,7 +379,7 @@ async function ensureStarterCommunityMembership(
   const srvRef = doc(firestoreDb, 'servers', DEFAULT_SERVER_ID);
   const srvSnap =
     preloadedSrvSnap ??
-    (await getDoc(srvRef).catch((err) =>
+    (await resilientGetDoc(srvRef).catch((err) =>
       handleFirestoreError(err, OperationType.GET, `servers/${DEFAULT_SERVER_ID}`),
     ));
 
@@ -507,7 +509,7 @@ async function ensureStarterCommunityMembership(
     return;
   }
 
-  const memberSnap = await getDoc(memberRef).catch((err) =>
+  const memberSnap = await resilientGetDoc(memberRef).catch((err) =>
     handleFirestoreError(err, OperationType.GET, `servers/${DEFAULT_SERVER_ID}/members/${user.id}`),
   );
   if (!memberSnap.exists()) {
@@ -665,7 +667,10 @@ export function subscribeSelfPublicProfile(
       }
       onProfile(mapPublicProfileDoc(snap.data() as Record<string, unknown>, viewerUid));
     },
-    (error) => handleFirestoreError(error, OperationType.GET, path),
+    (error) => {
+      if (isFirestoreOfflineError(error)) return;
+      handleFirestoreError(error, OperationType.GET, path);
+    },
   );
 }
 
@@ -675,13 +680,13 @@ export async function lookupUserByUsernameInFirestore(
 ): Promise<UserProfile | null> {
   const cleanHandle = rawUsername.trim().replace(/^@/, '').toLowerCase();
   if (cleanHandle.length < 3) return null;
-  const uSnap = await getDoc(doc(firestoreDb, 'usernames', cleanHandle)).catch((err) =>
+  const uSnap = await resilientGetDoc(doc(firestoreDb, 'usernames', cleanHandle)).catch((err) =>
     handleFirestoreError(err, OperationType.GET, `usernames/${cleanHandle}`),
   );
   if (!uSnap.exists()) return null;
   const targetUid = String(uSnap.data()?.uid || '');
   if (!targetUid) return null;
-  const pSnap = await getDoc(doc(firestoreDb, 'public_profiles', targetUid)).catch((err) =>
+  const pSnap = await resilientGetDoc(doc(firestoreDb, 'public_profiles', targetUid)).catch((err) =>
     handleFirestoreError(err, OperationType.GET, `public_profiles/${targetUid}`),
   );
   if (!pSnap.exists()) return null;
@@ -2445,7 +2450,10 @@ export function subscribeDmThreads(
       );
       onThreads(threads);
     },
-    (error) => handleFirestoreError(error, OperationType.LIST, path),
+    (error) => {
+      if (isFirestoreOfflineError(error)) return;
+      handleFirestoreError(error, OperationType.LIST, path);
+    },
   );
 }
 
@@ -2562,7 +2570,10 @@ export function subscribeFriendships(
       list.sort((a, b) => b.createdAt - a.createdAt);
       onFriends(list);
     },
-    (error) => handleFirestoreError(error, OperationType.LIST, path),
+    (error) => {
+      if (isFirestoreOfflineError(error)) return;
+      handleFirestoreError(error, OperationType.LIST, path);
+    },
   );
 }
 
@@ -2576,7 +2587,7 @@ export async function sendFriendRequestInFirestore(
     if (!cleanHandle) {
       throw new Error('Arkadaş eklemek için kullanıcı adı girin.');
     }
-    const uSnap = await getDoc(doc(firestoreDb, 'usernames', cleanHandle)).catch((err) =>
+    const uSnap = await resilientGetDoc(doc(firestoreDb, 'usernames', cleanHandle)).catch((err) =>
       handleFirestoreError(err, OperationType.GET, `usernames/${cleanHandle}`),
     );
     if (!uSnap.exists()) {
@@ -2594,7 +2605,7 @@ export async function sendFriendRequestInFirestore(
 
   const relationId = buildDeterministicPairId('fr', myUid, targetUid);
   const ref = doc(firestoreDb, 'friendships', relationId);
-  const existingSnap = await getDoc(ref).catch((err) =>
+  const existingSnap = await resilientGetDoc(ref).catch((err) =>
     handleFirestoreError(err, OperationType.GET, `friendships/${relationId}`),
   );
 

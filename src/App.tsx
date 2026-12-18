@@ -22,7 +22,7 @@ import {
   X,
 } from 'lucide-react';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
-import { doc, getDoc } from 'firebase/firestore';
+import { doc, enableNetwork } from 'firebase/firestore';
 import { AuthScreen, type BlockedAccessInfo } from './components/AuthScreen';
 import { ChannelSidebar } from './components/ChannelSidebar';
 import { ChannelSettingsModal } from './components/ChannelSettingsModal';
@@ -48,7 +48,7 @@ import { ServerRail } from './components/ServerRail';
 import { ServerSettingsModal, type ServerSettingsTab } from './components/ServerSettingsModal';
 import { SettingsModal, type SettingsTabId } from './components/SettingsModal';
 import { VoiceStageView, type VoiceFloatingReaction } from './components/VoiceStageView';
-import { auth, firestoreDb } from './firebase';
+import { auth, firestoreDb, resilientGetDoc } from './firebase';
 import { t } from './i18n/translations';
 import { useVoiceChat } from './hooks/useVoiceChat';
 import type {
@@ -635,6 +635,8 @@ export default function App() {
     };
   }, []);
 
+  const pendingBootstrapUidRef = useRef<string | null>(null);
+
   // Listen to Firebase Auth state on startup (and parse ?invite=CODE)
   useEffect(() => {
     let cancelled = false;
@@ -647,6 +649,7 @@ export default function App() {
     const unsub = onAuthStateChanged(auth, async (fbUser) => {
       if (cancelled) return;
       if (!fbUser) {
+        pendingBootstrapUidRef.current = null;
         setBlockedAccess(null);
         setCurrentUser(null);
         setAuthChecked(true);
@@ -680,6 +683,7 @@ export default function App() {
         void ensureUserWorkspaceBootstrap(fbUser)
           .then((freshProfile) => {
             if (cancelled) return;
+            pendingBootstrapUidRef.current = null;
             setCurrentUser(freshProfile);
             try {
               window.localStorage.setItem(cacheKey, JSON.stringify(freshProfile));
@@ -688,6 +692,7 @@ export default function App() {
             }
           })
           .catch((err) => {
+            pendingBootstrapUidRef.current = fbUser.uid;
             console.warn('Arka plan profil eşitlemesi ertelendi:', err);
           });
         return;
@@ -696,6 +701,7 @@ export default function App() {
       try {
         const profile = await ensureUserWorkspaceBootstrap(fbUser);
         if (cancelled) return;
+        pendingBootstrapUidRef.current = null;
         setCurrentUser(profile);
         try {
           window.localStorage.setItem(cacheKey, JSON.stringify(profile));
@@ -706,6 +712,7 @@ export default function App() {
           setServerModalOpen(true);
         }
       } catch (err) {
+        pendingBootstrapUidRef.current = fbUser.uid;
         console.warn('Profil önyüklemesi arka plana alındı:', err);
         if (!cancelled) {
           const fallbackProfile = buildFallbackUserProfile({
@@ -737,6 +744,36 @@ export default function App() {
       unsub();
     };
   }, []);
+
+  // Re-sync deferred profile bootstrap automatically when browser returns online
+  useEffect(() => {
+    if (!browserOnline) return;
+    const fbUser = auth.currentUser;
+    if (!fbUser || pendingBootstrapUidRef.current !== fbUser.uid) return;
+    let cancelled = false;
+    void enableNetwork(firestoreDb)
+      .catch(() => {})
+      .then(() => ensureUserWorkspaceBootstrap(fbUser))
+      .then((freshProfile) => {
+        if (cancelled) return;
+        pendingBootstrapUidRef.current = null;
+        setCurrentUser(freshProfile);
+        try {
+          window.localStorage.setItem(
+            buildProfileCacheKey(fbUser.uid),
+            JSON.stringify(freshProfile),
+          );
+        } catch {
+          // Ignore quota errors
+        }
+      })
+      .catch(() => {
+        // Keep deferred until next online transition
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [browserOnline]);
 
   // Best-effort offline presence update on tab close
   useEffect(() => {
@@ -1566,7 +1603,7 @@ export default function App() {
     if (cached) return cached;
 
     try {
-      const snap = await getDoc(doc(firestoreDb, 'public_profiles', userId));
+      const snap = await resilientGetDoc(doc(firestoreDb, 'public_profiles', userId));
       if (snap.exists()) {
         return mapPublicProfileDoc(snap.data() as Record<string, unknown>, currentUser?.id);
       }

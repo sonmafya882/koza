@@ -12,12 +12,16 @@ import {
   doc,
   enableNetwork,
   getDoc,
+  getDocFromCache,
   getDocFromServer,
   getFirestore,
   initializeFirestore,
   serverTimestamp,
   setDoc,
   updateDoc,
+  type DocumentData,
+  type DocumentReference,
+  type DocumentSnapshot,
   type Firestore,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
@@ -25,6 +29,7 @@ import {
   getFirestoreTransportSettings,
   isFirestoreOfflineError,
   shouldDeferConnectionProbe,
+  shouldRetryOfflineFirestoreOp,
 } from './utils/firebaseConnection';
 
 export const firebaseApp = getApps().length ? getApp() : initializeApp(firebaseConfig);
@@ -107,6 +112,10 @@ export function handleFirestoreError(
   operationType: OperationType,
   path: string | null,
 ): never {
+  if (isFirestoreOfflineError(error)) {
+    throw error instanceof Error ? error : new Error(String(error));
+  }
+
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
@@ -128,6 +137,42 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
+export async function resilientGetDoc<T = DocumentData>(
+  ref: DocumentReference<T>,
+  maxRetries = 2,
+): Promise<DocumentSnapshot<T>> {
+  await auth.authStateReady().catch(() => {});
+
+  let attempt = 0;
+  while (true) {
+    try {
+      return await getDoc(ref);
+    } catch (error) {
+      if (!isFirestoreOfflineError(error)) {
+        throw error;
+      }
+
+      const navigatorOnline = typeof navigator !== 'undefined' ? navigator.onLine : undefined;
+      if (shouldRetryOfflineFirestoreOp(attempt, maxRetries, navigatorOnline)) {
+        await enableNetwork(firestoreDb).catch(() => {});
+        await new Promise((resolve) => setTimeout(resolve, attempt === 0 ? 450 : 1200));
+        attempt += 1;
+        continue;
+      }
+
+      try {
+        const cached = await getDocFromCache(ref);
+        if (cached.exists()) {
+          return cached;
+        }
+      } catch {
+        // No cached document available
+      }
+      throw error;
+    }
+  }
+}
+
 let onlineProbeListenerAttached = false;
 let connectionProbeInFlight: Promise<void> | null = null;
 
@@ -138,6 +183,7 @@ function scheduleOnlineProbe(): void {
     'online',
     () => {
       onlineProbeListenerAttached = false;
+      void enableNetwork(firestoreDb).catch(() => {});
       void testConnection();
     },
     { once: true },
@@ -186,13 +232,13 @@ async function runConnectionProbe(): Promise<void> {
         isFirestoreOfflineError(retryError) &&
         !(typeof navigator !== 'undefined' && shouldDeferConnectionProbe(navigator.onLine))
       ) {
-        console.error('Please check your Firebase configuration.');
+        console.warn('Firestore bağlantısı geçici olarak kurulamadı; çevrimiçi olunca yeniden denenecek.');
       }
     }
   }
 }
 
-function testConnection(): Promise<void> {
+export function testConnection(): Promise<void> {
   if (connectionProbeInFlight) {
     return connectionProbeInFlight;
   }
@@ -216,7 +262,7 @@ export async function syncVerifiedUserProfileDoc(params: {
 
   let exists = false;
   try {
-    const snap = await getDoc(userRef);
+    const snap = await resilientGetDoc(userRef);
     exists = snap.exists();
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, userPath);
