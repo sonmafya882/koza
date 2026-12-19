@@ -654,7 +654,7 @@ export function computePollOptionPercentages(options: PollOption[]): Array<PollO
 export const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
   inputDeviceId: 'default',
   outputDeviceId: 'default',
-  inputVolume: 100,
+  inputVolume: 125,
   outputVolume: 100,
   echoCancellation: true,
   noiseSuppression: true,
@@ -664,8 +664,9 @@ export const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
   inputMode: 'vad',
   pttKey: 'Space',
   selfMonitor: false,
-  selfMonitorVolume: 65,
+  selfMonitorVolume: 72,
   voiceClarity: true,
+  voiceTonePreset: 'radio',
 };
 
 export interface KoraColorPaletteDef {
@@ -889,6 +890,13 @@ export function sanitizeVoiceSettings(raw: unknown): VoiceSettings {
       typeof obj.voiceClarity === 'boolean'
         ? obj.voiceClarity
         : DEFAULT_VOICE_SETTINGS.voiceClarity,
+    voiceTonePreset:
+      obj.voiceTonePreset === 'natural' ||
+      obj.voiceTonePreset === 'radio' ||
+      obj.voiceTonePreset === 'crystal' ||
+      obj.voiceTonePreset === 'deep'
+        ? obj.voiceTonePreset
+        : DEFAULT_VOICE_SETTINGS.voiceTonePreset,
   };
 }
 

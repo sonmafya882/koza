@@ -5,10 +5,8 @@ import {
   Calendar,
   Check,
   Copy,
-  Download,
   Globe,
   KeyRound,
-  Keyboard,
   Lock,
   LogOut,
   Mic,
@@ -21,6 +19,7 @@ import {
   ShieldCheck,
   Sliders,
   Smartphone,
+  Sparkles,
   Trash2,
   Upload,
   User as UserIcon,
@@ -52,10 +51,13 @@ import {
   buildVoiceAudioConstraints,
   computeByteTimeDomainRms,
   createAdaptiveNoiseGateState,
+  createWarmSaturationCurve,
   getNoiseSuppressionProfile,
+  getVoiceTonePresetDef,
   isMobileVoiceDevice,
   NOISE_SUPPRESSION_LEVELS,
   stepAdaptiveNoiseGate,
+  VOICE_TONE_PRESETS,
 } from '../utils/voiceDsp';
 import {
   addAllowedFriendEmail,
@@ -67,7 +69,13 @@ import {
   subscribeAllowedFriends,
   updateMyProfileInFirestore,
 } from '../utils/firebaseData';
-import { downloadWindowsInstaller } from '../utils/installer';
+import {
+  getBrowserNotificationPermission,
+  playMessageChime,
+  requestBrowserNotificationPermission,
+  showDesktopNotification,
+  type BrowserNotificationPermission,
+} from '../utils/notificationSounds';
 import { uploadProfileImageDataUrl } from '../utils/uploader';
 import { Avatar } from './Avatar';
 
@@ -78,7 +86,6 @@ export type SettingsTabId =
   | 'language'
   | 'notifications'
   | 'privacy'
-  | 'shortcuts'
   | 'access'
   | 'account';
 
@@ -193,9 +200,10 @@ export function SettingsModal({
   voiceSettingsLiveRef.current = voiceSettings;
   const isMobileMic = useMemo(() => isMobileVoiceDevice(), []);
 
-  const [downloadingExe, setDownloadingExe] = useState(false);
-  const [downloadExeErr, setDownloadExeErr] = useState<string | null>(null);
-  const [copiedServerUrl, setCopiedServerUrl] = useState(false);
+  const [notifPermission, setNotifPermission] = useState<BrowserNotificationPermission>(() =>
+    getBrowserNotificationPermission(),
+  );
+  const [notifTestStatus, setNotifTestStatus] = useState<string | null>(null);
 
   const isAdmin = isAdminEmail(user.email, Boolean(user.emailVerified));
   const [allowedFriends, setAllowedFriends] = useState<AllowedFriendEntry[]>([]);
@@ -261,26 +269,50 @@ export function SettingsModal({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [open, onClose]);
 
-  const handleDownloadInstaller = async () => {
-    if (downloadingExe) return;
-    setDownloadingExe(true);
-    setDownloadExeErr(null);
-    try {
-      await downloadWindowsInstaller();
-    } catch (err) {
-      setDownloadExeErr(err instanceof Error ? err.message : 'Kurulum dosyası indirilemedi.');
-    } finally {
-      setDownloadingExe(false);
+  useEffect(() => {
+    if (open) {
+      setNotifPermission(getBrowserNotificationPermission());
+      setNotifTestStatus(null);
+    }
+  }, [open]);
+
+  const handleRequestNotifPermission = async () => {
+    const next = await requestBrowserNotificationPermission();
+    setNotifPermission(next);
+    if (next === 'granted') {
+      onUpdateAppPreferences({ desktopNotifications: true });
+      setNotifTestStatus('Tarayıcı bildirim izni verildi.');
+    } else if (next === 'denied') {
+      onUpdateAppPreferences({ desktopNotifications: false });
+      setNotifTestStatus('Bildirim izni tarayıcı ayarlarından engellendi.');
     }
   };
 
-  const handleCopyCurrentOrigin = async () => {
-    try {
-      await navigator.clipboard.writeText(window.location.origin);
-      setCopiedServerUrl(true);
-      window.setTimeout(() => setCopiedServerUrl(false), 2000);
-    } catch {
-      // ignore clipboard restriction
+  const handleTestNotification = () => {
+    if (appPreferences.soundEffects) {
+      playMessageChime();
+    }
+    const perm = getBrowserNotificationPermission();
+    setNotifPermission(perm);
+    if (appPreferences.desktopNotifications && perm === 'granted') {
+      const sent = showDesktopNotification(
+        'Kora Sohbet',
+        appPreferences.messagePreviewNotification
+          ? 'Test bildirimi başarıyla ulaştı!'
+          : 'Yeni bir bildirimin var.',
+        { tag: 'kora-test-notif' },
+      );
+      setNotifTestStatus(
+        sent ? 'Ses çalındı ve test bildirimi gönderildi.' : 'Bildirim sesi çalındı.',
+      );
+    } else if (appPreferences.soundEffects) {
+      setNotifTestStatus(
+        perm === 'granted'
+          ? 'Bildirim sesi çalındı. Masaüstü bildirimi kapalı olduğu için pencere gösterilmedi.'
+          : 'Bildirim sesi çalındı. Masaüstü penceresi için tarayıcı izni verebilirsin.',
+      );
+    } else {
+      setNotifTestStatus('Bildirim sesleri kapalı. Test için üstteki ses ayarını açabilirsin.');
     }
   };
 
@@ -516,13 +548,6 @@ export function SettingsModal({
             icon: Shield,
             tone: 'secondary',
           },
-          {
-            id: 'shortcuts',
-            label: t(lang, 'tabShortcuts'),
-            keywords: 'kısayol windows exe kurulum klavye',
-            icon: Keyboard,
-            tone: 'accent',
-          },
         ],
       },
       {
@@ -699,6 +724,7 @@ export function SettingsModal({
         voiceSettingsLiveRef.current.noiseSuppressionLevel,
         mobile,
       );
+      const initTone = getVoiceTonePresetDef(voiceSettingsLiveRef.current.voiceTonePreset);
       const source = ctx.createMediaStreamSource(stream);
       const highpass = ctx.createBiquadFilter();
       highpass.type = 'highpass';
@@ -707,15 +733,22 @@ export function SettingsModal({
       mudCut.type = 'peaking';
       mudCut.frequency.value = initProfile.mudCutHz;
       mudCut.Q.value = 1.0;
-      mudCut.gain.value = voiceSettings.voiceClarity ? initProfile.mudCutDb : 0;
+      mudCut.gain.value = voiceSettings.voiceClarity
+        ? initProfile.mudCutDb + initTone.mudCutDbOffset
+        : initTone.mudCutDbOffset;
       const lowpass = ctx.createBiquadFilter();
       lowpass.type = 'lowpass';
-      lowpass.frequency.value = initProfile.lowpassHz;
+      lowpass.frequency.value = Math.max(
+        initProfile.lowpassHz,
+        initTone.id === 'crystal' ? 11000 : initTone.id === 'radio' ? 9200 : initProfile.lowpassHz,
+      );
       const presence = ctx.createBiquadFilter();
       presence.type = 'peaking';
       presence.frequency.value = initProfile.presenceHz;
-      presence.Q.value = 1.1;
-      presence.gain.value = voiceSettings.voiceClarity ? initProfile.presenceDb : 0;
+      presence.Q.value = 1.05;
+      presence.gain.value = voiceSettings.voiceClarity
+        ? initProfile.presenceDb + initTone.presenceDbOffset
+        : initTone.presenceDbOffset;
 
       const detectorBandpass = ctx.createBiquadFilter();
       detectorBandpass.type = 'bandpass';
@@ -728,10 +761,33 @@ export function SettingsModal({
       gateGain.gain.value = initProfile.gateEnabled ? 0 : 1;
       const gateState = createAdaptiveNoiseGateState(mobile ? 0.008 : 0.005);
 
+      const lowShelf = ctx.createBiquadFilter();
+      lowShelf.type = 'lowshelf';
+      lowShelf.frequency.value = initTone.lowShelfHz;
+      lowShelf.gain.value = initTone.lowShelfDb;
+
+      const warmthShaper = ctx.createWaveShaper();
+      warmthShaper.curve = createWarmSaturationCurve(initTone.warmDrive);
+      warmthShaper.oversample = '2x';
+
+      const airShelf = ctx.createBiquadFilter();
+      airShelf.type = 'highshelf';
+      airShelf.frequency.value = initTone.airShelfHz;
+      airShelf.gain.value = initTone.airShelfDb;
+
       const compressor = ctx.createDynamicsCompressor();
-      compressor.threshold.value = initProfile.compressorThreshold;
-      compressor.knee.value = 18;
-      compressor.ratio.value = initProfile.compressorRatio;
+      compressor.threshold.value = Math.max(
+        -40,
+        Math.min(-6, initProfile.compressorThreshold + initTone.compressorThresholdOffset),
+      );
+      compressor.knee.value = initTone.compressorKnee;
+      compressor.ratio.value = initTone.compressorRatio;
+      compressor.attack.value = 0.004;
+      compressor.release.value = 0.12;
+
+      const toneTrim = ctx.createGain();
+      toneTrim.gain.value = initTone.outputTrim;
+
       const gain = ctx.createGain();
       gain.gain.value = voiceSettings.inputVolume / 100;
       const postAnalyser = ctx.createAnalyser();
@@ -745,8 +801,9 @@ export function SettingsModal({
       monitorGainRef.current = monitorGain;
 
       const limiter = ctx.createDynamicsCompressor();
-      limiter.threshold.value = -6;
-      limiter.ratio.value = 12;
+      limiter.threshold.value = -3;
+      limiter.knee.value = 6;
+      limiter.ratio.value = 10;
 
       source.connect(highpass);
       highpass.connect(mudCut);
@@ -755,8 +812,12 @@ export function SettingsModal({
       presence.connect(detectorBandpass);
       detectorBandpass.connect(detectorAnalyser);
       presence.connect(gateGain);
-      gateGain.connect(compressor);
-      compressor.connect(gain);
+      gateGain.connect(lowShelf);
+      lowShelf.connect(warmthShaper);
+      warmthShaper.connect(airShelf);
+      airShelf.connect(compressor);
+      compressor.connect(toneTrim);
+      toneTrim.connect(gain);
       gain.connect(postAnalyser);
       gain.connect(monitorGain);
       monitorGain.connect(limiter);
@@ -765,14 +826,34 @@ export function SettingsModal({
       const detectData = new Uint8Array(detectorAnalyser.fftSize);
       const postData = new Uint8Array(postAnalyser.fftSize);
       let meterTick = 0;
+      let lastToneId = initTone.id;
       setTestingMic(true);
       testTimerRef.current = window.setInterval(() => {
         const cur = voiceSettingsLiveRef.current;
         const prof = getNoiseSuppressionProfile(cur.noiseSuppressionLevel, mobile);
+        const curTone = getVoiceTonePresetDef(cur.voiceTonePreset);
         highpass.frequency.value = cur.voiceClarity ? prof.highpassHz : Math.min(80, prof.highpassHz);
-        mudCut.gain.value = cur.voiceClarity ? prof.mudCutDb : 0;
-        lowpass.frequency.value = prof.lowpassHz;
-        presence.gain.value = cur.voiceClarity ? prof.presenceDb : 0;
+        mudCut.gain.value = cur.voiceClarity ? prof.mudCutDb + curTone.mudCutDbOffset : curTone.mudCutDbOffset;
+        lowpass.frequency.value = Math.max(
+          prof.lowpassHz,
+          curTone.id === 'crystal' ? 11000 : curTone.id === 'radio' ? 9200 : prof.lowpassHz,
+        );
+        presence.gain.value = cur.voiceClarity ? prof.presenceDb + curTone.presenceDbOffset : curTone.presenceDbOffset;
+        lowShelf.frequency.value = curTone.lowShelfHz;
+        lowShelf.gain.value = curTone.lowShelfDb;
+        airShelf.frequency.value = curTone.airShelfHz;
+        airShelf.gain.value = curTone.airShelfDb;
+        if (lastToneId !== curTone.id) {
+          lastToneId = curTone.id;
+          warmthShaper.curve = createWarmSaturationCurve(curTone.warmDrive);
+        }
+        compressor.threshold.value = Math.max(
+          -40,
+          Math.min(-6, prof.compressorThreshold + curTone.compressorThresholdOffset),
+        );
+        compressor.knee.value = curTone.compressorKnee;
+        compressor.ratio.value = curTone.compressorRatio;
+        toneTrim.gain.value = curTone.outputTrim;
         gain.gain.value = cur.inputVolume / 100;
 
         detectorAnalyser.getByteTimeDomainData(detectData);
@@ -1035,11 +1116,9 @@ export function SettingsModal({
                       ? t(lang, 'headerNotifications')
                       : tab === 'privacy'
                         ? t(lang, 'headerPrivacy')
-                        : tab === 'shortcuts'
-                          ? t(lang, 'headerShortcuts')
-                          : tab === 'access'
-                            ? t(lang, 'headerAccess')
-                            : t(lang, 'headerAccount')}
+                        : tab === 'access'
+                          ? t(lang, 'headerAccess')
+                          : t(lang, 'headerAccount')}
           </h3>
           <div className="flex items-center gap-2 shrink-0">
             <kbd className="hidden sm:inline-block px-1.5 py-0.5 rounded-md bg-[var(--kora-canvas)] border border-[var(--kora-hairline)] text-[10px] font-mono-nums text-zinc-400">
@@ -1485,7 +1564,7 @@ export function SettingsModal({
                       type="button"
                       onClick={() => void handleGrantAndScanDevices()}
                       disabled={scanningDevices}
-                      className="px-3 py-1.5 rounded-xl bg-[var(--kora-secondary)] hover:opacity-90 disabled:opacity-50 text-[#04141c] text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                      className="px-3 py-1.5 rounded-xl bg-[var(--kora-secondary)] hover:opacity-90 disabled:opacity-50 text-[var(--kora-secondary-fg)] text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
                     >
                       <RefreshCw className={`w-3.5 h-3.5 ${scanningDevices ? 'animate-spin' : ''}`} />
                       <span>İzin Ver ve Cihazları Tara</span>
@@ -1558,7 +1637,7 @@ export function SettingsModal({
                         onClick={() => void onUpdateVoiceSettings({ inputMode: 'vad' })}
                         className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
                           voiceSettings.inputMode === 'vad'
-                            ? 'bg-[var(--kora-secondary)] text-[#04141c]'
+                            ? 'bg-[var(--kora-secondary)] text-[var(--kora-secondary-fg)]'
                             : 'bg-[var(--kora-elevated)] text-zinc-400 hover:text-white'
                         }`}
                       >
@@ -1623,7 +1702,7 @@ export function SettingsModal({
                         className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
                           testingMic
                             ? 'bg-rose-500/20 text-rose-200 hover:bg-rose-500/30'
-                            : 'bg-[var(--kora-secondary)] text-[#04141c] hover:opacity-90'
+                            : 'bg-[var(--kora-secondary)] text-[var(--kora-secondary-fg)] hover:opacity-90'
                         }`}
                       >
                         {testingMic ? 'Testi Durdur' : 'Mikrofonu Test Et'}
@@ -1702,11 +1781,46 @@ export function SettingsModal({
                           }
                           className={`px-2.5 py-2 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
                             active
-                              ? 'bg-[var(--kora-secondary)] border-[var(--kora-secondary)] text-[#04141c]'
+                              ? 'bg-[var(--kora-secondary)] border-[var(--kora-secondary)] text-[var(--kora-secondary-fg)]'
                               : 'bg-[var(--kora-elevated)] border-[var(--kora-hairline)] text-zinc-300 hover:border-white/25 hover:text-white'
                           }`}
                         >
                           {prof.shortLabel}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Studio Voice Tone Beautifier Presets */}
+                <div className="p-4 rounded-2xl bg-[var(--kora-canvas)] border border-[var(--kora-accent)]/35 space-y-3">
+                  <div>
+                    <div className="text-xs font-semibold text-white flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5 text-[var(--kora-accent)]" />
+                      <span>Stüdyo Ses Güzelleştirici</span>
+                    </div>
+                    <div className="text-[11px] text-zinc-400 mt-0.5">
+                      {getVoiceTonePresetDef(voiceSettings.voiceTonePreset).description}
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {VOICE_TONE_PRESETS.map((preset) => {
+                      const active = voiceSettings.voiceTonePreset === preset.id;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          data-testid={`voice-tone-${preset.id}`}
+                          onClick={() =>
+                            void onUpdateVoiceSettings({ voiceTonePreset: preset.id })
+                          }
+                          className={`px-2.5 py-2.5 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-[var(--kora-accent)] border-[var(--kora-accent)] text-[var(--kora-accent-fg)]'
+                              : 'bg-[var(--kora-elevated)] border-[var(--kora-hairline)] text-zinc-300 hover:border-white/25 hover:text-white'
+                          }`}
+                        >
+                          {preset.shortLabel}
                         </button>
                       );
                     })}
@@ -2228,64 +2342,130 @@ export function SettingsModal({
             )}
 
             {tab === 'notifications' && (
-              <div className="space-y-2.5">
-                {[
-                  {
-                    key: 'desktopNotifications' as const,
-                    title: 'Masaüstü Tarayıcı Bildirimleri',
-                    desc: 'Sekme arka plandayken yeni mesaj ve aramalarda tarayıcı bildirimi gösterir.',
-                  },
-                  {
-                    key: 'messagePreviewNotification' as const,
-                    title: 'Bildirimde Mesaj İçeriğini Göster',
-                    desc: 'Kapalı olduğunda bildirimlerde yalnızca gönderen adı görünür, mesaj metni gizlenir.',
-                  },
-                  {
-                    key: 'dmNotifications' as const,
-                    title: 'Direkt Mesaj Bildirimleri',
-                    desc: 'Yeni direkt mesaj geldiğinde bildirim sesi ve görsel vurgu sağlar.',
-                  },
-                  {
-                    key: 'mentionSound' as const,
-                    title: 'Bahsetme (@) Ses Uyarısı',
-                    desc: 'Adınızdan bahsedildiğinde özel ses tonu çalar.',
-                  },
-                  {
-                    key: 'voiceJoinSound' as const,
-                    title: 'Ses Odası Giriş / Çıkış Sesi',
-                    desc: 'Ses odasına bağlandığınızda veya ayrıldığınızda kısa bir onay sesi çalar.',
-                  },
-                  {
-                    key: 'autoOpenVoiceStage' as const,
-                    title: 'Ses Kanalına Girince Ses Odası Ekranını Aç',
-                    desc: 'Bir ses kanalına katıldığınızda katılımcı sahnesi ve kontroller otomatik açılır.',
-                  },
-                ].map((item) => (
-                  <div
-                    key={item.key}
-                    className="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)]"
-                  >
-                    <div>
-                      <div className="text-xs font-semibold text-white">{item.title}</div>
-                      <div className="text-[11px] text-zinc-400 mt-0.5">{item.desc}</div>
+              <div className="space-y-3">
+                {/* Browser permission status & quick test */}
+                <div className="p-4 rounded-2xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)] flex flex-wrap items-center justify-between gap-3">
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex items-center gap-2">
+                      <Bell className="w-4 h-4 text-[var(--kora-accent)] shrink-0" />
+                      <span className="text-xs font-bold text-white">Tarayıcı Bildirim Durumu</span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                          notifPermission === 'granted'
+                            ? 'bg-[var(--kora-secondary-soft)] text-[var(--kora-secondary)]'
+                            : notifPermission === 'denied'
+                              ? 'bg-rose-500/20 text-rose-300'
+                              : 'bg-white/[0.08] text-zinc-300'
+                        }`}
+                      >
+                        {notifPermission === 'granted'
+                          ? 'İzin Verildi'
+                          : notifPermission === 'denied'
+                            ? 'İzin Reddedildi'
+                            : notifPermission === 'default'
+                              ? 'İzin Bekliyor'
+                              : 'Desteklenmiyor'}
+                      </span>
                     </div>
-                    <KoraSwitch
-                      checked={appPreferences[item.key]}
-                      onChange={(checked) => {
-                        if (
-                          item.key === 'desktopNotifications' &&
-                          checked &&
-                          typeof Notification !== 'undefined' &&
-                          Notification.permission === 'default'
-                        ) {
-                          void Notification.requestPermission().catch(() => {});
-                        }
-                        onUpdateAppPreferences({ [item.key]: checked });
-                      }}
-                      ariaLabel={item.title}
-                    />
+                    <p className="text-[11px] text-zinc-400">
+                      {notifPermission === 'denied'
+                        ? 'Tarayıcının adres çubuğundaki kilit simgesinden bildirim iznini açabilirsin.'
+                        : 'Sekme arka plandayken yeni mesaj geldiğinde masaüstü bildirimi ve ses alırsın.'}
+                    </p>
                   </div>
-                ))}
+                  <div className="flex items-center gap-2 shrink-0">
+                    {notifPermission === 'default' && (
+                      <button
+                        type="button"
+                        onClick={() => void handleRequestNotifPermission()}
+                        className="px-3 py-1.5 rounded-xl bg-[var(--kora-accent)] hover:bg-[var(--kora-accent-hover)] text-[var(--kora-accent-fg)] text-xs font-bold cursor-pointer whitespace-nowrap"
+                      >
+                        İzin İste
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleTestNotification}
+                      className="px-3 py-1.5 rounded-xl bg-[var(--kora-elevated)] hover:bg-[var(--kora-accent-soft)] border border-[var(--kora-hairline)] hover:border-[var(--kora-accent-ring)] text-xs font-semibold text-zinc-100 cursor-pointer whitespace-nowrap"
+                    >
+                      Test Bildirimi Gönder
+                    </button>
+                  </div>
+                </div>
+
+                {notifTestStatus && (
+                  <p className="text-[11px] text-[var(--kora-accent)] px-1">{notifTestStatus}</p>
+                )}
+
+                <div className="space-y-2.5">
+                  {[
+                    {
+                      key: 'desktopNotifications' as const,
+                      title: 'Masaüstü Tarayıcı Bildirimleri',
+                      desc: 'Sekme arka plandayken veya başka bir sohbetteyken tarayıcı bildirimi gösterir.',
+                    },
+                    {
+                      key: 'messagePreviewNotification' as const,
+                      title: 'Bildirimde Mesaj İçeriğini Göster',
+                      desc: 'Kapalı olduğunda bildirimlerde yalnızca gönderen adı görünür, mesaj metni gizlenir.',
+                    },
+                    {
+                      key: 'dmNotifications' as const,
+                      title: 'Direkt Mesaj ve Grup Bildirimleri',
+                      desc: 'Yeni birebir veya grup mesajı geldiğinde bildirim sesi ve uyarısı verir.',
+                    },
+                    {
+                      key: 'soundEffects' as const,
+                      title: 'Mesaj Bildirim Sesi',
+                      desc: 'Yeni mesaj geldiğinde yumuşak bir bildirim sesi çalar.',
+                    },
+                    {
+                      key: 'voiceJoinSound' as const,
+                      title: 'Sesli Arama Giriş / Çıkış Sesi',
+                      desc: 'Sesli görüşmeye bağlandığında veya ayrıldığında kısa bir onay sesi çalar.',
+                    },
+                    {
+                      key: 'autoOpenVoiceStage' as const,
+                      title: 'Aramaya Girince Ses Ekranını Aç',
+                      desc: 'Sesli görüşmeye katıldığında katılımcı sahnesi ve ses kontrolleri otomatik açılır.',
+                    },
+                  ].map((item) => (
+                    <div
+                      key={item.key}
+                      className="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)]"
+                    >
+                      <div>
+                        <div className="text-xs font-semibold text-white">{item.title}</div>
+                        <div className="text-[11px] text-zinc-400 mt-0.5">{item.desc}</div>
+                      </div>
+                      <KoraSwitch
+                        checked={appPreferences[item.key]}
+                        onChange={(checked) => {
+                          if (item.key === 'desktopNotifications' && checked) {
+                            void (async () => {
+                              const currentPerm = getBrowserNotificationPermission();
+                              if (currentPerm === 'default') {
+                                const next = await requestBrowserNotificationPermission();
+                                setNotifPermission(next);
+                                onUpdateAppPreferences({
+                                  desktopNotifications: next === 'granted',
+                                });
+                                return;
+                              }
+                              setNotifPermission(currentPerm);
+                              onUpdateAppPreferences({
+                                desktopNotifications: currentPerm === 'granted',
+                              });
+                            })();
+                            return;
+                          }
+                          onUpdateAppPreferences({ [item.key]: checked });
+                        }}
+                        ariaLabel={item.title}
+                      />
+                    </div>
+                  ))}
+                </div>
               </div>
             )}
 
@@ -2329,95 +2509,6 @@ export function SettingsModal({
                     />
                   </div>
                 ))}
-              </div>
-            )}
-
-            {tab === 'shortcuts' && (
-              <div className="space-y-4">
-                <div className="p-4 rounded-2xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)] space-y-2.5">
-                  <h4 className="text-xs font-semibold text-white">Klavye Kısayolları</h4>
-                  {[
-                    { keys: 'Ctrl / Cmd + B', desc: 'Sol sunucu ve kanal panelini aç / kapat' },
-                    { keys: 'Enter', desc: 'Mesaj gönder (Enter ile Gönder açıkken)' },
-                    { keys: 'Shift + Enter', desc: 'Mesaj içinde yeni satıra geç' },
-                    { keys: 'Bas-Konuş Tuşu', desc: 'Basılı tutulduğunda mikrofon sesini iletir' },
-                    { keys: 'Esc', desc: 'Açık pencereyi veya yanıt modunu kapat' },
-                  ].map((s) => (
-                    <div
-                      key={s.keys}
-                      className="flex items-center justify-between gap-3 py-1.5 border-b border-white/[0.05] last:border-b-0 text-xs"
-                    >
-                      <span className="text-zinc-300">{s.desc}</span>
-                      <kbd className="px-2 py-1 rounded-lg bg-[var(--kora-elevated)] border border-[var(--kora-hairline)] font-mono-nums text-[11px] text-[var(--kora-accent)] shrink-0">
-                        {s.keys}
-                      </kbd>
-                    </div>
-                  ))}
-                </div>
-
-                <div className="p-4 rounded-2xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)] space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="min-w-0 flex-1">
-                      <div className="text-xs font-semibold text-white">Windows Kurulum Sihirbazı (.exe)</div>
-                      <p className="text-[11px] text-zinc-400 mt-0.5">
-                        C:\ veya D:\ kurulum dizini seçimi, Masaüstü kısayolu ve Windows Başlat Menüsü kısayolu seçenekli kurulum dosyası.
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => void handleDownloadInstaller()}
-                      disabled={downloadingExe}
-                      className="px-3.5 py-2 rounded-xl bg-[var(--kora-accent)] hover:bg-[var(--kora-accent-hover)] disabled:opacity-60 text-[var(--kora-accent-fg)] text-xs font-bold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                    >
-                      <Download className="w-3.5 h-3.5" />
-                      <span>{downloadingExe ? 'İndiriliyor...' : 'Kurulum .exe İndir (244 KB)'}</span>
-                    </button>
-                  </div>
-
-                  {downloadExeErr && (
-                    <div className="p-2.5 rounded-xl bg-rose-500/12 border border-rose-500/30 text-xs text-rose-200">
-                      {downloadExeErr}
-                    </div>
-                  )}
-
-                  {typeof window !== 'undefined' && (
-                    <div className="pt-2.5 border-t border-white/[0.07] space-y-1.5">
-                      <div className="text-[11px] font-medium text-zinc-300">
-                        Kurulum Sihirbazına Girilecek Sunucu Adresi
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <code className="flex-1 min-w-0 truncate px-2.5 py-1.5 rounded-lg bg-[var(--kora-rail)] border border-[var(--kora-hairline)] text-[11px] text-zinc-300">
-                          {window.location.origin}
-                        </code>
-                        <button
-                          type="button"
-                          onClick={() => void handleCopyCurrentOrigin()}
-                          className="px-2.5 py-1.5 rounded-lg bg-[var(--kora-elevated)] hover:bg-white/[0.1] border border-[var(--kora-hairline)] text-[11px] font-medium text-zinc-200 inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
-                        >
-                          {copiedServerUrl ? (
-                            <Check className="w-3 h-3 text-[var(--kora-secondary)]" />
-                          ) : (
-                            <Copy className="w-3 h-3" />
-                          )}
-                          <span>{copiedServerUrl ? 'Kopyalandı' : 'Kopyala'}</span>
-                        </button>
-                      </div>
-                      {(window.location.hostname.startsWith('ais-dev-') ||
-                        window.location.hostname.startsWith('ais-pre-')) && (
-                        <p className="text-[11px] text-amber-300/90 leading-relaxed">
-                          Not: Bu adres geliştirici önizleme bağlantısıdır. Arkadaşınızın kendi bilgisayarından girebilmesi için uygulamayı <strong>Publish (Yayınla)</strong> yapıp çıkan genel adresi sihirbaza girin.
-                        </p>
-                      )}
-                    </div>
-                  )}
-                </div>
-
-                <div className="p-4 rounded-2xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)] space-y-1.5">
-                  <div className="text-xs font-semibold text-white">Kora Stüdyo Sürümü</div>
-                  <p className="text-xs text-zinc-400 leading-relaxed">
-                    25 MB’a kadar doğrudan dosya/video aktarımı, canlı ses odaları, anketler, forumlar ve GIF kütüphanesiyle topluluk çalışma alanı.
-                  </p>
-                </div>
               </div>
             )}
 
@@ -2552,7 +2643,7 @@ export function SettingsModal({
                     <button
                       type="submit"
                       disabled={accessBusy}
-                      className="px-4 py-2 rounded-xl bg-[var(--kora-secondary)] hover:opacity-90 disabled:opacity-60 text-[#04141c] text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap transition-opacity shrink-0 cursor-pointer"
+                      className="px-4 py-2 rounded-xl bg-[var(--kora-secondary)] hover:opacity-90 disabled:opacity-60 text-[var(--kora-secondary-fg)] text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap transition-opacity shrink-0 cursor-pointer"
                     >
                       <Plus className="w-3.5 h-3.5" />
                       <span>Davet Kodu Üret</span>
@@ -2731,7 +2822,7 @@ export function SettingsModal({
                   type="button"
                   disabled={saving || uploadingAvatar || uploadingBanner}
                   onClick={() => void submitProfileSave()}
-                  className="px-4 py-1.5 rounded-xl bg-[var(--kora-secondary)] hover:opacity-90 disabled:opacity-50 text-[#04141c] text-xs font-bold whitespace-nowrap cursor-pointer"
+                  className="px-4 py-1.5 rounded-xl bg-[var(--kora-secondary)] hover:opacity-90 disabled:opacity-50 text-[var(--kora-secondary-fg)] text-xs font-bold whitespace-nowrap cursor-pointer"
                 >
                   {saving ? t(lang, 'savingBtn') : t(lang, 'saveChangesBtn')}
                 </button>

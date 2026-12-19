@@ -20,6 +20,7 @@
     --kora-accent-ring: rgba(34, 211, 238, 0.42);
     --kora-accent-glow: rgba(34, 211, 238, 0.24);
     --kora-secondary: #34d399;
+    --kora-secondary-fg: #031911;
     --kora-secondary-soft: rgba(52, 211, 153, 0.16);
     /* Backward-compatible variable aliases */
     --kora-amber: var(--kora-accent);
@@ -40,6 +41,7 @@
     --kora-accent-ring: rgba(255, 107, 74, 0.45);
     --kora-accent-glow: rgba(255, 107, 74, 0.26);
     --kora-secondary: #fbbf24;
+    --kora-secondary-fg: #1c1002;
     --kora-secondary-soft: rgba(251, 191, 36, 0.16);
   }
 
@@ -57,6 +59,7 @@
     --kora-accent-ring: rgba(16, 185, 129, 0.45);
     --kora-accent-glow: rgba(16, 185, 129, 0.26);
     --kora-secondary: #a3e635;
+    --kora-secondary-fg: #101f02;
     --kora-secondary-soft: rgba(163, 230, 53, 0.16);
   }
 
@@ -74,6 +77,7 @@
     --kora-accent-ring: rgba(244, 63, 94, 0.46);
     --kora-accent-glow: rgba(244, 63, 94, 0.26);
     --kora-secondary: #fbbf24;
+    --kora-secondary-fg: #1c1002;
     --kora-secondary-soft: rgba(251, 191, 36, 0.16);
   }
 
@@ -91,6 +95,7 @@
     --kora-accent-ring: rgba(240, 170, 67, 0.42);
     --kora-accent-glow: rgba(240, 170, 67, 0.24);
     --kora-secondary: #2ec486;
+    --kora-secondary-fg: #031911;
     --kora-secondary-soft: rgba(46, 196, 134, 0.16);
   }
 

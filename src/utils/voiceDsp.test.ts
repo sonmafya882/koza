@@ -4,10 +4,15 @@ import { DEFAULT_VOICE_SETTINGS, sanitizeVoiceSettings } from './chatLogic';
 import {
   buildVoiceAudioConstraints,
   createAdaptiveNoiseGateState,
+  createWarmSaturationCurve,
   getNoiseSuppressionProfile,
+  getVoiceTonePresetDef,
   nextNoiseSuppressionLevel,
+  nextVoiceTonePreset,
   normalizeNoiseSuppressionLevel,
+  normalizeVoiceTonePreset,
   stepAdaptiveNoiseGate,
+  VOICE_TONE_PRESETS,
 } from './voiceDsp';
 
 test('default voice settings use strong noise suppression and disable autoGainControl', () => {
@@ -129,3 +134,40 @@ test('mobile audio constraints omit forced 48kHz sampleRate to avoid headset cra
   assert.equal(mobile.noiseSuppression, true);
   assert.equal(mobile.autoGainControl, false);
 });
+
+test('studio voice tone presets sanitize, cycle, and default to radio', () => {
+  assert.equal(DEFAULT_VOICE_SETTINGS.voiceTonePreset, 'radio');
+  assert.equal(VOICE_TONE_PRESETS.length, 4);
+  assert.equal(normalizeVoiceTonePreset('crystal'), 'crystal');
+  assert.equal(normalizeVoiceTonePreset('deep'), 'deep');
+  assert.equal(normalizeVoiceTonePreset('natural'), 'natural');
+  assert.equal(normalizeVoiceTonePreset('unknown'), 'radio');
+
+  assert.equal(nextVoiceTonePreset('radio'), 'crystal');
+  assert.equal(nextVoiceTonePreset('crystal'), 'deep');
+  assert.equal(nextVoiceTonePreset('deep'), 'natural');
+  assert.equal(nextVoiceTonePreset('natural'), 'radio');
+
+  assert.equal(sanitizeVoiceSettings({ voiceTonePreset: 'crystal' }).voiceTonePreset, 'crystal');
+  assert.equal(sanitizeVoiceSettings({ voiceTonePreset: 'invalid' }).voiceTonePreset, 'radio');
+
+  const radio = getVoiceTonePresetDef('radio');
+  const deep = getVoiceTonePresetDef('deep');
+  assert.ok(deep.lowShelfDb > radio.lowShelfDb);
+});
+
+test('warm saturation curve is strictly linear at drive=0 and softly compressed above 0', () => {
+  const bypass = createWarmSaturationCurve(0, 65);
+  assert.equal(bypass.length, 65);
+  assert.ok(Math.abs(bypass[0] + 1) < 1e-6);
+  assert.ok(Math.abs(bypass[32]) < 1e-6);
+  assert.ok(Math.abs(bypass[64] - 1) < 1e-6);
+
+  const warm = createWarmSaturationCurve(0.18, 65);
+  assert.ok(Math.abs(warm[0] + 1) < 1e-6);
+  assert.ok(Math.abs(warm[32]) < 1e-6);
+  assert.ok(Math.abs(warm[64] - 1) < 1e-6);
+  // Mid-level positive sample should be gently lifted by tanh soft-clipping
+  assert.ok(warm[48] > bypass[48]);
+});
+

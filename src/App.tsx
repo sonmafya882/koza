@@ -5,167 +5,87 @@ import {
   useRef,
   useState,
   type DragEvent,
-  type PointerEvent as ReactPointerEvent,
 } from 'react';
-import {
-  AudioLines,
-  HeadphoneOff,
-  Headphones,
-  Mic,
-  MicOff,
-  MonitorOff,
-  MonitorUp,
-  PhoneOff,
-  Settings,
-  UploadCloud,
-  Volume2,
-  X,
-} from 'lucide-react';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
-import { doc, enableNetwork } from 'firebase/firestore';
+import { Phone, UploadCloud, Users, Volume2, X } from 'lucide-react';
 import { AuthScreen, type BlockedAccessInfo } from './components/AuthScreen';
-import { ChannelSidebar } from './components/ChannelSidebar';
-import { ChannelSettingsModal } from './components/ChannelSettingsModal';
 import { ChatHeader } from './components/ChatHeader';
-import { FeaturedServersView } from './components/FeaturedServersView';
+import { CreateGroupModal } from './components/CreateGroupModal';
+import { DmHubSidebar } from './components/DmHubSidebar';
 import { FriendsModal } from './components/FriendsModal';
 import { FriendsView } from './components/FriendsView';
-import { ForumChannelView } from './components/ForumChannelView';
 import { GoLiveModal } from './components/GoLiveModal';
-import { InviteModal } from './components/InviteModal';
+import { GroupMembersModal } from './components/GroupMembersModal';
 import { KoraBrandMark } from './components/KoraBrandMark';
-import { LeftEdgePullHandle } from './components/LeftEdgePullHandle';
 import { MediaLightbox } from './components/MediaLightbox';
-import { MemberSidebar } from './components/MemberSidebar';
 import { MessageComposer } from './components/MessageComposer';
 import { MessageList } from './components/MessageList';
-import { ChannelModal, ServerModal } from './components/Modals';
 import { OfflineIndicator } from './components/PWAInstallButton';
-import { PollChannelView } from './components/PollChannelView';
-import { BanMemberModal } from './components/BanMemberModal';
 import { ProfileCardModal } from './components/ProfileCardModal';
-import { QuickProfileTopDrawer } from './components/QuickProfileTopDrawer';
-import { QuickSwitcherModal } from './components/QuickSwitcherModal';
-import { ServerRail } from './components/ServerRail';
-import { ServerSettingsModal, type ServerSettingsTab } from './components/ServerSettingsModal';
 import { SettingsModal, type SettingsTabId } from './components/SettingsModal';
 import { VoiceStageView } from './components/VoiceStageView';
-import { nextNoiseSuppressionLevel } from './utils/voiceDsp';
-import { auth, firestoreDb, resilientGetDoc } from './firebase';
-import { t } from './i18n/translations';
+import { auth } from './firebase';
 import { useVoiceChat } from './hooks/useVoiceChat';
+import {
+  playIncomingCallRing,
+  playMessageChime,
+  playVoiceCallChime,
+  showDesktopNotification,
+} from './utils/notificationSounds';
 import type {
   AppPreferences,
   Attachment,
   Channel,
-  ChannelType,
   ChatMessage,
   DmThread,
-  FeaturedServerEntry,
-  ForumPost,
-  ForumReply,
   FriendRelation,
-  PollItem,
-  PresenceStatus,
-  RolePermissions,
-  ServerBan,
-  ServerInviteCard,
-  ServerSummary,
-  ShowcasePackageEntitlement,
   StagedUpload,
   StreamSource,
   UserProfile,
   VoiceParticipant,
-  WebRtcSignalPayload,
+  VoiceTonePreset,
 } from './types/chat';
 import {
-  ALL_ROLE_PERMISSIONS,
-  buildFallbackUserProfile,
-  buildProfileCacheKey,
-  canModerateTargetMember,
-  canUserWriteToChannel,
-  clampChannelSidebarWidth,
   classifyAttachmentKind,
   DEFAULT_APP_PREFS,
-  DEFAULT_PROTECTED_SERVER_ID,
-  doesMessageMentionUser,
-  EMPTY_ROLE_PERMISSIONS,
-  formatVoiceHeaderRoomMeta,
-  groupVoiceParticipantsByChannel,
-  isAdminEmail,
-  isSeededOrDemoMemberRecord,
   isUserEffectivelyOnline,
-  isVoiceChannelFull,
-  mergeServerCoMembers,
-  normalizeInviteCode,
-  parseCachedUserProfile,
-  parseRememberedAccounts,
-  parseSlashCommand,
-  pickNextActiveServerId,
   PRESENCE_BLUR_OFFLINE_DELAY_MS,
   PRESENCE_HEARTBEAT_INTERVAL_MS,
   PRESENCE_IDLE_TIMEOUT_MS,
-  REMEMBERED_ACCOUNTS_STORAGE_KEY,
-  REMEMBER_SESSION_STORAGE_KEY,
-  resolveMemberPermissions,
   sanitizeAppPreferences,
-  sanitizeVoiceLimit,
-  shouldHideServerMembers,
-  shouldOpenPullDrawer,
-  shouldRememberSession,
-  SIDEBAR_DEFAULT_WIDTH,
-  toggleReactionInList,
-  upsertMessageIdempotent,
-  upsertRememberedAccount,
   type StreamQualityPreset,
 } from './utils/chatLogic';
 import {
   acceptFriendInFirestore,
-  activateShowcasePackageInFirestore,
-  banServerMemberInFirestore,
+  addGroupDmMembersInFirestore,
+  createGroupDmThreadInFirestore,
   deleteMessageInFirestore,
   editMessageInFirestore,
-  ensureCommunityFeaturedEntryInFirestore,
-  ensurePresetRolesInFirestore,
   ensureUserWorkspaceBootstrap,
-  joinServerByInviteCode,
-  joinVoiceInFirestore,
-  kickMemberFromVoiceInFirestore,
-  kickServerMemberInFirestore,
-  leaveVoiceInFirestore,
+  joinDmVoiceInFirestore,
+  leaveDmVoiceInFirestore,
+  leaveGroupDmThreadInFirestore,
   lookupUserByUsernameInFirestore,
-  mapPublicProfileDoc,
-  purgeDemoMembersFromCommunityInFirestore,
   removeFriendInFirestore,
   sendFriendRequestInFirestore,
   sendMessageInFirestore,
   sendVoiceSignalInFirestore,
   setTypingInFirestore,
   setUserOnlineStatus,
-  setVoiceServerMuteInFirestore,
   startDmWithUserInFirestore,
-  subscribeChannelMessages,
-  subscribeChannelPolls,
   subscribeDmMessages,
   subscribeDmThreads,
-  subscribeFeaturedServers,
-  subscribeForumPosts,
-  subscribeForumReplies,
+  subscribeDmVoiceParticipants,
   subscribeFriendships,
   subscribeMyVoiceSignals,
   subscribeSelfPublicProfile,
-  subscribeServerBans,
-  subscribeServerMembers,
-  subscribeServerVoiceParticipants,
-  subscribeShowcasePackage,
   subscribeTypingStatus,
-  subscribeUserServers,
   toggleMessageReactionInFirestore,
-  unbanServerMemberInFirestore,
-  updateMyProfileInFirestore,
-  updateVoiceStateInFirestore,
+  updateDmVoiceStateInFirestore,
+  updateGroupDmNameInFirestore,
 } from './utils/firebaseData';
-import { uploadFileInChunks, type UploadScopeTarget } from './utils/uploader';
+import { uploadFileInChunks } from './utils/uploader';
+import { nextNoiseSuppressionLevel, nextVoiceTonePreset } from './utils/voiceDsp';
 
 const APP_PREFS_STORAGE_KEY = 'kora_app_preferences';
 
@@ -183,10 +103,40 @@ export default function App() {
   const [authChecked, setAuthChecked] = useState(false);
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
   const [blockedAccess, setBlockedAccess] = useState<BlockedAccessInfo | null>(null);
-  const [servers, setServers] = useState<ServerSummary[]>([]);
+
   const [rawDmThreads, setRawDmThreads] = useState<DmThread[]>([]);
-  const [membersByServerMap, setMembersByServerMap] = useState<Record<string, UserProfile[]>>({});
   const [rawFriends, setRawFriends] = useState<FriendRelation[]>([]);
+  const [voiceByThread, setVoiceByThread] = useState<Record<string, VoiceParticipant[]>>({});
+
+  const [dmSubView, setDmSubView] = useState<'friends' | 'thread'>('friends');
+  const [activeDmThreadId, setActiveDmThreadId] = useState<string | null>(null);
+  const [voiceStageOpen, setVoiceStageOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [messagesLoading, setMessagesLoading] = useState(false);
+  const [typingUsersMap, setTypingUsersMap] = useState<Map<string, string>>(new Map());
+  const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
+  const [stagedUploads, setStagedUploads] = useState<StagedUpload[]>([]);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [isDragOver, setIsDragOver] = useState(false);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  // Modals
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTabId>('voice');
+  const [friendsModalOpen, setFriendsModalOpen] = useState(false);
+  const [createGroupOpen, setCreateGroupOpen] = useState(false);
+  const [groupMembersOpen, setGroupMembersOpen] = useState(false);
+  const [goLiveModalOpen, setGoLiveModalOpen] = useState(false);
+  const [profileCardUserId, setProfileCardUserId] = useState<string | null>(null);
+  const [lightboxItem, setLightboxItem] = useState<{
+    attachment: Attachment;
+    authorName: string;
+    createdAt: number;
+  } | null>(null);
+
+  // Presence state
   const [browserOnline, setBrowserOnline] = useState<boolean>(
     typeof navigator !== 'undefined' ? navigator.onLine : true,
   );
@@ -201,37 +151,7 @@ export default function App() {
   const [isUserIdle, setIsUserIdle] = useState(false);
   const [presenceClockMs, setPresenceClockMs] = useState(() => Date.now());
 
-  const [activeMode, setActiveMode] = useState<'dm' | 'server' | 'explore'>('server');
-  const [dmSubView, setDmSubView] = useState<'friends' | 'thread'>('thread');
-  const [activeServerId, setActiveServerId] = useState<string | null>(null);
-  const [activeChannelId, setActiveChannelId] = useState<string | null>(null);
-  const [activeDmThreadId, setActiveDmThreadId] = useState<string | null>(null);
-  const [featuredServers, setFeaturedServers] = useState<FeaturedServerEntry[]>([]);
-  const [showcasePackage, setShowcasePackage] = useState<ShowcasePackageEntitlement | null>(null);
-  const [quickSwitcherOpen, setQuickSwitcherOpen] = useState(false);
-
-  const [searchQuery, setSearchQuery] = useState('');
-  const [showMemberSidebar, setShowMemberSidebar] = useState(true);
-  const [mobileMembersOpen, setMobileMembersOpen] = useState(false);
-  const [leftPanelOpen, setLeftPanelOpen] = useState<boolean>(() => {
-    try {
-      return window.localStorage.getItem('kora_left_panel_open') === 'true';
-    } catch {
-      return false;
-    }
-  });
-  const [channelSidebarWidth, setChannelSidebarWidth] = useState<number>(() => {
-    try {
-      const saved = Number(window.localStorage.getItem('kora_channel_sidebar_width'));
-      if (saved > 0) return clampChannelSidebarWidth(saved).width;
-    } catch {
-      // Ignore storage errors
-    }
-    return SIDEBAR_DEFAULT_WIDTH;
-  });
-  const [pullOffset, setPullOffset] = useState<number | null>(null);
-  const [isResizingSidebar, setIsResizingSidebar] = useState(false);
-
+  // Preferences & Theme
   const [appPreferences, setAppPreferences] = useState<AppPreferences>(loadAppPreferences);
   const updateAppPreferences = useCallback((partial: Partial<AppPreferences>) => {
     setAppPreferences((prev) => {
@@ -258,980 +178,41 @@ export default function App() {
     appPreferences.highContrast,
   ]);
 
-  const updateLeftPanelOpen = useCallback((open: boolean) => {
-    setLeftPanelOpen(open);
-    try {
-      window.localStorage.setItem('kora_left_panel_open', open ? 'true' : 'false');
-    } catch {
-      // Ignore storage errors
-    }
+  const showToast = useCallback((msg: string) => {
+    setToastMessage(msg);
   }, []);
 
-  const [rawMessages, setRawMessages] = useState<ChatMessage[]>([]);
-  const [messagesLoading, setMessagesLoading] = useState(false);
-  const [pollsByChannel, setPollsByChannel] = useState<Record<string, PollItem[]>>({});
-  const [pollsLoading, setPollsLoading] = useState(false);
-  const [forumPostsByChannel, setForumPostsByChannel] = useState<Record<string, ForumPost[]>>({});
-  const [forumRepliesByPost, setForumRepliesByPost] = useState<Record<string, ForumReply[]>>({});
-  const [activeForumPostId, setActiveForumPostId] = useState<string | null>(null);
-  const [forumLoading, setForumLoading] = useState(false);
+  useEffect(() => {
+    if (!toastMessage) return;
+    const timer = window.setTimeout(() => setToastMessage(null), 3500);
+    return () => window.clearTimeout(timer);
+  }, [toastMessage]);
 
-  const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
-  const [stagedUploads, setStagedUploads] = useState<StagedUpload[]>([]);
-  const [isDraggingOver, setIsDraggingOver] = useState(false);
-  const [typingMap, setTypingMap] = useState<Map<string, string>>(new Map());
-
-  const [lightboxItem, setLightboxItem] = useState<{
-    attachment: Attachment;
-    authorName: string;
-    createdAt: number;
-  } | null>(null);
-
-  const [serverModalOpen, setServerModalOpen] = useState(false);
-  const [pendingUrlInviteCode, setPendingUrlInviteCode] = useState('');
-  const [channelModalOpen, setChannelModalOpen] = useState(false);
-  const [channelModalDefaultType, setChannelModalDefaultType] = useState<ChannelType>('text');
-  const [settingsModalOpen, setSettingsModalOpen] = useState(false);
-  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTabId>('profile');
-  const [quickProfileOpen, setQuickProfileOpen] = useState(false);
-  const [serverSettingsId, setServerSettingsId] = useState<string | null>(null);
-  const [serverSettingsInitialTab, setServerSettingsInitialTab] =
-    useState<ServerSettingsTab>('overview');
-  const [channelSettingsTarget, setChannelSettingsTarget] = useState<{
-    serverId: string;
-    channelId: string;
-  } | null>(null);
-  const [inviteModalOpen, setInviteModalOpen] = useState(false);
-  const [friendsModalOpen, setFriendsModalOpen] = useState(false);
-  const [profileCardUser, setProfileCardUser] = useState<UserProfile | null>(null);
-  const [bansByServer, setBansByServer] = useState<Record<string, ServerBan[]>>({});
-  const [banTarget, setBanTarget] = useState<{
-    serverId: string;
-    serverName: string;
-    user: UserProfile;
-  } | null>(null);
-
-  const [voiceParticipantsByChannel, setVoiceParticipantsByChannel] = useState<
-    Record<string, VoiceParticipant[]>
-  >({});
-  const [voiceErrorBanner, setVoiceErrorBanner] = useState<string | null>(null);
-  const [voiceStageOpen, setVoiceStageOpen] = useState(false);
-  const [goLiveModalOpen, setGoLiveModalOpen] = useState(false);
-
-  const voiceSignalHandlerRef = useRef<
-    ((payload: { fromUserId: string; channelId: string; signal: WebRtcSignalPayload }) => void) | null
-  >(null);
-
+  // Keep refs fresh for callbacks
   const currentUserRef = useRef<UserProfile | null>(null);
   currentUserRef.current = currentUser;
-  const serversRef = useRef<ServerSummary[]>([]);
-  serversRef.current = servers;
-  const activeServerIdRef = useRef<string | null>(null);
-  activeServerIdRef.current = activeServerId;
-  const appPrefsRef = useRef<AppPreferences>(appPreferences);
-  appPrefsRef.current = appPreferences;
-  const activeVoiceChannelRef = useRef<{ id: string; serverId: string } | null>(null);
-  const voiceParticipantsByServerRef = useRef<Map<string, VoiceParticipant[]>>(new Map());
-  const prevVoicePeerIdsRef = useRef<Set<string>>(new Set());
-  const seenMsgIdsRef = useRef<Set<string>>(new Set());
-  const messageStreamPrimedRef = useRef(false);
-  const purgedDemoCommunitiesRef = useRef(false);
-  const seededPresetRolesRef = useRef<Set<string>>(new Set());
-  const wasInActiveVoiceRef = useRef<string | null>(null);
+  const activeVoiceThreadIdRef = useRef<string | null>(null);
+  const directoryByIdRef = useRef<Map<string, UserProfile>>(new Map());
 
-  const activeTargetRef = useRef<{
-    mode: 'dm' | 'server' | 'explore';
-    channelId: string | null;
-    dmThreadId: string | null;
-  }>({
-    mode: 'server',
-    channelId: null,
-    dmThreadId: null,
-  });
-
-  activeTargetRef.current = {
-    mode: activeMode,
-    channelId: activeChannelId,
-    dmThreadId: activeDmThreadId,
-  };
-
-  const cleanMembersByServerMap = useMemo(() => {
-    const next: Record<string, UserProfile[]> = {};
-    for (const [srvId, list] of Object.entries(membersByServerMap)) {
-      if (srvId === DEFAULT_PROTECTED_SERVER_ID) {
-        next[srvId] = list.filter(
-          (m) => m.id === currentUser?.id || !isSeededOrDemoMemberRecord(m),
-        );
-      } else {
-        next[srvId] = list;
-      }
-    }
-    return next;
-  }, [membersByServerMap, currentUser?.id]);
-
-  const coMembers = useMemo(
-    () => (currentUser ? mergeServerCoMembers(currentUser.id, cleanMembersByServerMap) : []),
-    [currentUser?.id, cleanMembersByServerMap],
-  );
-
-  const rawServerMembers = useMemo(
-    () => (activeServerId ? (cleanMembersByServerMap[activeServerId] ?? []) : []),
-    [cleanMembersByServerMap, activeServerId],
-  );
-
-  const shouldShowSelfOnline = Boolean(
-    currentUser &&
-      browserOnline &&
-      isTabVisible &&
-      isWindowFocused &&
-      !isUserIdle &&
-      appPreferences.showOnlineStatus &&
-      currentUser.presenceStatus !== 'invisible',
-  );
-
-  const directoryById = useMemo(() => {
-    const map = new Map<string, UserProfile>();
-    if (currentUser) map.set(currentUser.id, currentUser);
-    for (const u of coMembers) map.set(u.id, u);
-    return map;
-  }, [currentUser, coMembers]);
-  const directoryByIdRef = useRef<Map<string, UserProfile>>(directoryById);
-  directoryByIdRef.current = directoryById;
-
-  const onlineUserIds = useMemo(() => {
-    const ids = new Set<string>();
-    if (shouldShowSelfOnline && currentUser) {
-      ids.add(currentUser.id);
-    }
-    for (const u of coMembers) {
-      if (isUserEffectivelyOnline(u, presenceClockMs)) ids.add(u.id);
-    }
-    for (const f of rawFriends) {
-      if (!directoryById.has(f.peer.id) && isUserEffectivelyOnline(f.peer, presenceClockMs)) {
-        ids.add(f.peer.id);
-      }
-    }
-    for (const d of rawDmThreads) {
-      if (!directoryById.has(d.peer.id) && isUserEffectivelyOnline(d.peer, presenceClockMs)) {
-        ids.add(d.peer.id);
-      }
-    }
-    return ids;
-  }, [
-    shouldShowSelfOnline,
-    currentUser?.id,
-    coMembers,
-    rawFriends,
-    rawDmThreads,
-    directoryById,
-    presenceClockMs,
-  ]);
-
-  const dmThreads = useMemo(
-    () =>
-      rawDmThreads.map((t) => {
-        const freshPeer = directoryById.get(t.peer.id);
-        return {
-          ...t,
-          peer: {
-            ...(freshPeer ?? t.peer),
-            online: onlineUserIds.has(t.peer.id),
-          },
-        };
-      }),
-    [rawDmThreads, directoryById, onlineUserIds],
-  );
-
-  const friends = useMemo(
-    () =>
-      rawFriends.map((f) => {
-        const freshPeer = directoryById.get(f.peer.id);
-        return {
-          ...f,
-          peer: {
-            ...(freshPeer ?? f.peer),
-            online: onlineUserIds.has(f.peer.id),
-          },
-        };
-      }),
-    [rawFriends, directoryById, onlineUserIds],
-  );
-
-  const serverMembers = useMemo(
-    () =>
-      rawServerMembers.map((m) => {
-        const fresh = directoryById.get(m.id);
-        const base = fresh ?? m;
-        const hideMyStatus =
-          m.id === currentUser?.id && !appPreferences.showStatusInServers;
-        return {
-          ...base,
-          ...(hideMyStatus ? { customStatus: '', statusEmoji: '' } : {}),
-          roleIds: m.roleIds ?? [],
-          online: onlineUserIds.has(m.id),
-        };
-      }),
-    [rawServerMembers, directoryById, onlineUserIds, currentUser?.id, appPreferences.showStatusInServers],
-  );
-
-  const coMembersWithPresence = useMemo(
-    () =>
-      coMembers.map((u) => ({
-        ...u,
-        online: onlineUserIds.has(u.id),
-      })),
-    [coMembers, onlineUserIds],
-  );
-
-  const messages = useMemo(() => {
-    const base =
-      activeMode === 'server' && activeServerId === DEFAULT_PROTECTED_SERVER_ID
-        ? rawMessages.filter(
-            (m) =>
-              m.userId === currentUser?.id ||
-              !isSeededOrDemoMemberRecord({
-                id: m.userId,
-                username: m.author.username,
-                displayName: m.author.displayName,
-              }),
-          )
-        : rawMessages;
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return base;
-    return base.filter(
-      (m) =>
-        m.content.toLowerCase().includes(q) ||
-        m.author.displayName.toLowerCase().includes(q) ||
-        m.attachments.some((a) => a.fileName.toLowerCase().includes(q)),
-    );
-  }, [rawMessages, searchQuery, activeMode, activeServerId, currentUser?.id]);
-
-  const playUiCue = useCallback((kind: 'voice_join' | 'voice_leave' | 'dm' | 'mention') => {
-    const prefs = appPrefsRef.current;
-    if (!prefs.soundEffects) return;
-    if ((kind === 'voice_join' || kind === 'voice_leave') && !prefs.voiceJoinSound) return;
-    if (kind === 'dm' && !prefs.dmNotifications) return;
-    if (kind === 'mention' && !prefs.mentionSound) return;
-    try {
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      if (!AudioCtx) return;
-      const ctx = new AudioCtx();
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      const now = ctx.currentTime;
-      if (kind === 'voice_join') {
-        osc.frequency.setValueAtTime(523.25, now);
-        osc.frequency.exponentialRampToValueAtTime(659.25, now + 0.12);
-      } else if (kind === 'voice_leave') {
-        osc.frequency.setValueAtTime(523.25, now);
-        osc.frequency.exponentialRampToValueAtTime(392.0, now + 0.12);
-      } else {
-        osc.frequency.setValueAtTime(587.33, now);
-      }
-      gain.gain.setValueAtTime(0.05, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now);
-      osc.stop(now + 0.17);
-      setTimeout(() => {
-        ctx.close().catch(() => {});
-      }, 250);
-    } catch {
-      // Ignore blocked audio cue
-    }
+  // Voice chat wiring scoped to DM / Group thread IDs
+  const sendVoiceJoin = useCallback((threadId: string, state: { muted: boolean; deafened: boolean }) => {
+    const me = currentUserRef.current;
+    if (!me) return;
+    activeVoiceThreadIdRef.current = threadId;
+    void joinDmVoiceInFirestore({
+      user: me,
+      threadId,
+      muted: state.muted,
+      deafened: state.deafened,
+    });
   }, []);
-
-  const openSettingsModal = useCallback((tab: SettingsTabId = 'profile') => {
-    setSettingsInitialTab(tab);
-    setSettingsModalOpen(true);
-  }, []);
-
-  // Track browser online status, foreground visibility/focus, and active interaction
-  useEffect(() => {
-    const onOnline = () => setBrowserOnline(true);
-    const onOffline = () => setBrowserOnline(false);
-    window.addEventListener('online', onOnline);
-    window.addEventListener('offline', onOffline);
-
-    let idleTimer: number | null = null;
-    let blurTimer: number | null = null;
-    let lastMouseMark = 0;
-
-    const scheduleIdleTimer = () => {
-      if (idleTimer !== null) window.clearTimeout(idleTimer);
-      idleTimer = window.setTimeout(() => {
-        setIsUserIdle(true);
-      }, PRESENCE_IDLE_TIMEOUT_MS);
-    };
-
-    const markUserActive = () => {
-      setIsUserIdle(false);
-      scheduleIdleTimer();
-    };
-
-    const onMouseMove = () => {
-      const now = Date.now();
-      if (now - lastMouseMark < 4000) return;
-      lastMouseMark = now;
-      markUserActive();
-    };
-
-    const onVisibilityChange = () => {
-      const visible = document.visibilityState === 'visible';
-      setIsTabVisible(visible);
-      if (visible) {
-        if (typeof document.hasFocus === 'function') {
-          setIsWindowFocused(document.hasFocus());
-        }
-        markUserActive();
-      } else if (idleTimer !== null) {
-        window.clearTimeout(idleTimer);
-        idleTimer = null;
-      }
-    };
-
-    const onWindowFocus = () => {
-      if (blurTimer !== null) {
-        window.clearTimeout(blurTimer);
-        blurTimer = null;
-      }
-      setIsWindowFocused(true);
-      setIsTabVisible(document.visibilityState === 'visible');
-      markUserActive();
-    };
-
-    const onWindowBlur = () => {
-      if (blurTimer !== null) window.clearTimeout(blurTimer);
-      blurTimer = window.setTimeout(() => {
-        blurTimer = null;
-        if (typeof document.hasFocus === 'function' && !document.hasFocus()) {
-          setIsWindowFocused(false);
-        }
-      }, PRESENCE_BLUR_OFFLINE_DELAY_MS);
-    };
-
-    scheduleIdleTimer();
-    document.addEventListener('visibilitychange', onVisibilityChange);
-    window.addEventListener('focus', onWindowFocus);
-    window.addEventListener('blur', onWindowBlur);
-    window.addEventListener('pointerdown', markUserActive, { passive: true });
-    window.addEventListener('keydown', markUserActive, { passive: true });
-    window.addEventListener('wheel', markUserActive, { passive: true });
-    window.addEventListener('touchstart', markUserActive, { passive: true });
-    window.addEventListener('mousemove', onMouseMove, { passive: true });
-
-    const clockInterval = window.setInterval(() => {
-      setPresenceClockMs(Date.now());
-    }, 20_000);
-
-    return () => {
-      window.removeEventListener('online', onOnline);
-      window.removeEventListener('offline', onOffline);
-      document.removeEventListener('visibilitychange', onVisibilityChange);
-      window.removeEventListener('focus', onWindowFocus);
-      window.removeEventListener('blur', onWindowBlur);
-      window.removeEventListener('pointerdown', markUserActive);
-      window.removeEventListener('keydown', markUserActive);
-      window.removeEventListener('wheel', markUserActive);
-      window.removeEventListener('touchstart', markUserActive);
-      window.removeEventListener('mousemove', onMouseMove);
-      if (idleTimer !== null) window.clearTimeout(idleTimer);
-      if (blurTimer !== null) window.clearTimeout(blurTimer);
-      window.clearInterval(clockInterval);
-    };
-  }, []);
-
-  const pendingBootstrapUidRef = useRef<string | null>(null);
-
-  // Listen to Firebase Auth state on startup (and parse ?invite=CODE)
-  useEffect(() => {
-    let cancelled = false;
-    const params = new URLSearchParams(window.location.search);
-    const urlInvite = normalizeInviteCode(params.get('invite') || '');
-    if (urlInvite) {
-      setPendingUrlInviteCode(urlInvite);
-    }
-
-    const unsub = onAuthStateChanged(auth, async (fbUser) => {
-      if (cancelled) return;
-      if (!fbUser) {
-        pendingBootstrapUidRef.current = null;
-        setBlockedAccess(null);
-        setCurrentUser(null);
-        setAuthChecked(true);
-        return;
-      }
-
-      setBlockedAccess(null);
-      const cacheKey = buildProfileCacheKey(fbUser.uid);
-      let cachedProfile: UserProfile | null = null;
-      try {
-        cachedProfile = parseCachedUserProfile(window.localStorage.getItem(cacheKey), fbUser.uid);
-      } catch {
-        cachedProfile = null;
-      }
-
-      if (currentUserRef.current?.id === fbUser.uid) {
-        setAuthChecked(true);
-        return;
-      }
-
-      if (cachedProfile) {
-        setCurrentUser({
-          ...cachedProfile,
-          email: fbUser.email ?? cachedProfile.email ?? null,
-          emailVerified: fbUser.emailVerified,
-        });
-        setAuthChecked(true);
-        if (urlInvite) {
-          setServerModalOpen(true);
-        }
-        void ensureUserWorkspaceBootstrap(fbUser)
-          .then((freshProfile) => {
-            if (cancelled) return;
-            pendingBootstrapUidRef.current = null;
-            setCurrentUser(freshProfile);
-            try {
-              window.localStorage.setItem(cacheKey, JSON.stringify(freshProfile));
-            } catch {
-              // Ignore quota errors
-            }
-          })
-          .catch((err) => {
-            pendingBootstrapUidRef.current = fbUser.uid;
-            console.warn('Arka plan profil eşitlemesi ertelendi:', err);
-          });
-        return;
-      }
-
-      try {
-        const profile = await ensureUserWorkspaceBootstrap(fbUser);
-        if (cancelled) return;
-        pendingBootstrapUidRef.current = null;
-        setCurrentUser(profile);
-        try {
-          window.localStorage.setItem(cacheKey, JSON.stringify(profile));
-        } catch {
-          // Ignore quota errors
-        }
-        if (urlInvite) {
-          setServerModalOpen(true);
-        }
-      } catch (err) {
-        pendingBootstrapUidRef.current = fbUser.uid;
-        console.warn('Profil önyüklemesi arka plana alındı:', err);
-        if (!cancelled) {
-          const fallbackProfile = buildFallbackUserProfile({
-            uid: fbUser.uid,
-            email: fbUser.email,
-            displayName: fbUser.displayName,
-            photoURL: fbUser.photoURL,
-            emailVerified: fbUser.emailVerified,
-          });
-          setCurrentUser(fallbackProfile);
-          try {
-            window.localStorage.setItem(cacheKey, JSON.stringify(fallbackProfile));
-          } catch {
-            // Ignore storage errors
-          }
-          if (urlInvite) {
-            setServerModalOpen(true);
-          }
-        }
-      } finally {
-        if (!cancelled) {
-          setAuthChecked(true);
-        }
-      }
-    });
-
-    return () => {
-      cancelled = true;
-      unsub();
-    };
-  }, []);
-
-  // Re-sync deferred profile bootstrap automatically when browser returns online
-  useEffect(() => {
-    if (!browserOnline) return;
-    const fbUser = auth.currentUser;
-    if (!fbUser || pendingBootstrapUidRef.current !== fbUser.uid) return;
-    let cancelled = false;
-    void enableNetwork(firestoreDb)
-      .catch(() => {})
-      .then(() => ensureUserWorkspaceBootstrap(fbUser))
-      .then((freshProfile) => {
-        if (cancelled) return;
-        pendingBootstrapUidRef.current = null;
-        setCurrentUser(freshProfile);
-        try {
-          window.localStorage.setItem(
-            buildProfileCacheKey(fbUser.uid),
-            JSON.stringify(freshProfile),
-          );
-        } catch {
-          // Ignore quota errors
-        }
-      })
-      .catch(() => {
-        // Keep deferred until next online transition
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [browserOnline]);
-
-  // Best-effort offline presence update on tab close
-  useEffect(() => {
-    if (!currentUser) return;
-    const uid = currentUser.id;
-    const onPageHide = () => {
-      void setUserOnlineStatus(
-        uid,
-        false,
-        serversRef.current.map((s) => s.id),
-      );
-      const activeVoice = activeVoiceChannelRef.current;
-      if (activeVoice) {
-        void leaveVoiceInFirestore(uid, activeVoice.serverId);
-      }
-    };
-    window.addEventListener('pagehide', onPageHide);
-    window.addEventListener('beforeunload', onPageHide);
-    return () => {
-      window.removeEventListener('pagehide', onPageHide);
-      window.removeEventListener('beforeunload', onPageHide);
-    };
-  }, [currentUser?.id]);
-
-  // Keep fast-boot profile cache and remembered quick-login card synced when profile changes
-  useEffect(() => {
-    if (!currentUser) return;
-    try {
-      window.localStorage.setItem(buildProfileCacheKey(currentUser.id), JSON.stringify(currentUser));
-      if (!currentUser.email) return;
-      const rememberPref = shouldRememberSession(
-        window.localStorage.getItem(REMEMBER_SESSION_STORAGE_KEY),
-      );
-      if (!rememberPref) return;
-      const existing = parseRememberedAccounts(
-        window.localStorage.getItem(REMEMBERED_ACCOUNTS_STORAGE_KEY),
-      );
-      const provider = auth.currentUser?.providerData.some((p) => p.providerId === 'google.com')
-        ? 'google.com'
-        : 'password';
-      const next = upsertRememberedAccount(existing, {
-        uid: currentUser.id,
-        email: currentUser.email,
-        username: currentUser.username,
-        displayName: currentUser.displayName,
-        avatarUrl: currentUser.avatarUrl,
-        provider,
-        lastUsedAt: Date.now(),
-      });
-      window.localStorage.setItem(REMEMBERED_ACCOUNTS_STORAGE_KEY, JSON.stringify(next));
-    } catch {
-      // Ignore storage error
-    }
-  }, [currentUser]);
-
-  // Core Firestore real-time workspace subscriptions when logged in
-  useEffect(() => {
-    if (!currentUser) {
-      setServers([]);
-      setRawDmThreads([]);
-      setMembersByServerMap({});
-      setRawFriends([]);
-      setFeaturedServers([]);
-      setShowcasePackage(null);
-      setVoiceParticipantsByChannel({});
-      voiceParticipantsByServerRef.current.clear();
-      return;
-    }
-
-    const uid = currentUser.id;
-
-    const unsubSelfProfile = subscribeSelfPublicProfile(uid, (selfProfile) => {
-      if (selfProfile) {
-        setCurrentUser((prev) =>
-          prev
-            ? {
-                ...prev,
-                displayName: selfProfile.displayName,
-                avatarUrl: selfProfile.avatarUrl,
-                bio: selfProfile.bio,
-                bannerColor: selfProfile.bannerColor,
-                bannerUrl: selfProfile.bannerUrl,
-                customStatus: selfProfile.customStatus,
-                statusEmoji: selfProfile.statusEmoji,
-                profileTitle: selfProfile.profileTitle,
-                presenceStatus: selfProfile.presenceStatus,
-                accentColor: selfProfile.accentColor,
-                online: selfProfile.online,
-                lastSeenAt: selfProfile.lastSeenAt,
-              }
-            : prev,
-        );
-      }
-    });
-
-    const unsubServers = subscribeUserServers(uid, (srvs) => {
-      setServers(srvs);
-      const currentSrvId = activeServerIdRef.current;
-      const currentTarget = activeTargetRef.current;
-
-      if (
-        activeVoiceChannelRef.current &&
-        !srvs.some((s) => s.id === activeVoiceChannelRef.current?.serverId)
-      ) {
-        setVoiceStageOpen(false);
-        leaveVoiceChannel();
-      }
-
-      if (currentSrvId && !srvs.some((s) => s.id === currentSrvId)) {
-        setServerSettingsId((prev) => (prev === currentSrvId ? null : prev));
-        if (srvs.length > 0) {
-          const fallback = srvs[0];
-          setActiveMode('server');
-          setActiveServerId(fallback.id);
-          const firstNonVoice =
-            fallback.channels.find((c) => c.type !== 'voice') ?? fallback.channels[0];
-          setActiveChannelId(firstNonVoice?.id ?? null);
-          setRawMessages([]);
-        } else {
-          setActiveMode('dm');
-          setDmSubView('friends');
-          setActiveServerId(null);
-          setActiveChannelId(null);
-          setRawMessages([]);
-        }
-        return;
-      }
-
-      if (srvs.length > 0 && !currentTarget.channelId && !currentTarget.dmThreadId) {
-        const firstServer = srvs[0];
-        setActiveMode('server');
-        setActiveServerId(firstServer.id);
-        const firstNonVoice =
-          firstServer.channels.find((c) => c.type !== 'voice') ?? firstServer.channels[0];
-        if (firstNonVoice) {
-          setActiveChannelId(firstNonVoice.id);
-        }
-      }
-    });
-
-    const unsubDms = subscribeDmThreads(uid, directoryByIdRef.current, (threads) => {
-      setRawDmThreads(threads);
-    });
-
-    const unsubFriends = subscribeFriendships(uid, directoryByIdRef.current, (list) => {
-      setRawFriends(list);
-    });
-
-    const unsubSignals = subscribeMyVoiceSignals(uid, (payload) => {
-      voiceSignalHandlerRef.current?.(payload);
-    });
-
-    const unsubFeatured = subscribeFeaturedServers((list) => {
-      setFeaturedServers(list);
-    });
-
-    const unsubShowcasePkg = subscribeShowcasePackage(uid, (ent) => {
-      setShowcasePackage(ent);
-    });
-
-    void ensureCommunityFeaturedEntryInFirestore();
-
-    return () => {
-      unsubSelfProfile();
-      unsubServers();
-      unsubDms();
-      unsubFriends();
-      unsubSignals();
-      unsubFeatured();
-      unsubShowcasePkg();
-    };
-  }, [currentUser?.id]);
-
-  const activeServer = useMemo(
-    () => servers.find((s) => s.id === activeServerId) ?? null,
-    [servers, activeServerId],
-  );
-
-  const activeChannel = useMemo(
-    () => activeServer?.channels.find((c) => c.id === activeChannelId) ?? null,
-    [activeServer, activeChannelId],
-  );
-
-  const activeDmThread = useMemo(
-    () => dmThreads.find((d) => d.id === activeDmThreadId) ?? null,
-    [dmThreads, activeDmThreadId],
-  );
-
-  const activeServerVoiceChannels = useMemo(
-    () => (activeServer ? activeServer.channels.filter((c) => c.type === 'voice') : []),
-    [activeServer],
-  );
-
-  // Sync active server channels if server loads asynchronously after selection
-  useEffect(() => {
-    if (
-      activeMode === 'server' &&
-      activeServer &&
-      activeServer.channels.length > 0 &&
-      !activeChannel
-    ) {
-      const firstNonVoice =
-        activeServer.channels.find((c) => c.type !== 'voice') ?? activeServer.channels[0];
-      if (firstNonVoice) {
-        setActiveChannelId(firstNonVoice.id);
-      }
-    }
-  }, [activeMode, activeServer, activeChannel]);
-
-  // Subscribe to members and voice participants across all joined servers (co-members only, never global users)
-  const joinedServerIdsKey = useMemo(
-    () => servers.map((s) => s.id).sort().join(','),
-    [servers],
-  );
-
-  // Sync user's online presence strictly based on active foreground usage + heartbeat
-  useEffect(() => {
-    if (!currentUser) return;
-    const uid = currentUser.id;
-    const ids = joinedServerIdsKey ? joinedServerIdsKey.split(',').filter(Boolean) : [];
-    setPresenceClockMs(Date.now());
-    void setUserOnlineStatus(uid, shouldShowSelfOnline, ids);
-
-    if (!shouldShowSelfOnline) return;
-    const heartbeat = window.setInterval(() => {
-      setPresenceClockMs(Date.now());
-      void setUserOnlineStatus(uid, true, ids);
-    }, PRESENCE_HEARTBEAT_INTERVAL_MS);
-
-    return () => {
-      window.clearInterval(heartbeat);
-    };
-  }, [currentUser?.id, shouldShowSelfOnline, joinedServerIdsKey]);
-
-  useEffect(() => {
-    if (!currentUser || !joinedServerIdsKey) {
-      setMembersByServerMap({});
-      voiceParticipantsByServerRef.current.clear();
-      setVoiceParticipantsByChannel({});
-      return;
-    }
-
-    const ids = joinedServerIdsKey.split(',').filter(Boolean);
-    const idSet = new Set(ids);
-
-    setMembersByServerMap((prev) => {
-      const next: Record<string, UserProfile[]> = {};
-      for (const k of Object.keys(prev)) {
-        if (idSet.has(k)) next[k] = prev[k];
-      }
-      return next;
-    });
-
-    for (const existingSrvId of [...voiceParticipantsByServerRef.current.keys()]) {
-      if (!idSet.has(existingSrvId)) {
-        voiceParticipantsByServerRef.current.delete(existingSrvId);
-      }
-    }
-
-    const memberUnsubs = ids.map((srvId) =>
-      subscribeServerMembers(srvId, (members) => {
-        setMembersByServerMap((prev) => ({ ...prev, [srvId]: members }));
-      }),
-    );
-
-    const voiceUnsubs = ids.map((srvId) =>
-      subscribeServerVoiceParticipants(srvId, (serverId, list) => {
-        voiceParticipantsByServerRef.current.set(serverId, list);
-        const all: VoiceParticipant[] = [];
-        for (const pList of voiceParticipantsByServerRef.current.values()) {
-          all.push(...pList);
-        }
-        setVoiceParticipantsByChannel(groupVoiceParticipantsByChannel(all));
-      }),
-    );
-
-    return () => {
-      for (const unsub of memberUnsubs) unsub();
-      for (const unsub of voiceUnsubs) unsub();
-    };
-  }, [currentUser?.id, joinedServerIdsKey]);
-
-  // Subscribe to active channel messages, polls, forum posts, and typing indicators
-  useEffect(() => {
-    if (!currentUser) return;
-    if (activeMode === 'explore') return;
-    if (activeMode === 'server' && (!activeServerId || !activeChannelId)) return;
-    if (activeMode === 'dm' && (dmSubView === 'friends' || !activeDmThreadId)) return;
-
-    setActiveForumPostId(null);
-    setTypingMap(new Map());
-    seenMsgIdsRef.current.clear();
-    messageStreamPrimedRef.current = false;
-
-    if (activeMode === 'server' && activeChannel?.type === 'poll' && activeServerId && activeChannelId) {
-      setPollsLoading(true);
-      const unsubPolls = subscribeChannelPolls(activeServerId, activeChannelId, (polls) => {
-        setPollsByChannel((prev) => ({ ...prev, [activeChannelId]: polls }));
-        setPollsLoading(false);
-      });
-      return () => unsubPolls();
-    }
-
-    if (activeMode === 'server' && activeChannel?.type === 'forum' && activeServerId && activeChannelId) {
-      setForumLoading(true);
-      const unsubForum = subscribeForumPosts(
-        activeServerId,
-        activeChannelId,
-        currentUser.id,
-        (posts) => {
-          setForumPostsByChannel((prev) => ({ ...prev, [activeChannelId]: posts }));
-          setForumLoading(false);
-        },
-      );
-      return () => unsubForum();
-    }
-
-    setMessagesLoading(true);
-    const handleMsgSnapshot = (nextMessages: ChatMessage[]) => {
-      if (!messageStreamPrimedRef.current) {
-        for (const m of nextMessages) {
-          seenMsgIdsRef.current.add(m.id);
-        }
-        messageStreamPrimedRef.current = true;
-      } else {
-        const myId = currentUserRef.current?.id;
-        const myHandle = currentUserRef.current?.username?.toLowerCase();
-        const prefs = appPrefsRef.current;
-        for (const m of nextMessages) {
-          if (seenMsgIdsRef.current.has(m.id)) continue;
-          seenMsgIdsRef.current.add(m.id);
-          if (m.userId !== myId) {
-            if (m.dmThreadId) {
-              playUiCue('dm');
-            } else if (doesMessageMentionUser(m.content, myHandle)) {
-              playUiCue('mention');
-            }
-            if (
-              prefs.desktopNotifications &&
-              typeof Notification !== 'undefined' &&
-              Notification.permission === 'granted' &&
-              typeof document !== 'undefined' &&
-              document.hidden
-            ) {
-              try {
-                const body = prefs.messagePreviewNotification
-                  ? m.content.trim() || 'Bir dosya veya medya gönderdi.'
-                  : 'Yeni bir mesaj gönderdi.';
-                new Notification(m.author.displayName, { body });
-              } catch {
-                // Ignore Notification errors
-              }
-            }
-          }
-        }
-      }
-      setRawMessages(nextMessages);
-      setMessagesLoading(false);
-    };
-
-    const unsubMsgs =
-      activeMode === 'server' && activeServerId && activeChannelId
-        ? subscribeChannelMessages(activeServerId, activeChannelId, handleMsgSnapshot)
-        : activeMode === 'dm' && activeDmThreadId
-          ? subscribeDmMessages(activeDmThreadId, handleMsgSnapshot)
-          : () => {};
-
-    const unsubTyping = subscribeTypingStatus(
-      {
-        mode: activeMode,
-        serverId: activeServerId,
-        channelId: activeChannelId,
-        dmThreadId: activeDmThreadId,
-      },
-      currentUser.id,
-      setTypingMap,
-    );
-
-    return () => {
-      unsubMsgs();
-      unsubTyping();
-    };
-  }, [
-    currentUser?.id,
-    activeMode,
-    dmSubView,
-    activeServerId,
-    activeChannelId,
-    activeChannel?.type,
-    activeDmThreadId,
-    playUiCue,
-  ]);
-
-  // Subscribe to replies of the selected forum post
-  useEffect(() => {
-    if (
-      !currentUser ||
-      activeMode !== 'server' ||
-      activeChannel?.type !== 'forum' ||
-      !activeServerId ||
-      !activeChannelId ||
-      !activeForumPostId
-    ) {
-      return;
-    }
-
-    return subscribeForumReplies(
-      activeServerId,
-      activeChannelId,
-      activeForumPostId,
-      (replies) => {
-        setForumRepliesByPost((prev) => ({ ...prev, [activeForumPostId]: replies }));
-      },
-    );
-  }, [
-    currentUser?.id,
-    activeMode,
-    activeChannel?.type,
-    activeServerId,
-    activeChannelId,
-    activeForumPostId,
-  ]);
-
-  // Voice signaling handlers backed by Firestore
-  const sendVoiceJoin = useCallback(
-    (channelId: string, state: { muted: boolean; deafened: boolean }) => {
-      const user = currentUserRef.current;
-      if (!user) return;
-      const srvId =
-        serversRef.current.find((s) => s.channels.some((c) => c.id === channelId))?.id ||
-        activeServerIdRef.current;
-      if (!srvId) return;
-      void joinVoiceInFirestore({
-        user,
-        serverId: srvId,
-        channelId,
-        muted: state.muted,
-        deafened: state.deafened,
-      });
-    },
-    [],
-  );
 
   const sendVoiceLeave = useCallback(() => {
-    const uid = currentUserRef.current?.id;
-    const activeVoice = activeVoiceChannelRef.current;
-    if (!uid || !activeVoice) return;
-    void leaveVoiceInFirestore(uid, activeVoice.serverId);
+    const me = currentUserRef.current;
+    const threadId = activeVoiceThreadIdRef.current;
+    activeVoiceThreadIdRef.current = null;
+    if (!me || !threadId) return;
+    void leaveDmVoiceInFirestore(me.id, threadId);
   }, []);
 
   const sendVoiceState = useCallback(
@@ -1244,12 +225,12 @@ export default function App() {
       streamSource?: StreamSource | null;
       streamStartedAt?: number | null;
     }) => {
-      const uid = currentUserRef.current?.id;
-      const activeVoice = activeVoiceChannelRef.current;
-      if (!uid || !activeVoice) return;
-      void updateVoiceStateInFirestore({
-        userId: uid,
-        serverId: activeVoice.serverId,
+      const me = currentUserRef.current;
+      const threadId = activeVoiceThreadIdRef.current;
+      if (!me || !threadId) return;
+      void updateDmVoiceStateInFirestore({
+        userId: me.id,
+        threadId,
         ...state,
       });
     },
@@ -1257,828 +238,755 @@ export default function App() {
   );
 
   const sendVoiceSignal = useCallback(
-    (toUserId: string, channelId: string, signal: WebRtcSignalPayload) => {
-      const uid = currentUserRef.current?.id;
-      if (!uid) return;
-      void sendVoiceSignalInFirestore(uid, toUserId, channelId, signal);
+    (toUserId: string, threadId: string, signal: Parameters<typeof sendVoiceSignalInFirestore>[3]) => {
+      const me = currentUserRef.current;
+      if (!me) return;
+      void sendVoiceSignalInFirestore(me.id, toUserId, threadId, signal);
     },
     [],
   );
 
-  const realtimeConnected = Boolean(currentUser) && browserOnline;
-
-  const {
-    activeVoiceChannel,
-    muted: voiceMuted,
-    serverMuted: voiceServerMuted,
-    deafened: voiceDeafened,
-    listenOnly: voiceListenOnly,
-    voiceNotice,
-    audioPlaybackBlocked,
-    voiceConnectionState,
-    voiceTransportMode,
-    voiceSettings,
-    pttActive,
-    isStreaming,
-    streamSource,
-    streamStartedAt,
-    localVideoStream,
-    remoteVideoStreams,
-    streamError,
-    localMicLevel,
-    setPttActive,
-    syncExternalServerMute,
-    dismissVoiceNotice,
-    dismissStreamError,
-    unlockAudioPlayback,
-    retryMicrophone,
-    updateVoiceSettings,
-    joinVoiceChannel,
-    leaveVoiceChannel,
-    startStream,
-    stopStream,
-    toggleMute: toggleVoiceMute,
-    toggleDeafen: toggleVoiceDeafen,
-    handleVoiceSignal,
-  } = useVoiceChat({
+  const voice = useVoiceChat({
     currentUserId: currentUser?.id ?? null,
-    wsConnected: realtimeConnected,
+    wsConnected: browserOnline,
     relaySupported: false,
-    voiceParticipantsByChannel,
+    voiceParticipantsByChannel: voiceByThread,
     sendVoiceJoin,
     sendVoiceLeave,
     sendVoiceState,
     sendVoiceSignal,
   });
 
-  voiceSignalHandlerRef.current = handleVoiceSignal;
-  activeVoiceChannelRef.current = activeVoiceChannel
-    ? { id: activeVoiceChannel.id, serverId: activeVoiceChannel.serverId }
-    : null;
-
-  // Play join/leave sound cues when other participants join or leave active voice room
+  // Ensure activeVoiceThreadIdRef mirrors activeVoiceChannel
   useEffect(() => {
-    if (!activeVoiceChannel || !currentUser) {
-      prevVoicePeerIdsRef.current.clear();
-      return;
-    }
-    const peers = (voiceParticipantsByChannel[activeVoiceChannel.id] ?? [])
-      .filter((p) => p.userId !== currentUser.id)
-      .map((p) => p.userId);
-    const nextSet = new Set(peers);
-    const prevSet = prevVoicePeerIdsRef.current;
+    activeVoiceThreadIdRef.current = voice.activeVoiceChannel?.id ?? null;
+  }, [voice.activeVoiceChannel?.id]);
 
-    if (prevSet.size > 0 || nextSet.size > 0) {
-      let joined = false;
-      let left = false;
-      for (const id of nextSet) {
-        if (!prevSet.has(id)) joined = true;
-      }
-      for (const id of prevSet) {
-        if (!nextSet.has(id)) left = true;
-      }
-      if (joined) playUiCue('voice_join');
-      else if (left) playUiCue('voice_leave');
+  // Enrich directory users, friends & threads with live effective online presence
+  const directoryUsers = useMemo<UserProfile[]>(() => {
+    const map = new Map<string, UserProfile>();
+    if (currentUser) map.set(currentUser.id, currentUser);
+    for (const rel of rawFriends) {
+      map.set(rel.peer.id, rel.peer);
     }
-    prevVoicePeerIdsRef.current = nextSet;
-  }, [activeVoiceChannel?.id, currentUser?.id, voiceParticipantsByChannel, playUiCue]);
-
-  const getPermissionsForServer = useCallback(
-    (serverId: string | null): RolePermissions => {
-      if (!currentUser || !serverId) return EMPTY_ROLE_PERMISSIONS;
-      if (
-        serverId === DEFAULT_PROTECTED_SERVER_ID &&
-        isAdminEmail(currentUser.email, Boolean(currentUser.emailVerified))
-      ) {
-        return ALL_ROLE_PERMISSIONS;
+    for (const thread of rawDmThreads) {
+      if (thread.isGroup) {
+        for (const p of thread.participantProfiles || []) {
+          map.set(p.id, p);
+        }
+      } else {
+        map.set(thread.peer.id, thread.peer);
       }
-      const srv = servers.find((s) => s.id === serverId);
-      if (!srv) return EMPTY_ROLE_PERMISSIONS;
-      const myMember = (membersByServerMap[serverId] ?? []).find((m) => m.id === currentUser.id);
-      return resolveMemberPermissions({
-        memberId: currentUser.id,
-        memberRoleIds: myMember?.roleIds ?? [],
-        serverOwnerId: srv.ownerId,
-        serverId,
-        roles: srv.roles ?? [],
-        memberEmail: currentUser.email,
-        memberEmailVerified: Boolean(currentUser.emailVerified),
-      });
-    },
-    [currentUser, servers, membersByServerMap],
+    }
+    return [...map.values()];
+  }, [currentUser, rawFriends, rawDmThreads]);
+
+  const effectiveOnlineIds = useMemo(() => {
+    const set = new Set<string>();
+    if (currentUser) set.add(currentUser.id);
+    for (const u of directoryUsers) {
+      if (isUserEffectivelyOnline(u, presenceClockMs)) {
+        set.add(u.id);
+      }
+    }
+    return set;
+  }, [currentUser, directoryUsers, presenceClockMs]);
+
+  const friends = useMemo<FriendRelation[]>(
+    () =>
+      rawFriends.map((rel) => ({
+        ...rel,
+        peer: {
+          ...rel.peer,
+          online: effectiveOnlineIds.has(rel.peer.id),
+        },
+      })),
+    [rawFriends, effectiveOnlineIds],
   );
 
-  const canModerateMemberInServer = useCallback(
-    (
-      serverId: string | null,
-      targetUserId: string,
-      action: 'kickVoice' | 'muteVoice' | 'banMembers',
-    ): boolean => {
-      if (!currentUser || !serverId) return false;
-      const srv = servers.find((s) => s.id === serverId);
-      if (!srv) return false;
-      return canModerateTargetMember({
-        actorId: currentUser.id,
-        targetId: targetUserId,
-        serverOwnerId: srv.ownerId,
-        actorPerms: getPermissionsForServer(serverId),
-        action,
-      });
-    },
-    [currentUser, servers, getPermissionsForServer],
+  const dmThreads = useMemo<DmThread[]>(
+    () =>
+      rawDmThreads.map((thread) =>
+        thread.isGroup
+          ? {
+              ...thread,
+              participantProfiles: (thread.participantProfiles || []).map((p) => ({
+                ...p,
+                online: effectiveOnlineIds.has(p.id),
+              })),
+            }
+          : {
+              ...thread,
+              peer: {
+                ...thread.peer,
+                online: effectiveOnlineIds.has(thread.peer.id),
+              },
+            },
+      ),
+    [rawDmThreads, effectiveOnlineIds],
   );
 
-  // Sync external moderator voice kick & server-mute state in real time
   useEffect(() => {
-    if (!activeVoiceChannel || !currentUser) {
-      wasInActiveVoiceRef.current = null;
+    const map = new Map<string, UserProfile>();
+    for (const u of directoryUsers) map.set(u.id, u);
+    directoryByIdRef.current = map;
+  }, [directoryUsers]);
+
+  const activeDmThread = useMemo(
+    () => dmThreads.find((t) => t.id === activeDmThreadId) ?? null,
+    [dmThreads, activeDmThreadId],
+  );
+
+  const profileCardUser = useMemo(() => {
+    if (!profileCardUserId) return null;
+    if (currentUser?.id === profileCardUserId) return currentUser;
+    const found = directoryUsers.find((u) => u.id === profileCardUserId);
+    if (!found) return null;
+    return { ...found, online: effectiveOnlineIds.has(found.id) };
+  }, [profileCardUserId, currentUser, directoryUsers, effectiveOnlineIds]);
+
+  // Firebase Auth listener
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, async (fbUser) => {
+      if (!fbUser) {
+        setCurrentUser(null);
+        setAuthChecked(true);
+        setRawDmThreads([]);
+        setRawFriends([]);
+        setVoiceByThread({});
+        setActiveDmThreadId(null);
+        setDmSubView('friends');
+        setVoiceStageOpen(false);
+        return;
+      }
+      try {
+        const profile = await ensureUserWorkspaceBootstrap(fbUser);
+        setCurrentUser(profile);
+        setBlockedAccess(null);
+      } catch (err) {
+        console.error('Bootstrap error:', err);
+        setBlockedAccess({
+          email: fbUser.email || '',
+          displayName: fbUser.displayName || undefined,
+        });
+      } finally {
+        setAuthChecked(true);
+      }
+    });
+    return () => unsub();
+  }, []);
+
+  // Online/offline presence listeners & heartbeat
+  useEffect(() => {
+    const handleOnline = () => setBrowserOnline(true);
+    const handleOffline = () => setBrowserOnline(false);
+    const handleVisibility = () => setIsTabVisible(document.visibilityState === 'visible');
+    const handleFocus = () => setIsWindowFocused(true);
+    const handleBlur = () => {
+      window.setTimeout(() => {
+        if (!document.hasFocus()) setIsWindowFocused(false);
+      }, PRESENCE_BLUR_OFFLINE_DELAY_MS);
+    };
+
+    let idleTimer: number | null = null;
+    const resetIdle = () => {
+      setIsUserIdle(false);
+      if (idleTimer !== null) window.clearTimeout(idleTimer);
+      idleTimer = window.setTimeout(() => setIsUserIdle(true), PRESENCE_IDLE_TIMEOUT_MS);
+    };
+    resetIdle();
+
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('focus', handleFocus);
+    window.addEventListener('blur', handleBlur);
+    window.addEventListener('pointerdown', resetIdle, { passive: true });
+    window.addEventListener('keydown', resetIdle, { passive: true });
+
+    const clock = window.setInterval(() => setPresenceClockMs(Date.now()), 20_000);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('focus', handleFocus);
+      window.removeEventListener('blur', handleBlur);
+      window.removeEventListener('pointerdown', resetIdle);
+      window.removeEventListener('keydown', resetIdle);
+      if (idleTimer !== null) window.clearTimeout(idleTimer);
+      window.clearInterval(clock);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!currentUser?.id) return;
+    const shouldBeOnline =
+      browserOnline &&
+      isTabVisible &&
+      (isWindowFocused || !isUserIdle) &&
+      currentUser.presenceStatus !== 'invisible' &&
+      appPreferences.showOnlineStatus;
+
+    void setUserOnlineStatus(currentUser.id, shouldBeOnline, []);
+    if (!shouldBeOnline) return;
+    const hb = window.setInterval(() => {
+      void setUserOnlineStatus(currentUser.id, true, []);
+    }, PRESENCE_HEARTBEAT_INTERVAL_MS);
+    return () => window.clearInterval(hb);
+  }, [
+    currentUser?.id,
+    currentUser?.presenceStatus,
+    browserOnline,
+    isTabVisible,
+    isWindowFocused,
+    isUserIdle,
+    appPreferences.showOnlineStatus,
+  ]);
+
+  // Core Firestore subscriptions (Self Profile, Friends, DM/Group Threads, WebRTC Voice Signals)
+  useEffect(() => {
+    if (!currentUser?.id) return;
+    const uid = currentUser.id;
+    const unsubSelf = subscribeSelfPublicProfile(uid, (profile) => {
+      if (!profile) return;
+      setCurrentUser((prev) =>
+        prev
+          ? { ...prev, ...profile, email: prev.email, emailVerified: prev.emailVerified }
+          : profile,
+      );
+    });
+    const unsubFriends = subscribeFriendships(uid, directoryByIdRef.current, (list) => {
+      setRawFriends(list);
+    });
+    const unsubDms = subscribeDmThreads(uid, directoryByIdRef.current, (threads) => {
+      setRawDmThreads(threads);
+    });
+    const unsubSignals = subscribeMyVoiceSignals(uid, (payload) => {
+      void voice.handleVoiceSignal(payload);
+    });
+
+    return () => {
+      unsubSelf();
+      unsubFriends();
+      unsubDms();
+      unsubSignals();
+    };
+  }, [currentUser?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Subscribe to voice_participants for EVERY DM/Group thread the user belongs to
+  const threadIdsKey = useMemo(
+    () =>
+      rawDmThreads
+        .map((t) => t.id)
+        .sort()
+        .join(','),
+    [rawDmThreads],
+  );
+
+  useEffect(() => {
+    if (!currentUser?.id || !threadIdsKey) {
+      setVoiceByThread({});
       return;
     }
-    const list = voiceParticipantsByChannel[activeVoiceChannel.id] ?? [];
-    const me = list.find((p) => p.userId === currentUser.id);
-    if (me) {
-      wasInActiveVoiceRef.current = activeVoiceChannel.id;
-      syncExternalServerMute(Boolean(me.serverMuted));
-    } else if (wasInActiveVoiceRef.current === activeVoiceChannel.id) {
-      wasInActiveVoiceRef.current = null;
-      setVoiceStageOpen(false);
-      playUiCue('voice_leave');
-      leaveVoiceChannel({
-        skipFirestoreDelete: true,
-        reasonNotice: 'Bir yetkili tarafından ses kanalından çıkarıldınız.',
+    const ids = threadIdsKey.split(',').filter(Boolean);
+    const unsubs = ids.map((tid) =>
+      subscribeDmVoiceParticipants(tid, (threadId, participants) => {
+        setVoiceByThread((prev) => ({
+          ...prev,
+          [threadId]: participants,
+        }));
+      }),
+    );
+    return () => {
+      for (const u of unsubs) u();
+    };
+  }, [currentUser?.id, threadIdsKey]);
+
+  // Subscribe to messages & typing for the active DM / Group thread
+  useEffect(() => {
+    if (!currentUser?.id || dmSubView !== 'thread' || !activeDmThreadId) {
+      setMessages([]);
+      setTypingUsersMap(new Map());
+      return;
+    }
+    setMessagesLoading(true);
+    const unsubMsgs = subscribeDmMessages(activeDmThreadId, (list) => {
+      setMessages(list);
+      setMessagesLoading(false);
+    });
+    const unsubTyping = subscribeTypingStatus(
+      { mode: 'dm', dmThreadId: activeDmThreadId },
+      currentUser.id,
+      (map) => setTypingUsersMap(map),
+    );
+    return () => {
+      unsubMsgs();
+      unsubTyping();
+    };
+  }, [currentUser?.id, dmSubView, activeDmThreadId]);
+
+  // Notification tracking refs so initial Firestore hydration never triggers alerts
+  const seenThreadLastMsgRef = useRef<Map<string, number> | null>(null);
+  const lastSentByMeAtRef = useRef<Map<string, number>>(new Map());
+  const seenActiveMsgIdsRef = useRef<{ threadId: string; ids: Set<string> } | null>(null);
+  const prevVoiceCountsRef = useRef<Map<string, number> | null>(null);
+
+  // Incoming voice call ringtone when another person starts a call in a DM or group thread
+  useEffect(() => {
+    if (!currentUser?.id) {
+      prevVoiceCountsRef.current = null;
+      return;
+    }
+    const keys = Object.keys(voiceByThread);
+    if (prevVoiceCountsRef.current === null) {
+      const init = new Map<string, number>();
+      for (const tid of keys) init.set(tid, voiceByThread[tid]?.length ?? 0);
+      prevVoiceCountsRef.current = init;
+      return;
+    }
+    const prev = prevVoiceCountsRef.current;
+    for (const tid of keys) {
+      const list = voiceByThread[tid] ?? [];
+      const prevCount = prev.get(tid) ?? 0;
+      prev.set(tid, list.length);
+      if (prevCount === 0 && list.length > 0 && voice.activeVoiceChannel?.id !== tid) {
+        const caller = list.find((p) => p.userId !== currentUser.id);
+        if (!caller) continue;
+        if (appPreferences.voiceJoinSound) {
+          playIncomingCallRing();
+        }
+        if (appPreferences.desktopNotifications) {
+          const thread = rawDmThreads.find((t) => t.id === tid);
+          const title = thread?.isGroup
+            ? thread.groupName || 'Grup Sohbeti'
+            : caller.displayName;
+          showDesktopNotification(title, `${caller.displayName} sesli arama başlattı.`, {
+            tag: `kora-call-${tid}`,
+            onClick: () => {
+              if (thread) void handleJoinThreadVoice(thread);
+            },
+          });
+        }
+      }
+    }
+  }, [
+    currentUser?.id,
+    voiceByThread,
+    voice.activeVoiceChannel?.id,
+    rawDmThreads,
+    appPreferences.voiceJoinSound,
+    appPreferences.desktopNotifications,
+  ]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Incoming background DM / Group notifications (fires when another thread gets a message)
+  useEffect(() => {
+    if (!currentUser?.id) {
+      seenThreadLastMsgRef.current = null;
+      return;
+    }
+    if (seenThreadLastMsgRef.current === null) {
+      const init = new Map<string, number>();
+      for (const th of rawDmThreads) {
+        init.set(th.id, th.lastMessage?.createdAt ?? 0);
+      }
+      seenThreadLastMsgRef.current = init;
+      return;
+    }
+    const prevMap = seenThreadLastMsgRef.current;
+    for (const th of rawDmThreads) {
+      const nextTs = th.lastMessage?.createdAt ?? 0;
+      const prevTs = prevMap.get(th.id) ?? 0;
+      if (nextTs > prevTs && nextTs > 0) {
+        prevMap.set(th.id, nextTs);
+        const myLastSend = lastSentByMeAtRef.current.get(th.id) ?? 0;
+        const likelyMine = Math.abs(Date.now() - myLastSend) < 5000 || Math.abs(nextTs - myLastSend) < 5000;
+        const isOpenThread = dmSubView === 'thread' && activeDmThreadId === th.id && !voiceStageOpen;
+        if (!likelyMine && !isOpenThread && appPreferences.dmNotifications) {
+          const title = th.isGroup ? th.groupName || 'Grup Sohbeti' : th.peer.displayName;
+          const body = appPreferences.messagePreviewNotification
+            ? th.lastMessage?.content || (th.lastMessage?.hasAttachments ? 'Bir ek gönderdi.' : 'Yeni mesaj')
+            : 'Yeni bir mesajın var.';
+          if (appPreferences.soundEffects) {
+            playMessageChime();
+          }
+          if (appPreferences.desktopNotifications) {
+            showDesktopNotification(title, body, {
+              tag: `kora-dm-${th.id}`,
+              onClick: () => {
+                setActiveDmThreadId(th.id);
+                setDmSubView('thread');
+                setVoiceStageOpen(false);
+              },
+            });
+          }
+        }
+      }
+    }
+  }, [
+    currentUser?.id,
+    rawDmThreads,
+    dmSubView,
+    activeDmThreadId,
+    voiceStageOpen,
+    appPreferences.dmNotifications,
+    appPreferences.soundEffects,
+    appPreferences.desktopNotifications,
+    appPreferences.messagePreviewNotification,
+  ]);
+
+  // Incoming active-thread notifications (fires only when tab unfocused or voice stage covers chat)
+  useEffect(() => {
+    if (!currentUser?.id || dmSubView !== 'thread' || !activeDmThreadId || messagesLoading) {
+      return;
+    }
+    if (!seenActiveMsgIdsRef.current || seenActiveMsgIdsRef.current.threadId !== activeDmThreadId) {
+      seenActiveMsgIdsRef.current = {
+        threadId: activeDmThreadId,
+        ids: new Set(messages.map((m) => m.id)),
+      };
+      return;
+    }
+    const seen = seenActiveMsgIdsRef.current.ids;
+    const newlyArrived = messages.filter((m) => !seen.has(m.id));
+    if (newlyArrived.length === 0) return;
+    for (const m of newlyArrived) seen.add(m.id);
+
+    const latestOther = [...newlyArrived].reverse().find((m) => m.author.id !== currentUser.id);
+    if (!latestOther || !appPreferences.dmNotifications) return;
+
+    const shouldNotify = !isTabVisible || !isWindowFocused || voiceStageOpen;
+    if (!shouldNotify) return;
+
+    if (appPreferences.soundEffects) {
+      playMessageChime();
+    }
+    if (appPreferences.desktopNotifications) {
+      const body = appPreferences.messagePreviewNotification
+        ? latestOther.content || 'Yeni bir ek gönderdi.'
+        : 'Yeni bir mesajın var.';
+      showDesktopNotification(latestOther.author.displayName, body, {
+        tag: `kora-dm-${activeDmThreadId}`,
+        onClick: () => setVoiceStageOpen(false),
       });
     }
   }, [
-    activeVoiceChannel,
     currentUser?.id,
-    voiceParticipantsByChannel,
-    syncExternalServerMute,
-    leaveVoiceChannel,
-    playUiCue,
+    dmSubView,
+    activeDmThreadId,
+    messages,
+    messagesLoading,
+    isTabVisible,
+    isWindowFocused,
+    voiceStageOpen,
+    appPreferences.dmNotifications,
+    appPreferences.soundEffects,
+    appPreferences.desktopNotifications,
+    appPreferences.messagePreviewNotification,
   ]);
 
-  // Seed default Kurucu / Admin / Yönetici / Üye roles once for owned or admin servers with no roles
-  useEffect(() => {
-    if (!currentUser) {
-      seededPresetRolesRef.current.clear();
-      return;
-    }
-    for (const srv of servers) {
-      if ((srv.roles?.length ?? 0) > 0) continue;
-      if (seededPresetRolesRef.current.has(srv.id)) continue;
-      const canSeed =
-        srv.ownerId === currentUser.id ||
-        (srv.id === DEFAULT_PROTECTED_SERVER_ID &&
-          isAdminEmail(currentUser.email, Boolean(currentUser.emailVerified)));
-      if (!canSeed) continue;
-      seededPresetRolesRef.current.add(srv.id);
-      void ensurePresetRolesInFirestore(srv, currentUser).catch(() => {});
-    }
-  }, [currentUser, servers]);
-
-  // Automatically remove leftover seeded/demo users (Deneme Kullanıcısı, Koreli, etc.) from Kora Topluluk
-  useEffect(() => {
-    if (!currentUser || purgedDemoCommunitiesRef.current) return;
-    const koraServer = servers.find((s) => s.id === DEFAULT_PROTECTED_SERVER_ID);
-    if (!koraServer) return;
-    const rawList = membersByServerMap[DEFAULT_PROTECTED_SERVER_ID] ?? [];
-    const hasDemo = rawList.some(
-      (m) => m.id !== currentUser.id && isSeededOrDemoMemberRecord(m),
-    );
-    if (!hasDemo) return;
-    const perms = getPermissionsForServer(DEFAULT_PROTECTED_SERVER_ID);
-    if (!perms.administrator && !perms.banMembers) return;
-    purgedDemoCommunitiesRef.current = true;
-    void purgeDemoMembersFromCommunityInFirestore(
-      DEFAULT_PROTECTED_SERVER_ID,
-      rawList,
-      currentUser.id,
-      koraServer.channels.map((c) => c.id),
-    ).catch(() => {});
-  }, [currentUser, servers, membersByServerMap, getPermissionsForServer]);
-
-  // Subscribe to server bans when ServerSettingsModal is open for a server where caller can view bans
-  useEffect(() => {
-    if (!currentUser || !serverSettingsId) return;
-    const perms = getPermissionsForServer(serverSettingsId);
-    if (!perms.administrator && !perms.banMembers && !perms.manageServer) return;
-    return subscribeServerBans(serverSettingsId, (bans) => {
-      setBansByServer((prev) => ({ ...prev, [serverSettingsId]: bans }));
-    });
-  }, [currentUser?.id, serverSettingsId, getPermissionsForServer]);
-
-  // Push-to-Talk keyboard binding
-  useEffect(() => {
-    if (!activeVoiceChannel || voiceSettings.inputMode !== 'ptt') {
-      setPttActive(false);
-      return;
-    }
-    const targetCode = voiceSettings.pttKey || 'Space';
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.code !== targetCode || e.repeat) return;
-      const activeEl = document.activeElement as HTMLElement | null;
-      if (
-        activeEl &&
-        (activeEl.tagName === 'INPUT' ||
-          activeEl.tagName === 'TEXTAREA' ||
-          activeEl.tagName === 'SELECT' ||
-          activeEl.isContentEditable)
-      ) {
-        return;
-      }
-      if (targetCode === 'Space') e.preventDefault();
-      setPttActive(true);
-    };
-    const handleKeyUp = (e: KeyboardEvent) => {
-      if (e.code !== targetCode) return;
-      setPttActive(false);
-    };
-    const handleBlur = () => setPttActive(false);
-
-    window.addEventListener('keydown', handleKeyDown);
-    window.addEventListener('keyup', handleKeyUp);
-    window.addEventListener('blur', handleBlur);
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-      window.removeEventListener('keyup', handleKeyUp);
-      window.removeEventListener('blur', handleBlur);
-      setPttActive(false);
-    };
-  }, [activeVoiceChannel, voiceSettings.inputMode, voiceSettings.pttKey, setPttActive]);
-
-  const totalLeftPanelWidth = channelSidebarWidth;
-
+  // Push-to-Talk keyboard shortcut
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      if (
+        voice.activeVoiceChannel &&
+        voice.voiceSettings.inputMode === 'ptt' &&
+        e.code === voice.voiceSettings.pttKey
+      ) {
+        const tag = (e.target as HTMLElement | null)?.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA') return;
         e.preventDefault();
-        setQuickSwitcherOpen((prev) => !prev);
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') {
-        e.preventDefault();
-        updateLeftPanelOpen(!leftPanelOpen);
-      } else if (e.key === 'Escape' && leftPanelOpen && window.innerWidth < 768) {
-        updateLeftPanelOpen(false);
+        voice.setPttActive(true);
+      }
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (voice.voiceSettings.inputMode === 'ptt' && e.code === voice.voiceSettings.pttKey) {
+        voice.setPttActive(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [leftPanelOpen, updateLeftPanelOpen]);
-
-  const handleStartPull = useCallback(
-    (startX: number) => {
-      const startTime = performance.now();
-      let maxDelta = 0;
-
-      const onPointerMove = (moveEvent: PointerEvent) => {
-        const deltaX = Math.max(0, moveEvent.clientX - startX);
-        if (deltaX > maxDelta) maxDelta = deltaX;
-        if (deltaX > 4) {
-          setPullOffset(Math.min(totalLeftPanelWidth, deltaX));
-        }
-      };
-
-      const finishPull = (endClientX: number) => {
-        window.removeEventListener('pointermove', onPointerMove);
-        window.removeEventListener('pointerup', onPointerUp);
-        window.removeEventListener('pointercancel', onPointerCancel);
-        setPullOffset(null);
-        const deltaX = Math.max(0, endClientX - startX);
-        const elapsed = Math.max(16, performance.now() - startTime);
-        const velocity = deltaX / elapsed;
-        if (maxDelta > 5 && shouldOpenPullDrawer(deltaX, velocity)) {
-          updateLeftPanelOpen(true);
-        }
-      };
-
-      const onPointerUp = (upEvent: PointerEvent) => finishPull(upEvent.clientX);
-      const onPointerCancel = (cancelEvent: PointerEvent) => finishPull(cancelEvent.clientX);
-
-      window.addEventListener('pointermove', onPointerMove);
-      window.addEventListener('pointerup', onPointerUp);
-      window.addEventListener('pointercancel', onPointerCancel);
-    },
-    [totalLeftPanelWidth, updateLeftPanelOpen],
-  );
-
-  const handleResizeStart = useCallback(
-    (e: ReactPointerEvent<HTMLDivElement>) => {
-      e.preventDefault();
-      const startX = e.clientX;
-      const startWidth = channelSidebarWidth;
-      setIsResizingSidebar(true);
-
-      const onPointerMove = (moveEvent: PointerEvent) => {
-        const rawWidth = startWidth + (moveEvent.clientX - startX);
-        const { width, shouldCollapse } = clampChannelSidebarWidth(rawWidth);
-        if (shouldCollapse) {
-          cleanup();
-          updateLeftPanelOpen(false);
-          return;
-        }
-        setChannelSidebarWidth(width);
-        try {
-          window.localStorage.setItem('kora_channel_sidebar_width', String(width));
-        } catch {
-          // Ignore storage errors
-        }
-      };
-
-      const cleanup = () => {
-        setIsResizingSidebar(false);
-        window.removeEventListener('pointermove', onPointerMove);
-        window.removeEventListener('pointerup', cleanup);
-        window.removeEventListener('pointercancel', cleanup);
-      };
-
-      window.addEventListener('pointermove', onPointerMove);
-      window.addEventListener('pointerup', cleanup);
-      window.addEventListener('pointercancel', cleanup);
-    },
-    [channelSidebarWidth, updateLeftPanelOpen],
-  );
-
-  const closeOnMobileViewport = () => {
-    if (window.innerWidth < 768) {
-      updateLeftPanelOpen(false);
-    }
-  };
-
-  const resolveUserProfileById = async (userId: string): Promise<UserProfile | null> => {
-    if (currentUser && userId === currentUser.id) return currentUser;
-    const cached =
-      directoryById.get(userId) ||
-      serverMembers.find((u) => u.id === userId) ||
-      friends.find((f) => f.peer.id === userId)?.peer ||
-      dmThreads.find((d) => d.peer.id === userId)?.peer;
-    if (cached) return cached;
-
-    try {
-      const snap = await resilientGetDoc(doc(firestoreDb, 'public_profiles', userId));
-      if (snap.exists()) {
-        return mapPublicProfileDoc(snap.data() as Record<string, unknown>, currentUser?.id);
-      }
-    } catch {
-      // Ignore fetch error
-    }
-    return null;
-  };
-
-  const buildInviteCard = (inviteCode: string): ServerInviteCard | null => {
-    const clean = normalizeInviteCode(inviteCode);
-    const matched =
-      servers.find((s) => normalizeInviteCode(s.inviteCode) === clean) ?? activeServer;
-    if (!matched) return null;
-    const memberCount =
-      matched.id === activeServer?.id ? Math.max(1, serverMembers.length) : 1;
-    return {
-      serverId: matched.id,
-      name: matched.name,
-      iconText: matched.iconText,
-      iconColor: matched.iconColor,
-      avatarUrl: matched.avatarUrl,
-      inviteCode: matched.inviteCode || clean,
-      memberCount,
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
     };
-  };
+  }, [voice]);
 
-  const handleSelectServer = (serverId: string) => {
-    const srv = servers.find((s) => s.id === serverId);
-    setActiveMode('server');
-    setVoiceStageOpen(false);
-    setActiveServerId(serverId);
-    setActiveDmThreadId(null);
-    setReplyTo(null);
-    setTypingMap(new Map());
-    if (srv && srv.channels.length > 0) {
-      const firstCh = srv.channels.find((c) => c.type !== 'voice') ?? srv.channels[0];
-      setActiveChannelId(firstCh.id);
-    } else {
-      setActiveChannelId(null);
-    }
-  };
+  // Filter messages when searching
+  const visibleMessages = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return messages;
+    return messages.filter(
+      (m) =>
+        m.content.toLowerCase().includes(q) ||
+        m.author.displayName.toLowerCase().includes(q) ||
+        m.attachments.some((a) => a.fileName.toLowerCase().includes(q)),
+    );
+  }, [messages, searchQuery]);
 
-  const handleServerDeleted = (deletedServerId: string) => {
-    if (activeVoiceChannelRef.current?.serverId === deletedServerId) {
-      setVoiceStageOpen(false);
-      leaveVoiceChannel();
-    }
-
-    setServerSettingsId((prev) => (prev === deletedServerId ? null : prev));
-    setChannelSettingsTarget((prev) => (prev?.serverId === deletedServerId ? null : prev));
-
-    const nextServerId = pickNextActiveServerId(serversRef.current, deletedServerId);
-    const nextServer = nextServerId
-      ? serversRef.current.find((s) => s.id === nextServerId) ?? null
-      : null;
-
-    setServers((prev) => prev.filter((s) => s.id !== deletedServerId));
-
-    if (activeServerIdRef.current === deletedServerId) {
-      setInviteModalOpen(false);
-      setChannelModalOpen(false);
-      setReplyTo(null);
-      setTypingMap(new Map());
-      setRawMessages([]);
-
-      if (nextServer) {
-        setActiveMode('server');
-        setVoiceStageOpen(false);
-        setActiveServerId(nextServer.id);
-        setActiveDmThreadId(null);
-        const firstCh =
-          nextServer.channels.find((c) => c.type !== 'voice') ?? nextServer.channels[0];
-        if (firstCh) {
-          setActiveChannelId(firstCh.id);
-        } else {
-          setActiveChannelId(null);
-        }
-      } else {
-        setActiveMode('dm');
-        setDmSubView('friends');
-        setVoiceStageOpen(false);
-        setActiveServerId(null);
-        setActiveChannelId(null);
-      }
-    }
-  };
-
-  const handleSelectChannel = (channel: Channel) => {
-    setActiveMode('server');
-    setVoiceStageOpen(false);
-    setActiveChannelId(channel.id);
-    setActiveDmThreadId(null);
-    setReplyTo(null);
-    setTypingMap(new Map());
-    closeOnMobileViewport();
-  };
-
-  const checkVoiceRoomCapacity = (channel: Channel): boolean => {
-    const count = (voiceParticipantsByChannel[channel.id] ?? []).length;
-    const alreadyInChannel = activeVoiceChannelRef.current?.id === channel.id;
-    const limit = sanitizeVoiceLimit(channel.voiceLimit);
-    if (isVoiceChannelFull(count, limit, alreadyInChannel)) {
-      setVoiceErrorBanner(
-        `"${channel.name}" ses odası dolu (${count}/${limit} kişi). Başka bir odaya geçin veya kanal limitini artırın.`,
-      );
-      return false;
-    }
-    return true;
-  };
-
-  const handleJoinVoiceChannelUi = (channel: Channel) => {
-    if (!activeServer) return;
-    if (activeVoiceChannel?.id === channel.id) {
-      setVoiceStageOpen(true);
-      closeOnMobileViewport();
-      return;
-    }
-    if (!checkVoiceRoomCapacity(channel)) return;
-    setVoiceErrorBanner(null);
-    playUiCue('voice_join');
-    void joinVoiceChannel(channel, activeServer.name);
-    if (appPreferences.autoOpenVoiceStage) {
-      setVoiceStageOpen(true);
-    }
-    closeOnMobileViewport();
-  };
-
-  const handleLeaveVoiceChannelUi = () => {
-    playUiCue('voice_leave');
-    setVoiceStageOpen(false);
-    leaveVoiceChannel();
-  };
-
-  const handleOpenGoLive = useCallback(() => {
-    dismissStreamError();
-    setGoLiveModalOpen(true);
-  }, [dismissStreamError]);
-
-  const handleWatchStreamChannel = (channel: Channel) => {
-    const srv = servers.find((s) => s.id === channel.serverId) ?? activeServer;
-    if (!srv) return;
-    if (activeVoiceChannel?.id !== channel.id) {
-      if (!checkVoiceRoomCapacity(channel)) return;
-      setVoiceErrorBanner(null);
-      playUiCue('voice_join');
-      void joinVoiceChannel(channel, srv.name);
-    }
-    setVoiceStageOpen(true);
-    closeOnMobileViewport();
-  };
-
-  const handleStartBroadcast = async (options: {
-    channelId: string;
-    source: StreamSource;
-    quality: StreamQualityPreset;
-    includeSystemAudio: boolean;
-  }): Promise<boolean> => {
-    const targetServer =
-      servers.find((s) => s.channels.some((c) => c.id === options.channelId)) ?? activeServer;
-    const targetChannel = targetServer?.channels.find((c) => c.id === options.channelId);
-    if (!targetServer || !targetChannel) return false;
-    if (!checkVoiceRoomCapacity(targetChannel)) return false;
-
-    const ok = await startStream({
-      source: options.source,
-      title: options.source === 'camera' ? 'Kamera' : 'Ekran Paylaşımı',
-      quality: options.quality,
-      includeSystemAudio: options.includeSystemAudio,
-      ensureJoined: async () => {
-        if (activeVoiceChannelRef.current?.id === targetChannel.id) {
-          return true;
-        }
-        playUiCue('voice_join');
-        return joinVoiceChannel(targetChannel, targetServer.name);
-      },
-    });
-    if (!ok) return false;
-
-    setVoiceStageOpen(true);
-    return true;
-  };
-
-  const handleSelectExplore = () => {
-    setActiveMode('explore');
-    setVoiceStageOpen(false);
-    setReplyTo(null);
-    setTypingMap(new Map());
-    closeOnMobileViewport();
-  };
-
-  const handleJoinFeaturedServer = async (entry: FeaturedServerEntry) => {
-    if (!currentUser) return;
-    const existing = servers.find((s) => s.id === entry.serverId);
-    if (existing) {
-      handleSelectServer(existing.id);
-      return;
-    }
-    const joined = await joinServerByInviteCode(currentUser, entry.inviteCode);
-    setServers((prev) => (prev.some((s) => s.id === joined.id) ? prev : [...prev, joined]));
-    setActiveMode('server');
-    setVoiceStageOpen(false);
-    setActiveServerId(joined.id);
-    if (joined.channels.length > 0) {
-      const firstNonVoice = joined.channels.find((c) => c.type !== 'voice') ?? joined.channels[0];
-      setActiveChannelId(firstNonVoice.id);
-    } else {
-      setActiveChannelId(null);
-    }
-  };
-
-  const handleActivateShowcasePackage = async () => {
-    if (!currentUser) return;
-    const ent = await activateShowcasePackageInFirestore(currentUser.id);
-    setShowcasePackage(ent);
-  };
-
-  const handleSelectDmHome = () => {
-    setActiveMode('dm');
-    setVoiceStageOpen(false);
-    setReplyTo(null);
-    setTypingMap(new Map());
-    if (activeDmThreadId) {
-      setDmSubView('thread');
-    } else if (dmThreads.length > 0) {
-      setActiveDmThreadId(dmThreads[0].id);
-      setDmSubView('thread');
-    } else {
-      setDmSubView('friends');
-    }
-  };
-
-  const handleSelectFriendsView = () => {
-    setActiveMode('dm');
+  // Handlers
+  const handleSelectFriends = useCallback(() => {
     setDmSubView('friends');
     setVoiceStageOpen(false);
+    setSearchQuery('');
     setReplyTo(null);
-    setTypingMap(new Map());
-    closeOnMobileViewport();
-  };
-
-  const handleSelectDmThread = (dmId: string) => {
-    setActiveMode('dm');
-    setDmSubView('thread');
-    setVoiceStageOpen(false);
-    setActiveDmThreadId(dmId);
-    setReplyTo(null);
-    setTypingMap(new Map());
-    closeOnMobileViewport();
-  };
-
-  const handleStartDmWithUser = async (userId: string) => {
-    if (!currentUser) return;
-    const target = await resolveUserProfileById(userId);
-    if (!target) return;
-    const thread = await startDmWithUserInFirestore(currentUser, target);
-    setRawDmThreads((prev) => {
-      if (prev.some((d) => d.id === thread.id)) return prev;
-      return [thread, ...prev];
-    });
-    setActiveMode('dm');
-    setDmSubView('thread');
-    setVoiceStageOpen(false);
-    setActiveDmThreadId(thread.id);
-    closeOnMobileViewport();
-  };
-
-  const handleStartDmByUsername = async (rawUsername: string) => {
-    if (!currentUser) return;
-    const found = await lookupUserByUsernameInFirestore(rawUsername, currentUser.id);
-    if (!found) {
-      throw new Error('Bu kullanıcı adına sahip bir hesap bulunamadı.');
-    }
-    if (found.id === currentUser.id) {
-      throw new Error('Kendinizle direkt mesaj başlatamazsınız.');
-    }
-    await handleStartDmWithUser(found.id);
-  };
-
-  const handleLoadForumReplies = useCallback((postId: string) => {
-    setActiveForumPostId(postId);
   }, []);
 
-  const handleOpenProfileById = (userId: string) => {
-    if (currentUser && userId === currentUser.id) {
-      setProfileCardUser(currentUser);
-      return;
-    }
-    const found =
-      serverMembers.find((u) => u.id === userId) ||
-      coMembers.find((u) => u.id === userId) ||
-      friends.find((f) => f.peer.id === userId)?.peer ||
-      dmThreads.find((d) => d.peer.id === userId)?.peer;
+  const handleSelectDmThread = useCallback((threadId: string) => {
+    setActiveDmThreadId(threadId);
+    setDmSubView('thread');
+    setVoiceStageOpen(false);
+    setSearchQuery('');
+    setReplyTo(null);
+  }, []);
 
-    if (found) {
-      setProfileCardUser({
-        ...found,
-        online: onlineUserIds.has(found.id),
-      });
-      return;
-    }
+  const handleJoinThreadVoice = useCallback(
+    async (thread: DmThread) => {
+      const label = thread.isGroup
+        ? thread.groupName || 'Grup Sohbeti'
+        : thread.peer.displayName;
+      setActiveDmThreadId(thread.id);
+      setDmSubView('thread');
 
-    const msgAuthor = rawMessages.find((m) => m.author.id === userId)?.author;
-    if (msgAuthor) {
-      setProfileCardUser({
-        id: msgAuthor.id,
-        username: msgAuthor.username,
-        displayName: msgAuthor.displayName,
-        avatarUrl: msgAuthor.avatarUrl,
-        bio: '',
-        online: onlineUserIds.has(msgAuthor.id),
-        createdAt: Date.now(),
-      });
-    }
-  };
+      if (voice.activeVoiceChannel?.id === thread.id) {
+        setVoiceStageOpen(true);
+        return;
+      }
 
-  const handleSendFriendRequest = async (input: { username?: string; userId?: string }) => {
-    if (!currentUser) return;
-    await sendFriendRequestInFirestore(currentUser.id, input);
-  };
-
-  const handleAcceptFriend = async (relationId: string) => {
-    await acceptFriendInFirestore(relationId);
-  };
-
-  const handleRemoveFriend = async (relationId: string) => {
-    await removeFriendInFirestore(relationId);
-  };
-
-  const handleSendInviteToUser = async (userId: string, inviteCode: string) => {
-    if (!currentUser) return;
-    const target = await resolveUserProfileById(userId);
-    if (!target) throw new Error('Kullanıcı bulunamadı.');
-    const dmThread = await startDmWithUserInFirestore(currentUser, target);
-    setRawDmThreads((prev) => {
-      if (prev.some((d) => d.id === dmThread.id)) return prev;
-      return [dmThread, ...prev];
-    });
-    const inviteCard = buildInviteCard(inviteCode);
-    await sendMessageInFirestore({
-      author: currentUser,
-      dmThreadId: dmThread.id,
-      content: inviteCard ? '' : `Sunucu davet kodu: ${normalizeInviteCode(inviteCode)}`,
-      invite: inviteCard,
-    });
-  };
-
-  const handleSendInviteToCurrentChat = async (inviteCode: string) => {
-    if (!currentUser) return;
-    const isServerChat = activeMode === 'server' && Boolean(activeServerId && activeChannelId);
-    const isDmChat = activeMode === 'dm' && Boolean(activeDmThreadId);
-    if (!isServerChat && !isDmChat) return;
-
-    const inviteCard = buildInviteCard(inviteCode);
-    const sent = await sendMessageInFirestore({
-      author: currentUser,
-      serverId: isServerChat ? activeServerId : null,
-      channelId: isServerChat ? activeChannelId : null,
-      dmThreadId: isDmChat ? activeDmThreadId : null,
-      content: inviteCard ? '' : `Sunucu davet kodu: ${normalizeInviteCode(inviteCode)}`,
-      invite: inviteCard,
-    });
-    setRawMessages((prev) => upsertMessageIdempotent(prev, sent));
-  };
-
-  const handleJoinInviteFromMessage = async (inviteCode: string, serverId: string) => {
-    if (!currentUser) return;
-    const existing = servers.find((s) => s.id === serverId);
-    if (existing) {
-      handleSelectServer(existing.id);
-      return;
-    }
-    const joined = await joinServerByInviteCode(currentUser, inviteCode);
-    setServers((prev) => (prev.some((s) => s.id === joined.id) ? prev : [...prev, joined]));
-    setActiveMode('server');
-    setActiveServerId(joined.id);
-    if (joined.channels.length > 0) {
-      const firstNonVoice =
-        joined.channels.find((c) => c.type !== 'voice') ?? joined.channels[0];
-      setActiveChannelId(firstNonVoice.id);
-    } else {
-      setActiveChannelId(null);
-    }
-  };
-
-  const handleFilesSelected = (files: FileList | File[]) => {
-    if (!currentUser) return;
-    const scope: UploadScopeTarget | null =
-      activeMode === 'server' && activeServerId
-        ? { type: 'server', id: activeServerId, uploaderId: currentUser.id }
-        : activeMode === 'dm' && activeDmThreadId
-          ? { type: 'dm', id: activeDmThreadId, uploaderId: currentUser.id }
-          : null;
-    if (!scope) return;
-
-    const arr = Array.from(files);
-    for (const file of arr) {
-      const localId = `up_${crypto.randomUUID()}`;
-      const kind = classifyAttachmentKind(file.type, file.name);
-      const previewUrl = kind === 'image' ? URL.createObjectURL(file) : undefined;
-      const abortController = new AbortController();
-
-      const initial: StagedUpload = {
-        localId,
-        file,
-        fileName: file.name || 'dosya',
-        mimeType: file.type || 'application/octet-stream',
-        sizeBytes: file.size,
-        kind,
-        progress: 0,
-        uploadedBytes: 0,
-        speedBytesPerSec: 0,
-        status: 'uploading',
-        previewUrl,
-        abortController,
+      const syntheticChannel: Channel = {
+        id: thread.id,
+        serverId: thread.id,
+        name: label,
+        topic: thread.isGroup ? 'Grup Sesli Sohbeti' : 'Birebir Sesli Görüşme',
+        type: 'voice',
+        position: 0,
+        createdAt: thread.createdAt,
       };
+      const joined = await voice.joinVoiceChannel(
+        syntheticChannel,
+        thread.isGroup ? 'Grup Sohbeti' : 'Direkt Arama',
+      );
+      if (joined) {
+        if (appPreferences.voiceJoinSound) {
+          playVoiceCallChime('join');
+        }
+        if (appPreferences.autoOpenVoiceStage) {
+          setVoiceStageOpen(true);
+        }
+      }
+    },
+    [voice, appPreferences.voiceJoinSound, appPreferences.autoOpenVoiceStage],
+  );
 
-      setStagedUploads((prev) => [...prev, initial]);
+  const handleStartDmWithUser = useCallback(
+    async (userId: string) => {
+      if (!currentUser || userId === currentUser.id) return;
+      const target =
+        directoryUsers.find((u) => u.id === userId) ||
+        friends.find((f) => f.peer.id === userId)?.peer;
+      if (!target) {
+        showToast('Kullanıcı bilgisi bulunamadı.');
+        return;
+      }
+      try {
+        const thread = await startDmWithUserInFirestore(currentUser, target);
+        setActiveDmThreadId(thread.id);
+        setDmSubView('thread');
+        setVoiceStageOpen(false);
+        setFriendsModalOpen(false);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Sohbet başlatılamadı.');
+      }
+    },
+    [currentUser, directoryUsers, friends, showToast],
+  );
 
-      uploadFileInChunks(
-        file,
-        (info) => {
-          setStagedUploads((prev) =>
-            prev.map((item) =>
-              item.localId === localId
-                ? {
-                    ...item,
-                    progress: info.progress,
-                    uploadedBytes: info.uploadedBytes,
-                    speedBytesPerSec: info.speedBytesPerSec,
-                  }
-                : item,
-            ),
-          );
-        },
-        abortController.signal,
-        scope,
-      )
-        .then((attachment) => {
-          setStagedUploads((prev) =>
-            prev.map((item) =>
-              item.localId === localId
-                ? { ...item, status: 'ready', progress: 100, attachment }
-                : item,
-            ),
-          );
-        })
-        .catch((err) => {
-          if (err instanceof DOMException && err.name === 'AbortError') return;
-          setStagedUploads((prev) =>
-            prev.map((item) =>
-              item.localId === localId
-                ? {
-                    ...item,
-                    status: 'error',
-                    errorMessage: err instanceof Error ? err.message : 'Yükleme başarısız',
-                  }
-                : item,
-            ),
-          );
-        });
-    }
-  };
+  const handleStartVoiceCallWithUser = useCallback(
+    async (userId: string) => {
+      if (!currentUser || userId === currentUser.id) return;
+      const target =
+        directoryUsers.find((u) => u.id === userId) ||
+        friends.find((f) => f.peer.id === userId)?.peer;
+      if (!target) return;
+      try {
+        const thread = await startDmWithUserInFirestore(currentUser, target);
+        await handleJoinThreadVoice(thread);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Sesli arama başlatılamadı.');
+      }
+    },
+    [currentUser, directoryUsers, friends, handleJoinThreadVoice, showToast],
+  );
 
-  const handleRemoveUpload = (localId: string) => {
+  const handleStartDmByUsername = useCallback(
+    async (rawHandle: string) => {
+      if (!currentUser) return;
+      const clean = rawHandle.trim().replace(/^@/, '');
+      if (clean.length < 3) return;
+      try {
+        const found = await lookupUserByUsernameInFirestore(clean, currentUser.id);
+        if (!found) {
+          showToast(`@${clean} kullanıcısı bulunamadı.`);
+          return;
+        }
+        if (found.id === currentUser.id) {
+          showToast('Kendinle sohbet başlatamazsın.');
+          return;
+        }
+        const thread = await startDmWithUserInFirestore(currentUser, found);
+        setActiveDmThreadId(thread.id);
+        setDmSubView('thread');
+        setVoiceStageOpen(false);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Sohbet açılamadı.');
+      }
+    },
+    [currentUser, showToast],
+  );
+
+  const handleCreateGroup = useCallback(
+    async (input: { groupName: string; groupAvatarColor: string; members: UserProfile[] }) => {
+      if (!currentUser) return;
+      const thread = await createGroupDmThreadInFirestore({
+        creator: currentUser,
+        members: input.members,
+        groupName: input.groupName,
+        groupAvatarColor: input.groupAvatarColor,
+      });
+      setActiveDmThreadId(thread.id);
+      setDmSubView('thread');
+      setVoiceStageOpen(false);
+      showToast(`"${thread.groupName}" grubu kuruldu.`);
+    },
+    [currentUser, showToast],
+  );
+
+  const handleRenameGroup = useCallback(
+    async (threadId: string, name: string) => {
+      await updateGroupDmNameInFirestore(threadId, name);
+      showToast('Grup adı güncellendi.');
+    },
+    [showToast],
+  );
+
+  const handleAddGroupMembers = useCallback(
+    async (threadId: string, memberIds: string[]) => {
+      const thread = rawDmThreads.find((t) => t.id === threadId);
+      if (!thread) return;
+      await addGroupDmMembersInFirestore(threadId, thread.participantIds || [], memberIds);
+      showToast('Arkadaş gruba eklendi.');
+    },
+    [rawDmThreads, showToast],
+  );
+
+  const handleLeaveGroup = useCallback(
+    async (threadId: string) => {
+      if (!currentUser) return;
+      const thread = rawDmThreads.find((t) => t.id === threadId);
+      if (!thread) return;
+      if (voice.activeVoiceChannel?.id === threadId) {
+        voice.leaveVoiceChannel();
+        setVoiceStageOpen(false);
+      }
+      await leaveGroupDmThreadInFirestore(threadId, thread.participantIds || [], currentUser.id);
+      if (activeDmThreadId === threadId) {
+        setActiveDmThreadId(null);
+        setDmSubView('friends');
+      }
+      showToast('Gruptan ayrıldın.');
+    },
+    [currentUser, rawDmThreads, activeDmThreadId, voice, showToast],
+  );
+
+  const handleSendFriendRequest = useCallback(
+    async (input: { username?: string; userId?: string }) => {
+      if (!currentUser) return;
+      await sendFriendRequestInFirestore(currentUser.id, input);
+    },
+    [currentUser],
+  );
+
+  const handleAcceptFriend = useCallback(async (relationId: string) => {
+    await acceptFriendInFirestore(relationId);
+  }, []);
+
+  const handleRemoveFriend = useCallback(async (relationId: string) => {
+    await removeFriendInFirestore(relationId);
+  }, []);
+
+  // File uploads scoped to DM / Group thread
+  const handleFilesSelected = useCallback(
+    (fileList: FileList | File[]) => {
+      if (!currentUser || !activeDmThreadId) return;
+      const files = Array.from(fileList);
+      for (const file of files) {
+        const localId = `up_${crypto.randomUUID()}`;
+        const kind = classifyAttachmentKind(file.type, file.name);
+        const previewUrl =
+          kind === 'image' || kind === 'video' ? URL.createObjectURL(file) : undefined;
+        const abortController = new AbortController();
+        const staged: StagedUpload = {
+          localId,
+          file,
+          fileName: file.name,
+          mimeType: file.type || 'application/octet-stream',
+          sizeBytes: file.size,
+          kind,
+          progress: 0,
+          uploadedBytes: 0,
+          speedBytesPerSec: 0,
+          status: 'uploading',
+          previewUrl,
+          abortController,
+        };
+        setStagedUploads((prev) => [...prev, staged]);
+
+        void uploadFileInChunks(
+          file,
+          (info) => {
+            setStagedUploads((prev) =>
+              prev.map((item) =>
+                item.localId === localId
+                  ? {
+                      ...item,
+                      progress: info.progress,
+                      uploadedBytes: info.uploadedBytes,
+                      speedBytesPerSec: info.speedBytesPerSec,
+                    }
+                  : item,
+              ),
+            );
+          },
+          abortController.signal,
+          { type: 'dm', id: activeDmThreadId, uploaderId: currentUser.id },
+        )
+          .then((attachment) => {
+            setStagedUploads((prev) =>
+              prev.map((item) =>
+                item.localId === localId
+                  ? { ...item, status: 'ready', progress: 100, attachment }
+                  : item,
+              ),
+            );
+          })
+          .catch((err) => {
+            setStagedUploads((prev) =>
+              prev.map((item) =>
+                item.localId === localId
+                  ? {
+                      ...item,
+                      status: 'error',
+                      errorMessage: err instanceof Error ? err.message : 'Yükleme hatası',
+                    }
+                  : item,
+              ),
+            );
+          });
+      }
+    },
+    [currentUser, activeDmThreadId],
+  );
+
+  const handleRemoveUpload = useCallback((localId: string) => {
     setStagedUploads((prev) => {
       const target = prev.find((u) => u.localId === localId);
       if (target) {
@@ -2087,1069 +995,343 @@ export default function App() {
       }
       return prev.filter((u) => u.localId !== localId);
     });
-  };
+  }, []);
 
-  const handleSendMessage = async (content: string) => {
-    if (!currentUser) return;
-    const isServerChat = activeMode === 'server' && Boolean(activeServerId && activeChannelId);
-    const isDmChat = activeMode === 'dm' && Boolean(activeDmThreadId);
-    if (!isServerChat && !isDmChat) return;
+  const handleSendMessage = useCallback(
+    async (content: string) => {
+      if (!currentUser || !activeDmThreadId) return;
+      const readyAttachments = stagedUploads
+        .filter((u) => u.status === 'ready' && u.attachment)
+        .map((u) => u.attachment as Attachment);
+      if (!content.trim() && readyAttachments.length === 0) return;
 
-    const readyAttachments = stagedUploads
-      .filter((u) => u.status === 'ready' && u.attachment)
-      .map((u) => u.attachment!);
-
-    let outboundContent = content;
-    let autoReactions: string[] | undefined;
-
-    if (content.trim().startsWith('/') && readyAttachments.length === 0) {
-      const parsedCmd = parseSlashCommand(content);
-      if (parsedCmd?.kind === 'error') {
-        throw new Error(parsedCmd.message);
-      }
-      if (parsedCmd?.kind === 'invite') {
-        if (!isServerChat || !activeServer) {
-          throw new Error('/davet komutu yalnızca bir sunucu kanalında kullanılabilir.');
+      lastSentByMeAtRef.current.set(activeDmThreadId, Date.now());
+      await sendMessageInFirestore({
+        author: currentUser,
+        dmThreadId: activeDmThreadId,
+        content,
+        replyTo,
+        attachments: readyAttachments,
+      });
+      setReplyTo(null);
+      setStagedUploads((prev) => {
+        for (const u of prev) {
+          if (u.previewUrl) URL.revokeObjectURL(u.previewUrl);
         }
-        await handleSendInviteToCurrentChat(activeServer.inviteCode);
-        return;
-      }
-      if (parsedCmd?.kind === 'message') {
-        outboundContent = parsedCmd.content;
-        autoReactions = parsedCmd.autoReactions;
-      }
-    }
+        return [];
+      });
+    },
+    [currentUser, activeDmThreadId, stagedUploads, replyTo],
+  );
 
-    const sent = await sendMessageInFirestore({
-      author: currentUser,
-      serverId: isServerChat ? activeServerId : null,
-      channelId: isServerChat ? activeChannelId : null,
-      dmThreadId: isDmChat ? activeDmThreadId : null,
-      content: outboundContent,
-      replyTo,
-      attachments: readyAttachments,
-    });
+  const handleTypingChange = useCallback(
+    (isTyping: boolean) => {
+      if (!currentUser || !activeDmThreadId || !appPreferences.sendTypingIndicator) return;
+      void setTypingInFirestore({
+        user: currentUser,
+        dmThreadId: activeDmThreadId,
+        isTyping,
+      });
+    },
+    [currentUser, activeDmThreadId, appPreferences.sendTypingIndicator],
+  );
 
-    setRawMessages((prev) => upsertMessageIdempotent(prev, sent));
-    setReplyTo(null);
-    setStagedUploads((prev) => {
-      for (const u of prev) {
-        if (u.previewUrl) URL.revokeObjectURL(u.previewUrl);
-      }
-      return [];
-    });
-
-    if (autoReactions && autoReactions.length > 0) {
-      for (const emoji of autoReactions) {
-        void toggleMessageReactionInFirestore({
-          userId: currentUser.id,
-          messageId: sent.id,
-          emoji,
-          serverId: isServerChat ? activeServerId : null,
-          channelId: isServerChat ? activeChannelId : null,
-          dmThreadId: isDmChat ? activeDmThreadId : null,
-        });
-      }
-    }
-  };
-
-  const handleSendGif = async (gifUrl: string) => {
-    if (!currentUser) return;
-    const isServerChat = activeMode === 'server' && Boolean(activeServerId && activeChannelId);
-    const isDmChat = activeMode === 'dm' && Boolean(activeDmThreadId);
-    if (!isServerChat && !isDmChat) return;
-
-    const sent = await sendMessageInFirestore({
-      author: currentUser,
-      serverId: isServerChat ? activeServerId : null,
-      channelId: isServerChat ? activeChannelId : null,
-      dmThreadId: isDmChat ? activeDmThreadId : null,
-      content: '',
-      gifUrl,
-      replyTo,
-    });
-    setRawMessages((prev) => upsertMessageIdempotent(prev, sent));
-    setReplyTo(null);
-  };
-
-  const handleToggleReaction = async (messageId: string, emoji: string) => {
-    if (!currentUser) return;
-    const isServerChat = activeMode === 'server' && Boolean(activeServerId && activeChannelId);
-    const isDmChat = activeMode === 'dm' && Boolean(activeDmThreadId);
-    if (!isServerChat && !isDmChat) return;
-
-    const uid = currentUser.id;
-    const prevMessages = rawMessages;
-    setRawMessages((prev) =>
-      prev.map((m) =>
-        m.id === messageId
-          ? { ...m, reactions: toggleReactionInList(m.reactions, emoji, uid, 25) }
-          : m,
-      ),
-    );
-
-    try {
-      await toggleMessageReactionInFirestore({
-        userId: uid,
+  const handleToggleReaction = useCallback(
+    (messageId: string, emoji: string) => {
+      if (!currentUser || !activeDmThreadId) return;
+      void toggleMessageReactionInFirestore({
+        userId: currentUser.id,
         messageId,
         emoji,
-        serverId: isServerChat ? activeServerId : null,
-        channelId: isServerChat ? activeChannelId : null,
-        dmThreadId: isDmChat ? activeDmThreadId : null,
+        dmThreadId: activeDmThreadId,
       });
-    } catch {
-      setRawMessages(prevMessages);
-      setVoiceErrorBanner('Tepki kaydedilemedi. Bağlantınızı kontrol edip tekrar deneyin.');
-    }
-  };
+    },
+    [currentUser, activeDmThreadId],
+  );
 
-  const handleEditMessage = async (messageId: string, content: string) => {
-    const isServerChat = activeMode === 'server' && Boolean(activeServerId && activeChannelId);
-    const isDmChat = activeMode === 'dm' && Boolean(activeDmThreadId);
-    if (!isServerChat && !isDmChat) return;
+  const handleEditMessage = useCallback(
+    async (messageId: string, content: string) => {
+      if (!activeDmThreadId) return;
+      await editMessageInFirestore({
+        messageId,
+        content,
+        dmThreadId: activeDmThreadId,
+      });
+    },
+    [activeDmThreadId],
+  );
 
-    await editMessageInFirestore({
-      messageId,
-      content,
-      serverId: isServerChat ? activeServerId : null,
-      channelId: isServerChat ? activeChannelId : null,
-      dmThreadId: isDmChat ? activeDmThreadId : null,
-    });
-  };
-
-  const handleDeleteMessage = async (messageId: string) => {
-    const isServerChat = activeMode === 'server' && Boolean(activeServerId && activeChannelId);
-    const isDmChat = activeMode === 'dm' && Boolean(activeDmThreadId);
-    if (!isServerChat && !isDmChat) return;
-
-    try {
+  const handleDeleteMessage = useCallback(
+    async (messageId: string) => {
+      if (!activeDmThreadId) return;
       await deleteMessageInFirestore({
         messageId,
-        serverId: isServerChat ? activeServerId : null,
-        channelId: isServerChat ? activeChannelId : null,
-        dmThreadId: isDmChat ? activeDmThreadId : null,
-      });
-      setRawMessages((prev) => prev.filter((m) => m.id !== messageId));
-    } catch {
-      setVoiceErrorBanner('Bu mesajı silme yetkiniz yok veya mesaj zaten kaldırılmış.');
-    }
-  };
-
-  const handleKickFromVoice = useCallback(
-    async (serverId: string, targetUserId: string) => {
-      if (!currentUser) return;
-      if (!canModerateMemberInServer(serverId, targetUserId, 'kickVoice')) {
-        setVoiceErrorBanner('Bu üyeyi sesten atma yetkiniz yok.');
-        return;
-      }
-      try {
-        await kickMemberFromVoiceInFirestore(serverId, targetUserId);
-      } catch (err) {
-        setVoiceErrorBanner(
-          err instanceof Error ? err.message : 'Üye ses kanalından çıkarılamadı.',
-        );
-      }
-    },
-    [currentUser, canModerateMemberInServer],
-  );
-
-  const handleToggleVoiceServerMute = useCallback(
-    async (serverId: string, targetUserId: string, nextServerMuted: boolean) => {
-      if (!currentUser) return;
-      if (!canModerateMemberInServer(serverId, targetUserId, 'muteVoice')) {
-        setVoiceErrorBanner('Bu üyeyi seste susturma yetkiniz yok.');
-        return;
-      }
-      try {
-        await setVoiceServerMuteInFirestore(serverId, targetUserId, nextServerMuted, currentUser.id);
-      } catch (err) {
-        setVoiceErrorBanner(
-          err instanceof Error ? err.message : 'Sunucu susturma durumu güncellenemedi.',
-        );
-      }
-    },
-    [currentUser, canModerateMemberInServer],
-  );
-
-  const handleKickFromServer = useCallback(
-    async (serverId: string, targetUserId: string) => {
-      if (!currentUser) return;
-      if (!canModerateMemberInServer(serverId, targetUserId, 'banMembers')) {
-        setVoiceErrorBanner('Bu üyeyi sunucudan atma yetkiniz yok.');
-        return;
-      }
-      try {
-        await kickServerMemberInFirestore(serverId, targetUserId);
-        setProfileCardUser((prev) => (prev?.id === targetUserId ? null : prev));
-      } catch (err) {
-        setVoiceErrorBanner(err instanceof Error ? err.message : 'Üye sunucudan atılamadı.');
-      }
-    },
-    [currentUser, canModerateMemberInServer],
-  );
-
-  const handleOpenBanModal = useCallback(
-    (serverId: string, targetUser: UserProfile) => {
-      if (!canModerateMemberInServer(serverId, targetUser.id, 'banMembers')) {
-        setVoiceErrorBanner('Bu üyeyi yasaklama yetkiniz yok.');
-        return;
-      }
-      const srv = servers.find((s) => s.id === serverId);
-      setBanTarget({
-        serverId,
-        serverName: srv?.name ?? 'Sunucu',
-        user: targetUser,
+        dmThreadId: activeDmThreadId,
       });
     },
-    [canModerateMemberInServer, servers],
+    [activeDmThreadId],
   );
 
-  const handleConfirmBanMember = useCallback(
-    async (targetUser: UserProfile, reason: string) => {
-      if (!currentUser || !banTarget) return;
-      await banServerMemberInFirestore(banTarget.serverId, targetUser, currentUser, reason);
-      setMembersByServerMap((prev) => ({
-        ...prev,
-        [banTarget.serverId]: (prev[banTarget.serverId] ?? []).filter(
-          (m) => m.id !== targetUser.id,
-        ),
-      }));
-      setProfileCardUser((prev) => (prev?.id === targetUser.id ? null : prev));
-    },
-    [currentUser, banTarget],
-  );
-
-  const handleUnbanMember = useCallback(
-    async (serverId: string, targetUserId: string) => {
-      try {
-        await unbanServerMemberInFirestore(serverId, targetUserId);
-      } catch (err) {
-        setVoiceErrorBanner(err instanceof Error ? err.message : 'Yasak kaldırılamadı.');
-      }
-    },
-    [],
-  );
-
-  const handleCleanupCommunityDemoMembers = useCallback(async () => {
-    if (!currentUser) return { removedMembers: 0, removedMessages: 0 };
-    const koraServer = servers.find((s) => s.id === DEFAULT_PROTECTED_SERVER_ID);
-    const rawList = membersByServerMap[DEFAULT_PROTECTED_SERVER_ID] ?? [];
-    return purgeDemoMembersFromCommunityInFirestore(
-      DEFAULT_PROTECTED_SERVER_ID,
-      rawList,
-      currentUser.id,
-      koraServer ? koraServer.channels.map((c) => c.id) : undefined,
-    );
-  }, [currentUser, servers, membersByServerMap]);
-
-  const handleLogout = async () => {
-    const uid = currentUser?.id;
-    const activeVoice = activeVoiceChannelRef.current;
-    leaveVoiceChannel();
-    if (uid && activeVoice) {
-      await leaveVoiceInFirestore(uid, activeVoice.serverId).catch(() => {});
+  const handleLogout = useCallback(async () => {
+    voice.leaveVoiceChannel();
+    if (currentUser?.id) {
+      await setUserOnlineStatus(currentUser.id, false, []);
     }
-    if (uid) {
-      try {
-        window.localStorage.removeItem(buildProfileCacheKey(uid));
-      } catch {
-        // Ignore storage errors
-      }
-      await setUserOnlineStatus(
-        uid,
-        false,
-        serversRef.current.map((s) => s.id),
-      ).catch(() => {});
-    }
-    await signOut(auth).catch(() => {});
-    setCurrentUser(null);
-    setServers([]);
-    setRawDmThreads([]);
-    setMembersByServerMap({});
-    setRawFriends([]);
-    setRawMessages([]);
-    setActiveServerId(null);
-    setActiveChannelId(null);
-    setActiveDmThreadId(null);
-  };
+    await signOut(auth);
+  }, [currentUser?.id, voice]);
+
+  const handleOpenSettings = useCallback((tab: SettingsTabId = 'voice') => {
+    setSettingsInitialTab(tab);
+    setSettingsOpen(true);
+  }, []);
 
   const handleDrop = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
-    setIsDraggingOver(false);
-    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+    setIsDragOver(false);
+    if (dmSubView === 'thread' && activeDmThreadId && e.dataTransfer?.files?.length) {
       handleFilesSelected(e.dataTransfer.files);
     }
   };
 
-  const activeServerPermissions = useMemo(
-    () => getPermissionsForServer(activeServerId),
-    [getPermissionsForServer, activeServerId],
-  );
-
-  const activeVoicePermissions = useMemo(
-    () => getPermissionsForServer(activeVoiceChannel?.serverId ?? null),
-    [getPermissionsForServer, activeVoiceChannel?.serverId],
-  );
-
-  const settingsServerPermissions = useMemo(
-    () => getPermissionsForServer(serverSettingsId),
-    [getPermissionsForServer, serverSettingsId],
-  );
-
-  const voiceParticipantIdsByServer = useMemo(() => {
-    const map: Record<string, Set<string>> = {};
-    for (const participants of Object.values(voiceParticipantsByChannel)) {
-      for (const p of participants) {
-        if (!map[p.serverId]) map[p.serverId] = new Set<string>();
-        map[p.serverId].add(p.userId);
-      }
-    }
-    return map;
-  }, [voiceParticipantsByChannel]);
-
   if (!authChecked) {
     return (
-      <div
-        data-testid="kora-splash-screen"
-        className="min-h-screen w-full bg-[var(--kora-canvas)] kora-studio-grid relative overflow-hidden flex items-center justify-center p-6 select-none"
-      >
-        <div className="relative flex flex-col items-center gap-4 text-center">
-          <KoraBrandMark size="xl" className="animate-pulse" />
-          <div className="space-y-1">
-            <h1 className="font-display text-xl font-bold tracking-tight text-white">
-              {t(appPreferences.language, 'appName')}
-            </h1>
-            <p className="text-xs text-zinc-400">{t(appPreferences.language, 'splashSubtitle')}</p>
-          </div>
-          <div className="w-44 h-1 rounded-full bg-white/[0.08] overflow-hidden">
-            <div className="h-full w-1/2 rounded-full bg-gradient-to-r from-[var(--kora-accent)] to-[var(--kora-secondary)] animate-[pulse_1.1s_ease-in-out_infinite]" />
-          </div>
-        </div>
+      <div className="h-[100dvh] w-full bg-[var(--kora-canvas)] flex flex-col items-center justify-center gap-3 text-white">
+        <KoraBrandMark size="lg" />
+        <p className="text-xs text-zinc-400">Kora Sohbet hazırlanıyor...</p>
       </div>
     );
   }
 
-  if (!currentUser) {
+  if (!currentUser || blockedAccess) {
     return (
       <AuthScreen
         blockedAccess={blockedAccess}
         language={appPreferences.language}
         colorPalette={appPreferences.colorPalette}
-        onSelectLanguage={(language) => updateAppPreferences({ language })}
+        onSelectLanguage={(lang) => updateAppPreferences({ language: lang })}
         onSelectPalette={(colorPalette) => updateAppPreferences({ colorPalette })}
         onAccessCleared={() => setBlockedAccess(null)}
         onAuthenticated={(user) => {
-          setBlockedAccess(null);
           setCurrentUser(user);
-          if (pendingUrlInviteCode) {
-            setServerModalOpen(true);
-          }
+          setBlockedAccess(null);
         }}
       />
     );
   }
 
-  const hasActiveConversation =
-    (activeMode === 'server' && Boolean(activeChannel)) ||
-    (activeMode === 'dm' && dmSubView === 'thread' && Boolean(activeDmThread));
-
-  const isSpecialChannel =
-    activeMode === 'server' &&
-    (activeChannel?.type === 'poll' || activeChannel?.type === 'forum');
-
-  const composerPlaceholder =
-    activeMode === 'server' && activeChannel
-      ? t(appPreferences.language, 'composerServerPlaceholder', { name: activeChannel.name })
-      : activeDmThread
-        ? t(appPreferences.language, 'composerDmPlaceholder', {
-            name: activeDmThread.peer.displayName,
-          })
-        : t(appPreferences.language, 'composerSelectRoomPlaceholder');
-
-  const voiceStatusLabel =
-    voiceConnectionState === 'reconnecting'
-      ? 'Yeniden bağlanıyor...'
-      : voiceConnectionState === 'connecting'
-        ? 'Bağlanıyor...'
-        : 'Ses Bağlı';
-
-  const rootSurfaceClass =
-    appPreferences.themeSurface === 'midnight'
-      ? 'bg-[var(--kora-rail)]'
-      : appPreferences.themeSurface === 'charcoal'
-        ? 'bg-[var(--kora-surface)]'
-        : 'bg-[var(--kora-canvas)]';
-
-  const effectiveVoiceStageOpen = Boolean(activeVoiceChannel && voiceStageOpen);
-
-  const canManageActiveServerRoles = Boolean(
-    activeServer &&
-      currentUser &&
-      (activeServerPermissions.administrator || activeServerPermissions.manageRoles),
-  );
-
-  const isDiscordLayout = appPreferences.sidebarLayout === 'discord';
-  const hideMembersForCommunity = shouldHideServerMembers(
-    activeMode === 'server' ? 'server' : 'dm',
-    activeServer?.id,
-  );
-  const canManageActiveChannels = Boolean(
-    activeServer &&
-      (activeServerPermissions.administrator || activeServerPermissions.manageChannels),
-  );
-  const composerWriteCheck =
-    activeMode === 'server'
-      ? canUserWriteToChannel(
-          activeChannel,
-          activeServerPermissions,
-          activeServerPermissions.administrator,
-        )
-      : { allowed: true, reason: null };
-
-  const channelSettingsServer = channelSettingsTarget
-    ? servers.find((s) => s.id === channelSettingsTarget.serverId) ?? null
-    : null;
-  const channelSettingsChannel = channelSettingsTarget
-    ? channelSettingsServer?.channels.find((c) => c.id === channelSettingsTarget.channelId) ?? null
-    : null;
-  const canManageChannelSettingsTarget = Boolean(
-    channelSettingsServer &&
-      (getPermissionsForServer(channelSettingsServer.id).administrator ||
-        getPermissionsForServer(channelSettingsServer.id).manageChannels),
-  );
-
-  const sharedSidebarProps = {
-    currentUser,
-    wsConnected: realtimeConnected,
-    servers,
-    activeMode,
-    dmSubView,
-    activeServer,
-    activeServerId,
-    activeChannelId,
-    activeDmThreadId,
-    dmThreads,
-    friends,
-    directoryUsers: coMembersWithPresence,
-    voiceParticipantsByChannel,
-    activeVoiceChannel,
-    voiceMuted,
-    voiceServerMuted,
-    voiceDeafened,
-    voiceListenOnly,
-    isStreaming,
-    canKickVoice: activeServerPermissions.administrator || activeServerPermissions.kickVoice,
-    canMuteVoice: activeServerPermissions.administrator || activeServerPermissions.muteVoice,
-    canManageChannels: canManageActiveChannels,
-    selfMonitor: voiceSettings.selfMonitor,
-    localMicLevel,
-    onToggleSelfMonitor: () =>
-      void updateVoiceSettings({ selfMonitor: !voiceSettings.selfMonitor }),
-    canModerateVoiceUser: (srvId: string, uid: string) =>
-      canModerateMemberInServer(srvId, uid, 'kickVoice') ||
-      canModerateMemberInServer(srvId, uid, 'muteVoice'),
-    onKickFromVoice: (srvId: string, uid: string) => void handleKickFromVoice(srvId, uid),
-    onToggleVoiceServerMute: (srvId: string, uid: string, nextMuted: boolean) =>
-      void handleToggleVoiceServerMute(srvId, uid, nextMuted),
-    width: channelSidebarWidth,
-    onSelectDmHome: handleSelectDmHome,
-    onSelectExplore: handleSelectExplore,
-    onSelectFriendsView: handleSelectFriendsView,
-    onSelectServer: handleSelectServer,
-    onOpenServerModal: () => setServerModalOpen(true),
-    onOpenInviteModal: () => setInviteModalOpen(true),
-    onOpenFriendsModal: () => setFriendsModalOpen(true),
-    onSelectChannel: handleSelectChannel,
-    onOpenChannelSettings: (ch: Channel) =>
-      setChannelSettingsTarget({ serverId: ch.serverId, channelId: ch.id }),
-    onJoinVoiceChannel: handleJoinVoiceChannelUi,
-    onOpenVoiceStage: () => setVoiceStageOpen(true),
-    onOpenGoLive: handleOpenGoLive,
-    onStopStream: stopStream,
-    onWatchStream: handleWatchStreamChannel,
-    onLeaveVoiceChannel: handleLeaveVoiceChannelUi,
-    onToggleVoiceMute: toggleVoiceMute,
-    onToggleVoiceDeafen: toggleVoiceDeafen,
-    onSelectDmThread: handleSelectDmThread,
-    onStartDmWithUser: (uid: string) => void handleStartDmWithUser(uid),
-    onStartDmByUsername: handleStartDmByUsername,
-    onOpenCreateChannel: (defaultType: ChannelType = 'text') => {
-      setChannelModalDefaultType(defaultType);
-      setChannelModalOpen(true);
-    },
-    onOpenServerSettings: (srvId: string) => {
-      setServerSettingsInitialTab('overview');
-      setServerSettingsId(srvId);
-    },
-    onOpenQuickProfile: () => setQuickProfileOpen(true),
-    onOpenSettingsModal: openSettingsModal,
-    language: appPreferences.language,
-    colorPalette: appPreferences.colorPalette,
-    showFloatingQuickActions: appPreferences.showFloatingQuickActions,
-    onSelectPalette: (colorPalette: AppPreferences['colorPalette']) =>
-      updateAppPreferences({ colorPalette }),
-    onSelectLanguage: (language: AppPreferences['language']) => updateAppPreferences({ language }),
-    onChangePresence: async (presenceStatus: PresenceStatus) => {
-      const updated = await updateMyProfileInFirestore(
-        currentUser,
-        {
-          displayName: currentUser.displayName,
-          bio: currentUser.bio,
-          avatarUrl: currentUser.avatarUrl,
-          bannerColor: currentUser.bannerColor,
-          bannerUrl: currentUser.bannerUrl,
-          customStatus: currentUser.customStatus,
-          statusEmoji: currentUser.statusEmoji,
-          profileTitle: currentUser.profileTitle,
-          presenceStatus,
-          accentColor: currentUser.accentColor,
-        },
-        servers.map((s) => s.id),
-      );
-      setCurrentUser(updated);
-    },
-  };
+  const activeThreadCallParticipants = activeDmThread
+    ? (voiceByThread[activeDmThread.id] ?? [])
+    : [];
+  const voiceStageParticipants = voice.activeVoiceChannel
+    ? (voiceByThread[voice.activeVoiceChannel.id] ?? [])
+    : [];
 
   return (
     <div
-      className={`h-screen w-full ${rootSurfaceClass} text-zinc-100 flex overflow-hidden relative`}
+      className="h-[100dvh] w-full bg-[var(--kora-canvas)] text-white flex overflow-hidden relative"
       onDragOver={(e) => {
-        e.preventDefault();
-        if (hasActiveConversation && !effectiveVoiceStageOpen && !isSpecialChannel) {
-          setIsDraggingOver(true);
+        if (dmSubView === 'thread' && activeDmThreadId) {
+          e.preventDefault();
+          setIsDragOver(true);
         }
       }}
       onDragLeave={(e) => {
-        if (e.currentTarget === e.target) setIsDraggingOver(false);
+        if (e.currentTarget === e.target) setIsDragOver(false);
       }}
       onDrop={handleDrop}
     >
-      {/* Drag-and-drop overlay */}
-      {isDraggingOver && (
-        <div className="fixed inset-0 z-40 bg-[var(--kora-canvas)]/88 border-2 border-dashed border-[var(--kora-accent)] m-3 rounded-2xl flex flex-col items-center justify-center pointer-events-none">
-          <UploadCloud className="w-12 h-12 text-[var(--kora-accent)] mb-3" />
-          <p className="font-display text-xl font-bold text-white">
-            Dosya veya Görselleri Buraya Bırakın
-          </p>
-          <p className="text-sm text-zinc-300 mt-1">
-            Görseller otomatik sıkıştırılır; dosyalar doğrudan bulut sohbetine eklenir.
-          </p>
-        </div>
-      )}
+      <OfflineIndicator />
 
-      {/* Discord-style permanent desktop vertical server rail + docked channel panel */}
-      {isDiscordLayout && (
-        <div className="hidden md:flex h-full shrink-0">
-          <ServerRail
-            orientation="vertical"
-            servers={servers}
-            activeMode={activeMode}
-            activeServerId={activeServerId}
-            onSelectDmHome={handleSelectDmHome}
-            onSelectExplore={handleSelectExplore}
-            onSelectServer={handleSelectServer}
-            onOpenServerModal={() => setServerModalOpen(true)}
-            onOpenServerSettings={(srvId) => {
-              setServerSettingsInitialTab('overview');
-              setServerSettingsId(srvId);
-            }}
-          />
-          <ChannelSidebar
-            {...sharedSidebarProps}
-            hideServerRail
-            isResizing={isResizingSidebar}
-            onResizeStart={handleResizeStart}
-          />
-        </div>
-      )}
-
-      {/* Collapsed Left-Edge Cursor Pull Rail (desktop in drawer mode, mobile always) */}
-      {!leftPanelOpen && (
-        <div className={isDiscordLayout ? 'md:hidden h-full shrink-0 flex' : 'h-full shrink-0 flex'}>
-          <LeftEdgePullHandle
-            activeMode={activeMode}
-            activeServer={activeServer}
-            wsConnected={realtimeConnected}
-            isDragging={pullOffset !== null}
-            onStartPull={handleStartPull}
-            onClickOpen={() => updateLeftPanelOpen(true)}
-          />
-        </div>
-      )}
-
-      {/* Live cursor-pull preview overlay while dragging from left edge */}
-      {!leftPanelOpen && pullOffset !== null && pullOffset > 4 && (
-        <div className={`fixed inset-0 z-40 pointer-events-none ${isDiscordLayout ? 'md:hidden' : ''}`}>
-          <div
-            className="absolute inset-0 bg-black transition-opacity duration-75"
-            style={{ opacity: Math.min(0.5, (pullOffset / totalLeftPanelWidth) * 0.5) }}
-          />
-          <div
-            className="relative flex h-full shadow-2xl"
-            style={{
-              width: `${totalLeftPanelWidth}px`,
-              transform: `translateX(${pullOffset - totalLeftPanelWidth}px)`,
-            }}
-          >
-            <ChannelSidebar {...sharedSidebarProps} />
+      {/* Drag & drop overlay */}
+      {isDragOver && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-6 pointer-events-none">
+          <div className="px-8 py-6 rounded-2xl border-2 border-dashed border-[var(--kora-accent)] bg-[var(--kora-surface)] text-center space-y-2">
+            <UploadCloud className="w-10 h-10 text-[var(--kora-accent)] mx-auto" />
+            <div className="text-sm font-bold text-white">Dosyayı sohbete bırak</div>
           </div>
         </div>
       )}
 
-      {/* Unified Kora Workspace Drawer (desktop in drawer mode, mobile slide-out always) */}
-      {leftPanelOpen && (
-        <div className={isDiscordLayout ? 'md:hidden' : 'contents'}>
-          <div className="fixed inset-y-0 left-0 z-40 md:static md:z-auto flex h-full shrink-0 bg-[#15171C] shadow-2xl md:shadow-none">
-            <ChannelSidebar
-              {...sharedSidebarProps}
-              isResizing={isResizingSidebar}
-              onResizeStart={handleResizeStart}
-              onCollapsePanel={() => updateLeftPanelOpen(false)}
-            />
-          </div>
-          <button
-            type="button"
-            aria-label="Menüyü kapat"
-            onClick={() => updateLeftPanelOpen(false)}
-            className="fixed inset-0 z-30 bg-black/60 md:hidden"
-          />
-        </div>
-      )}
+      {/* Redesigned DM-First Sidebar */}
+      <DmHubSidebar
+        currentUser={currentUser}
+        dmThreads={dmThreads}
+        friends={friends}
+        onlineUserIds={effectiveOnlineIds}
+        activeDmThreadId={activeDmThreadId}
+        friendsViewActive={dmSubView === 'friends'}
+        voiceStageActive={voiceStageOpen}
+        voiceParticipantsByChannel={voiceByThread}
+        activeVoiceChannel={voice.activeVoiceChannel}
+        voiceConnectionState={voice.voiceConnectionState}
+        muted={voice.muted}
+        deafened={voice.deafened}
+        selfMonitor={voice.voiceSettings.selfMonitor}
+        voiceTonePreset={voice.voiceSettings.voiceTonePreset}
+        localMicLevel={voice.localMicLevel}
+        mobileOpen={mobileMenuOpen}
+        onCloseMobile={() => setMobileMenuOpen(false)}
+        onSelectFriends={handleSelectFriends}
+        onSelectDmThread={handleSelectDmThread}
+        onJoinThreadVoice={(t) => void handleJoinThreadVoice(t)}
+        onOpenCreateGroup={() => setCreateGroupOpen(true)}
+        onOpenAddFriend={() => setFriendsModalOpen(true)}
+        onStartDmByUsername={handleStartDmByUsername}
+        onOpenVoiceStage={() => setVoiceStageOpen(true)}
+        onToggleMute={voice.toggleMute}
+        onToggleDeafen={voice.toggleDeafen}
+        onToggleSelfMonitor={() =>
+          void voice.updateVoiceSettings({ selfMonitor: !voice.voiceSettings.selfMonitor })
+        }
+        onCycleVoiceTone={() =>
+          void voice.updateVoiceSettings({
+            voiceTonePreset: nextVoiceTonePreset(voice.voiceSettings.voiceTonePreset),
+          })
+        }
+        onLeaveVoice={() => {
+          if (appPreferences.voiceJoinSound) {
+            playVoiceCallChime('leave');
+          }
+          voice.leaveVoiceChannel();
+          setVoiceStageOpen(false);
+        }}
+        onOpenSettings={handleOpenSettings}
+      />
 
-      {/* Main Chat Viewport */}
-      <main className={`flex-1 min-w-0 flex flex-col h-full ${rootSurfaceClass}`}>
+      {/* Main Content Area */}
+      <main className="flex-1 flex flex-col min-w-0 min-h-0 bg-[var(--kora-canvas)]">
         <ChatHeader
-          activeMode={activeMode}
           dmSubView={dmSubView}
-          channel={activeChannel}
           dmThread={activeDmThread}
+          activeCallCount={activeThreadCallParticipants.length}
           searchQuery={searchQuery}
           onChangeSearchQuery={setSearchQuery}
-          showMemberSidebar={showMemberSidebar}
-          onToggleMemberSidebar={() => {
-            if (window.innerWidth >= 1024) setShowMemberSidebar((v) => !v);
-            else setMobileMembersOpen((v) => !v);
-          }}
-          hideMemberToggle={hideMembersForCommunity}
-          leftPanelOpen={leftPanelOpen}
-          onToggleLeftPanel={() => updateLeftPanelOpen(!leftPanelOpen)}
-          discordDockedDesktop={isDiscordLayout}
-          canManageChannels={canManageActiveChannels}
-          onOpenChannelSettings={
-            activeChannel
-              ? () =>
-                  setChannelSettingsTarget({
-                    serverId: activeChannel.serverId,
-                    channelId: activeChannel.id,
-                  })
-              : undefined
-          }
-          onOpenQuickSwitcher={() => setQuickSwitcherOpen(true)}
-          activeVoiceChannel={activeVoiceChannel}
-          voiceStageOpen={effectiveVoiceStageOpen}
+          onToggleMobileMenu={() => setMobileMenuOpen(true)}
+          onStartVoiceCall={(thread) => void handleJoinThreadVoice(thread)}
+          onOpenGroupMembers={() => setGroupMembersOpen(true)}
+          activeVoiceChannel={voice.activeVoiceChannel}
+          voiceStageOpen={voiceStageOpen}
           onOpenVoiceStage={() => setVoiceStageOpen(true)}
-          currentUser={currentUser}
-          wsConnected={realtimeConnected}
           language={appPreferences.language}
-          colorPalette={appPreferences.colorPalette}
-          showFloatingQuickActions={appPreferences.showFloatingQuickActions}
-          voiceMuted={voiceMuted}
-          voiceDeafened={voiceDeafened}
-          onToggleVoiceMute={toggleVoiceMute}
-          onToggleVoiceDeafen={toggleVoiceDeafen}
-          onSelectPalette={sharedSidebarProps.onSelectPalette}
-          onSelectLanguage={sharedSidebarProps.onSelectLanguage}
-          onChangePresence={sharedSidebarProps.onChangePresence}
-          onOpenQuickProfile={() => setQuickProfileOpen(true)}
-          onOpenSettingsModal={openSettingsModal}
         />
 
-        {!effectiveVoiceStageOpen && (activeVoiceChannel || voiceNotice || voiceErrorBanner) && (
-          <div className="px-3 sm:px-4 py-2 bg-[var(--kora-header)]/95 backdrop-blur-md border-b border-[var(--kora-secondary)]/25 flex flex-wrap items-center justify-between gap-2 sm:gap-3 shrink-0">
-            <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 flex-1">
-              {activeVoiceChannel && (
-                <>
-                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--kora-secondary)] min-w-0">
-                    <AudioLines className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">{activeVoiceChannel.name}</span>
-                  </span>
-                  <span className="hidden sm:inline text-zinc-600 shrink-0" aria-hidden="true">
-                    ·
-                  </span>
-                  <span className="text-[11px] font-medium text-[var(--kora-secondary)] shrink-0 whitespace-nowrap">
-                    {voiceStatusLabel}
-                  </span>
-                  <span className="hidden sm:inline text-zinc-600 shrink-0" aria-hidden="true">
-                    ·
-                  </span>
-                  <span className="text-[11px] sm:text-xs text-zinc-400 font-mono-nums shrink-0 whitespace-nowrap">
-                    {formatVoiceHeaderRoomMeta(
-                      voiceParticipantsByChannel[activeVoiceChannel.id]?.length ?? 1,
-                      activeVoiceChannel.voiceLimit,
-                    )}
-                  </span>
-                </>
-              )}
-              {(voiceErrorBanner || voiceNotice) && (
-                <span
-                  className="text-xs text-amber-200 truncate"
-                  title={voiceErrorBanner || voiceNotice || ''}
-                >
-                  {voiceErrorBanner || voiceNotice}
-                </span>
-              )}
-            </div>
-
-            <div className="flex items-center gap-1.5 shrink-0">
-              {audioPlaybackBlocked && activeVoiceChannel && (
-                <button
-                  type="button"
-                  onClick={() => void unlockAudioPlayback()}
-                  className="px-2.5 py-1 rounded-lg bg-[var(--kora-accent)] hover:bg-[var(--kora-accent-hover)] text-[var(--kora-accent-fg)] text-xs font-bold flex items-center gap-1 whitespace-nowrap transition-colors cursor-pointer"
-                >
-                  <Volume2 className="w-3.5 h-3.5 shrink-0" />
-                  <span>Sesi Etkinleştir</span>
-                </button>
-              )}
-
-              {voiceListenOnly && activeVoiceChannel && (
-                <button
-                  type="button"
-                  onClick={() => void retryMicrophone()}
-                  className="px-2.5 py-1 rounded-lg bg-[var(--kora-secondary)] hover:opacity-90 text-[#04141c] text-xs font-bold flex items-center gap-1 whitespace-nowrap transition-opacity cursor-pointer"
-                >
-                  <Mic className="w-3.5 h-3.5 shrink-0" />
-                  <span>Mikrofonu Bağla</span>
-                </button>
-              )}
-
-              {activeVoiceChannel && (
-                <>
-                  <button
-                    type="button"
-                    data-testid="voice-bar-self-monitor-btn"
-                    onClick={() =>
-                      void updateVoiceSettings({ selfMonitor: !voiceSettings.selfMonitor })
-                    }
-                    aria-pressed={voiceSettings.selfMonitor}
-                    title="Kendi sesini kulaklıktan canlı duy"
-                    className={`px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer ${
-                      voiceSettings.selfMonitor
-                        ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-fg)]'
-                        : 'bg-[var(--kora-elevated)] text-zinc-200 hover:bg-white/[0.1]'
-                    }`}
-                  >
-                    <Volume2 className="w-3.5 h-3.5 shrink-0" />
-                    <span className="hidden md:inline">
-                      {voiceSettings.selfMonitor ? 'Sesimi Duy: Açık' : 'Sesimi Duy'}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    data-testid="voice-bar-screen-share-btn"
-                    onClick={() => (isStreaming ? stopStream() : handleOpenGoLive())}
-                    className={`px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer ${
-                      isStreaming
-                        ? 'bg-rose-500 text-white hover:bg-rose-400'
-                        : 'bg-[var(--kora-secondary-soft)] text-[var(--kora-secondary)] hover:opacity-90 border border-[var(--kora-secondary)]/35'
-                    }`}
-                  >
-                    {isStreaming ? (
-                      <MonitorOff className="w-3.5 h-3.5 shrink-0" />
-                    ) : (
-                      <MonitorUp className="w-3.5 h-3.5 shrink-0" />
-                    )}
-                    <span className="hidden sm:inline">
-                      {isStreaming ? 'Paylaşımı Durdur' : 'Ekran Paylaş'}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={toggleVoiceMute}
-                    aria-label={
-                      voiceServerMuted
-                        ? 'Yetkili tarafından seste susturuldunuz'
-                        : voiceMuted
-                          ? 'Mikrofonu aç'
-                          : 'Mikrofonu kapat'
-                    }
-                    title={voiceServerMuted ? 'Yetkili tarafından seste susturuldunuz' : undefined}
-                    className={`px-2.5 py-1 rounded-lg text-xs font-medium flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer ${
-                      voiceServerMuted
-                        ? 'bg-rose-500/25 text-rose-200 cursor-not-allowed'
-                        : voiceMuted
-                          ? 'bg-rose-500/20 text-rose-200 hover:bg-rose-500/30'
-                          : 'bg-[var(--kora-elevated)] text-zinc-200 hover:bg-white/[0.1]'
-                    }`}
-                  >
-                    {voiceMuted || voiceServerMuted ? (
-                      <MicOff className="w-3.5 h-3.5 shrink-0" />
-                    ) : (
-                      <Mic className="w-3.5 h-3.5 shrink-0" />
-                    )}
-                    <span className="hidden sm:inline">
-                      {voiceServerMuted ? 'Yetkili Susturdu' : voiceMuted ? 'Sessiz' : 'Mikrofon'}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={toggleVoiceDeafen}
-                    aria-label={voiceDeafened ? 'Kulaklığı aç' : 'Kulaklığı kapat'}
-                    className={`px-2.5 py-1 rounded-lg text-xs font-medium flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer ${
-                      voiceDeafened
-                        ? 'bg-rose-500/20 text-rose-200 hover:bg-rose-500/30'
-                        : 'bg-[var(--kora-elevated)] text-zinc-200 hover:bg-white/[0.1]'
-                    }`}
-                  >
-                    {voiceDeafened ? (
-                      <HeadphoneOff className="w-3.5 h-3.5 shrink-0" />
-                    ) : (
-                      <Headphones className="w-3.5 h-3.5 shrink-0" />
-                    )}
-                    <span className="hidden sm:inline">
-                      {voiceDeafened ? 'Sağır' : 'Kulaklık'}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => openSettingsModal('voice')}
-                    aria-label="Ses ayarlarını aç"
-                    title="Ses ayarları"
-                    className="p-1.5 rounded-lg bg-[var(--kora-elevated)] hover:bg-white/[0.1] text-zinc-300 hover:text-white transition-colors cursor-pointer"
-                  >
-                    <Settings className="w-3.5 h-3.5" />
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleLeaveVoiceChannelUi}
-                    aria-label="Sesli sohbetten çık"
-                    className="px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-xs font-medium text-rose-200 flex items-center gap-1 whitespace-nowrap transition-colors"
-                  >
-                    <PhoneOff className="w-3.5 h-3.5 shrink-0" />
-                    <span className="hidden sm:inline">Ayrıl</span>
-                  </button>
-                </>
-              )}
-
-              {(voiceErrorBanner || voiceNotice) && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setVoiceErrorBanner(null);
-                    dismissVoiceNotice();
-                  }}
-                  aria-label="Bildirimi kapat"
-                  className="p-1 rounded text-zinc-400 hover:text-white"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
-          </div>
-        )}
-
-        {effectiveVoiceStageOpen && activeVoiceChannel ? (
+        {/* Voice Stage takes center stage when open */}
+        {voiceStageOpen && voice.activeVoiceChannel ? (
           <VoiceStageView
-            channel={activeVoiceChannel}
-            participants={voiceParticipantsByChannel[activeVoiceChannel.id] ?? []}
+            channel={voice.activeVoiceChannel}
+            participants={voiceStageParticipants}
             currentUserId={currentUser.id}
-            muted={voiceMuted}
-            serverMuted={voiceServerMuted}
-            deafened={voiceDeafened}
-            listenOnly={voiceListenOnly}
-            inputMode={voiceSettings.inputMode}
-            pttKey={voiceSettings.pttKey}
-            pttActive={pttActive}
-            connectionState={voiceConnectionState}
-            transportMode={voiceTransportMode}
-            audioPlaybackBlocked={audioPlaybackBlocked}
-            isStreaming={isStreaming}
-            streamSource={streamSource}
-            streamStartedAt={streamStartedAt}
-            localVideoStream={localVideoStream}
-            remoteVideoStreams={remoteVideoStreams}
-            streamError={streamError}
-            voiceNotice={voiceNotice}
-            onDismissVoiceNotice={dismissVoiceNotice}
-            canKickVoice={activeVoicePermissions.administrator || activeVoicePermissions.kickVoice}
-            canMuteVoice={activeVoicePermissions.administrator || activeVoicePermissions.muteVoice}
-            canBanMembers={activeVoicePermissions.administrator || activeVoicePermissions.banMembers}
-            selfMonitor={voiceSettings.selfMonitor}
-            noiseSuppressionLevel={voiceSettings.noiseSuppressionLevel}
-            localMicLevel={localMicLevel}
+            muted={voice.muted}
+            serverMuted={voice.serverMuted}
+            deafened={voice.deafened}
+            listenOnly={voice.listenOnly}
+            inputMode={voice.voiceSettings.inputMode}
+            pttKey={voice.voiceSettings.pttKey}
+            pttActive={voice.pttActive}
+            connectionState={voice.voiceConnectionState}
+            transportMode={voice.voiceTransportMode}
+            audioPlaybackBlocked={voice.audioPlaybackBlocked}
+            isStreaming={voice.isStreaming}
+            streamSource={voice.streamSource}
+            streamStartedAt={voice.streamStartedAt}
+            localVideoStream={voice.localVideoStream}
+            remoteVideoStreams={voice.remoteVideoStreams}
+            streamError={voice.streamError}
+            voiceNotice={voice.voiceNotice}
+            selfMonitor={voice.voiceSettings.selfMonitor}
+            noiseSuppressionLevel={voice.voiceSettings.noiseSuppressionLevel}
+            voiceTonePreset={voice.voiceSettings.voiceTonePreset}
+            localMicLevel={voice.localMicLevel}
             onToggleSelfMonitor={() =>
-              void updateVoiceSettings({ selfMonitor: !voiceSettings.selfMonitor })
+              void voice.updateVoiceSettings({ selfMonitor: !voice.voiceSettings.selfMonitor })
             }
             onCycleNoiseSuppression={() =>
-              void updateVoiceSettings({
+              void voice.updateVoiceSettings({
                 noiseSuppressionLevel: nextNoiseSuppressionLevel(
-                  voiceSettings.noiseSuppressionLevel,
+                  voice.voiceSettings.noiseSuppressionLevel,
                 ),
               })
             }
-            canModerateUser={(uid) =>
-              canModerateMemberInServer(activeVoiceChannel.serverId, uid, 'kickVoice') ||
-              canModerateMemberInServer(activeVoiceChannel.serverId, uid, 'muteVoice') ||
-              canModerateMemberInServer(activeVoiceChannel.serverId, uid, 'banMembers')
+            onSelectVoiceTonePreset={(preset: VoiceTonePreset) =>
+              void voice.updateVoiceSettings({ voiceTonePreset: preset })
             }
-            onKickParticipant={(uid) => void handleKickFromVoice(activeVoiceChannel.serverId, uid)}
-            onToggleParticipantMute={(uid, nextMuted) =>
-              void handleToggleVoiceServerMute(activeVoiceChannel.serverId, uid, nextMuted)
-            }
-            onBanParticipant={(uid) => {
-              const target =
-                directoryById.get(uid) ??
-                (cleanMembersByServerMap[activeVoiceChannel.serverId] ?? []).find(
-                  (m) => m.id === uid,
-                );
-              if (target) handleOpenBanModal(activeVoiceChannel.serverId, target);
+            onDismissStreamError={voice.dismissStreamError}
+            onDismissVoiceNotice={voice.dismissVoiceNotice}
+            onOpenGoLive={() => setGoLiveModalOpen(true)}
+            onStopStream={voice.stopStream}
+            onUnlockAudio={() => void voice.unlockAudioPlayback()}
+            onRetryMicrophone={() => void voice.retryMicrophone()}
+            onToggleMute={voice.toggleMute}
+            onToggleDeafen={voice.toggleDeafen}
+            onLeave={() => {
+              if (appPreferences.voiceJoinSound) {
+                playVoiceCallChime('leave');
+              }
+              voice.leaveVoiceChannel();
+              setVoiceStageOpen(false);
             }}
-            onDismissStreamError={dismissStreamError}
-            onOpenGoLive={handleOpenGoLive}
-            onStopStream={stopStream}
-            onUnlockAudio={() => void unlockAudioPlayback()}
-            onRetryMicrophone={() => void retryMicrophone()}
-            onToggleMute={toggleVoiceMute}
-            onToggleDeafen={toggleVoiceDeafen}
-            onLeave={handleLeaveVoiceChannelUi}
             onBackToChat={() => setVoiceStageOpen(false)}
-            onOpenVoiceSettings={() => openSettingsModal('voice')}
-            onOpenProfile={handleOpenProfileById}
-            directoryUsers={[currentUser, ...coMembersWithPresence]}
+            onOpenVoiceSettings={() => handleOpenSettings('voice')}
+            onOpenProfile={(uid) => setProfileCardUserId(uid)}
+            playCallRingtone={appPreferences.voiceJoinSound}
+            directoryUsers={directoryUsers}
           />
-        ) : activeMode === 'explore' ? (
-          <FeaturedServersView
-            featuredServers={featuredServers}
-            joinedServers={servers}
-            showcasePackage={showcasePackage}
-            onJoinFeaturedServer={handleJoinFeaturedServer}
-            onOpenJoinedServer={handleSelectServer}
-            onActivateShowcasePackage={handleActivateShowcasePackage}
-            onOpenCreateServer={() => setServerModalOpen(true)}
-          />
-        ) : activeMode === 'dm' && dmSubView === 'friends' ? (
+        ) : dmSubView === 'friends' || !activeDmThread ? (
           <FriendsView
             friends={friends}
-            directoryUsers={coMembersWithPresence}
+            directoryUsers={directoryUsers}
             currentUserId={currentUser.id}
-            activeServer={activeServer}
             onSendFriendRequest={handleSendFriendRequest}
             onAcceptFriend={handleAcceptFriend}
             onRemoveFriend={handleRemoveFriend}
             onStartDm={(uid) => void handleStartDmWithUser(uid)}
-            onOpenProfile={(u) => setProfileCardUser(u)}
-            onInviteToServer={handleSendInviteToUser}
-          />
-        ) : !hasActiveConversation ? (
-          <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">
-            <h2 className="font-display text-xl font-bold text-white">
-              {activeMode === 'dm'
-                ? t(appPreferences.language, 'startDmHeading')
-                : t(appPreferences.language, 'selectRoomHeading')}
-            </h2>
-            <p className="text-sm text-zinc-400 mt-1.5 max-w-md">
-              {activeMode === 'dm'
-                ? t(appPreferences.language, 'startDmDesc')
-                : t(appPreferences.language, 'selectRoomDesc')}
-            </p>
-          </div>
-        ) : activeMode === 'server' && activeChannel?.type === 'poll' ? (
-          <PollChannelView
-            channel={activeChannel}
-            polls={pollsByChannel[activeChannel.id] ?? []}
-            loading={pollsLoading}
-            currentUser={currentUser}
-            timeFormat={appPreferences.timeFormat}
-            onPollCreated={(poll) =>
-              setPollsByChannel((prev) => {
-                const list = prev[poll.channelId] ?? [];
-                if (list.some((p) => p.id === poll.id)) return prev;
-                return { ...prev, [poll.channelId]: [poll, ...list] };
-              })
-            }
-            onPollUpdated={(poll) =>
-              setPollsByChannel((prev) => ({
-                ...prev,
-                [poll.channelId]: (prev[poll.channelId] ?? []).map((p) =>
-                  p.id === poll.id ? poll : p,
-                ),
-              }))
-            }
-            onOpenProfile={handleOpenProfileById}
-          />
-        ) : activeMode === 'server' && activeChannel?.type === 'forum' ? (
-          <ForumChannelView
-            channel={activeChannel}
-            currentUser={currentUser}
-            posts={forumPostsByChannel[activeChannel.id] ?? []}
-            repliesByPost={forumRepliesByPost}
-            loading={forumLoading}
-            timeFormat={appPreferences.timeFormat}
-            onPostCreated={(post) =>
-              setForumPostsByChannel((prev) => {
-                const list = prev[post.channelId] ?? [];
-                if (list.some((p) => p.id === post.id)) return prev;
-                return { ...prev, [post.channelId]: [post, ...list] };
-              })
-            }
-            onPostUpdated={(post) =>
-              setForumPostsByChannel((prev) => ({
-                ...prev,
-                [post.channelId]: (prev[post.channelId] ?? []).map((p) =>
-                  p.id === post.id ? post : p,
-                ),
-              }))
-            }
-            onReplyCreated={(postId, reply, updatedPost) => {
-              setForumRepliesByPost((prev) => {
-                const list = prev[postId] ?? [];
-                if (list.some((r) => r.id === reply.id)) return prev;
-                return { ...prev, [postId]: [...list, reply] };
-              });
-              if (updatedPost) {
-                setForumPostsByChannel((prev) => ({
-                  ...prev,
-                  [updatedPost.channelId]: (prev[updatedPost.channelId] ?? []).map((p) =>
-                    p.id === updatedPost.id ? updatedPost : p,
-                  ),
-                }));
-              }
-            }}
-            onLoadReplies={handleLoadForumReplies}
-            onOpenProfile={handleOpenProfileById}
+            onStartVoiceCall={(uid) => void handleStartVoiceCallWithUser(uid)}
+            onOpenCreateGroup={() => setCreateGroupOpen(true)}
+            onOpenProfile={(user) => setProfileCardUserId(user.id)}
           />
         ) : (
-          <>
+          <div className="flex-1 flex flex-col min-h-0">
+            {/* Live Active Call Banner inside DM/Group chat */}
+            {activeThreadCallParticipants.length > 0 &&
+              voice.activeVoiceChannel?.id !== activeDmThread.id && (
+                <div className="px-4 py-2.5 bg-[var(--kora-secondary-soft)]/80 border-b border-[var(--kora-secondary)]/35 flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+                  <div className="flex items-center gap-2.5 text-xs">
+                    <Volume2 className="w-4 h-4 text-[var(--kora-secondary)] animate-pulse shrink-0" />
+                    <span className="font-semibold text-white">
+                      Sesli görüşme devam ediyor ({activeThreadCallParticipants.length} kişi)
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleJoinThreadVoice(activeDmThread)}
+                    className="px-3.5 py-1.5 rounded-xl bg-[var(--kora-secondary)] hover:opacity-90 text-[var(--kora-secondary-fg)] text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Phone className="w-3.5 h-3.5" />
+                    <span>Sese Katıl</span>
+                  </button>
+                </div>
+              )}
+
             <MessageList
-              messages={messages}
+              messages={visibleMessages}
               currentUserId={currentUser.id}
-              servers={servers}
               loading={messagesLoading}
               emptyTitle={
-                activeMode === 'server' && activeChannel
-                  ? t(appPreferences.language, 'emptyRoomTitle', { name: activeChannel.name })
-                  : t(appPreferences.language, 'emptyDmTitle', {
-                      name: activeDmThread?.peer.displayName ?? '',
-                    })
+                activeDmThread.isGroup
+                  ? `${activeDmThread.groupName || 'Grup Sohbeti'} hazır!`
+                  : `${activeDmThread.peer.displayName} ile ilk mesajını yaz`
               }
-              emptySubtitle={t(appPreferences.language, 'emptyChatSubtitle')}
-              typingUsers={[...typingMap.values()]}
+              emptySubtitle={
+                activeDmThread.isGroup
+                  ? 'Mesajlaş, dosya paylaş veya sağ üstteki arama tuşuyla birlikte sese gir.'
+                  : 'Anlık mesajlaş, fotoğraf paylaş veya tek tıkla sesli görüşme başlat.'
+              }
+              typingUsers={[...typingUsersMap.values()]}
               compactMode={appPreferences.compactMode}
-              channelType={activeMode === 'server' ? activeChannel?.type : 'text'}
               fontSize={appPreferences.fontSize}
               timeFormat={appPreferences.timeFormat}
               showAvatars={appPreferences.showAvatars}
               largeMediaPreview={appPreferences.largeMediaPreview}
-              canModerateMessages={
-                activeMode === 'server'
-                  ? activeServerPermissions.administrator || activeServerPermissions.manageMessages
-                  : false
-              }
               language={appPreferences.language}
               onReply={(msg) => setReplyTo(msg)}
               onToggleReaction={handleToggleReaction}
@@ -3158,456 +1340,140 @@ export default function App() {
               onOpenLightbox={(attachment, authorName, createdAt) =>
                 setLightboxItem({ attachment, authorName, createdAt })
               }
-              onOpenProfile={handleOpenProfileById}
-              onJoinInvite={(inviteCode, serverId) =>
-                void handleJoinInviteFromMessage(inviteCode, serverId)
-              }
+              onOpenProfile={(uid) => setProfileCardUserId(uid)}
             />
 
             <MessageComposer
-              placeholder={composerPlaceholder}
+              placeholder={
+                activeDmThread.isGroup
+                  ? `${activeDmThread.groupName || 'Grup'} sohbetine mesaj yaz...`
+                  : `@${activeDmThread.peer.username} kullanıcısına mesaj yaz...`
+              }
               replyTo={replyTo}
               onCancelReply={() => setReplyTo(null)}
               stagedUploads={stagedUploads}
               onFilesSelected={handleFilesSelected}
               onRemoveUpload={handleRemoveUpload}
               onSendMessage={handleSendMessage}
-              onSendGif={handleSendGif}
+              onTypingChange={handleTypingChange}
               enterToSend={appPreferences.enterToSend}
-              activeMode={activeMode === 'server' ? 'server' : 'dm'}
-              disabledReason={composerWriteCheck.allowed ? null : composerWriteCheck.reason}
               language={appPreferences.language}
-              mentionMembers={
-                activeMode === 'server'
-                  ? serverMembers.filter((m) => m.id !== currentUser.id)
-                  : activeDmThread
-                    ? [activeDmThread.peer]
-                    : []
-              }
-              mentionRoles={activeMode === 'server' ? (activeServer?.roles ?? []) : []}
-              onTypingChange={(isTyping) => {
-                if (!appPreferences.sendTypingIndicator && isTyping) return;
-                void setTypingInFirestore({
-                  user: currentUser,
-                  serverId: activeMode === 'server' ? activeServerId : null,
-                  channelId: activeMode === 'server' ? activeChannelId : null,
-                  dmThreadId: activeMode === 'dm' ? activeDmThreadId : null,
-                  isTyping,
-                });
-              }}
             />
-          </>
+          </div>
         )}
       </main>
 
-      {/* Right Member / Info Sidebar (Hidden only for Kora Topluluk server) */}
-      {!hideMembersForCommunity &&
-        showMemberSidebar &&
-        hasActiveConversation &&
-        !effectiveVoiceStageOpen && (
-          <MemberSidebar
-            activeMode={activeMode === 'server' ? 'server' : 'dm'}
-            members={serverMembers}
-            serverRoles={activeServer?.roles ?? []}
-            canManageRoles={canManageActiveServerRoles}
-            canKickVoice={activeServerPermissions.administrator || activeServerPermissions.kickVoice}
-            canBanMembers={activeServerPermissions.administrator || activeServerPermissions.banMembers}
-            canModerateUser={(uid) =>
-              Boolean(
-                activeServerId &&
-                  (canModerateMemberInServer(activeServerId, uid, 'kickVoice') ||
-                    canModerateMemberInServer(activeServerId, uid, 'banMembers')),
-              )
-            }
-            voiceParticipantIds={
-              activeServerId ? voiceParticipantIdsByServer[activeServerId] : undefined
-            }
-            onKickFromVoice={(uid) => {
-              if (activeServerId) void handleKickFromVoice(activeServerId, uid);
-            }}
-            onRequestBan={(u) => {
-              if (activeServerId) handleOpenBanModal(activeServerId, u);
-            }}
-            onOpenRolesModal={() => {
-              if (activeServerId) {
-                setServerSettingsInitialTab('roles');
-                setServerSettingsId(activeServerId);
-              }
-            }}
-            currentUserId={currentUser.id}
-            dmThread={activeDmThread}
-            messages={messages}
-            onStartDm={(uid) => void handleStartDmWithUser(uid)}
-            onOpenProfile={(u) => setProfileCardUser(u)}
-            onOpenAttachment={(attachment, authorName, createdAt) =>
-              setLightboxItem({ attachment, authorName, createdAt })
-            }
-            language={appPreferences.language}
-          />
-        )}
-
-      {!hideMembersForCommunity &&
-        mobileMembersOpen &&
-        hasActiveConversation &&
-        !effectiveVoiceStageOpen && (
-          <>
-            <button
-              type="button"
-              aria-label="Üye panelini kapat"
-              onClick={() => setMobileMembersOpen(false)}
-              className="fixed inset-0 z-30 bg-black/60 lg:hidden"
-            />
-            <MemberSidebar
-              activeMode={activeMode === 'server' ? 'server' : 'dm'}
-              members={serverMembers}
-              serverRoles={activeServer?.roles ?? []}
-              canManageRoles={canManageActiveServerRoles}
-              canKickVoice={activeServerPermissions.administrator || activeServerPermissions.kickVoice}
-              canBanMembers={
-                activeServerPermissions.administrator || activeServerPermissions.banMembers
-              }
-              canModerateUser={(uid) =>
-                Boolean(
-                  activeServerId &&
-                    (canModerateMemberInServer(activeServerId, uid, 'kickVoice') ||
-                      canModerateMemberInServer(activeServerId, uid, 'banMembers')),
-                )
-              }
-              voiceParticipantIds={
-                activeServerId ? voiceParticipantIdsByServer[activeServerId] : undefined
-              }
-              onKickFromVoice={(uid) => {
-                if (activeServerId) void handleKickFromVoice(activeServerId, uid);
-              }}
-              onRequestBan={(u) => {
-                if (activeServerId) handleOpenBanModal(activeServerId, u);
-              }}
-              onOpenRolesModal={() => {
-                if (activeServerId) {
-                  setMobileMembersOpen(false);
-                  setServerSettingsInitialTab('roles');
-                  setServerSettingsId(activeServerId);
-                }
-              }}
-              currentUserId={currentUser.id}
-              dmThread={activeDmThread}
-              messages={messages}
-              onStartDm={(uid) => void handleStartDmWithUser(uid)}
-              onOpenProfile={(u) => setProfileCardUser(u)}
-              onOpenAttachment={(attachment, authorName, createdAt) =>
-                setLightboxItem({ attachment, authorName, createdAt })
-              }
-              isMobileDrawer
-              onCloseMobile={() => setMobileMembersOpen(false)}
-              language={appPreferences.language}
-            />
-          </>
-        )}
-
-      {/* Lightbox & Modals */}
-      <MediaLightbox item={lightboxItem} onClose={() => setLightboxItem(null)} />
-
-      <ServerModal
-        open={serverModalOpen}
-        currentUser={currentUser}
-        initialInviteCode={pendingUrlInviteCode}
-        onOpenExplore={handleSelectExplore}
-        onClose={() => {
-          setServerModalOpen(false);
-          setPendingUrlInviteCode('');
-        }}
-        onServerAdded={(srv) => {
-          setServers((prev) => (prev.some((s) => s.id === srv.id) ? prev : [...prev, srv]));
-          setActiveMode('server');
-          setVoiceStageOpen(false);
-          setActiveServerId(srv.id);
-          const firstNonVoice = srv.channels.find((c) => c.type !== 'voice') ?? srv.channels[0];
-          if (firstNonVoice) {
-            setActiveChannelId(firstNonVoice.id);
-          } else {
-            setActiveChannelId(null);
-          }
-          setPendingUrlInviteCode('');
-        }}
-      />
-
-      <ChannelModal
-        open={channelModalOpen}
-        serverId={activeServerId}
-        existingChannelCount={activeServer?.channels.length ?? 0}
-        defaultType={channelModalDefaultType}
-        onClose={() => setChannelModalOpen(false)}
-        onChannelCreated={(ch) => {
-          setServers((prev) =>
-            prev.map((s) =>
-              s.id === ch.serverId && !s.channels.some((c) => c.id === ch.id)
-                ? { ...s, channels: [...s.channels, ch] }
-                : s,
-            ),
-          );
-          if (ch.type === 'voice') {
-            const srv = servers.find((s) => s.id === ch.serverId);
-            playUiCue('voice_join');
-            void joinVoiceChannel(ch, srv?.name || activeServer?.name || 'Sunucu');
-            if (appPreferences.autoOpenVoiceStage) {
-              setVoiceStageOpen(true);
-            }
-          } else {
-            setVoiceStageOpen(false);
-            setActiveChannelId(ch.id);
-          }
-        }}
-      />
-
-      <ChannelSettingsModal
-        open={Boolean(channelSettingsTarget && channelSettingsChannel)}
-        channel={channelSettingsChannel}
-        serverName={channelSettingsServer?.name}
-        totalChannelCount={channelSettingsServer?.channels.length ?? 0}
-        canManageChannels={canManageChannelSettingsTarget}
-        onClose={() => setChannelSettingsTarget(null)}
-        onChannelUpdated={(channelId, patch) => {
-          setServers((prev) =>
-            prev.map((srv) =>
-              srv.id === channelSettingsTarget?.serverId
-                ? {
-                    ...srv,
-                    channels: srv.channels.map((c) => (c.id === channelId ? { ...c, ...patch } : c)),
-                  }
-                : srv,
-            ),
-          );
-        }}
-        onChannelDeleted={(channelId) => {
-          const targetSrvId = channelSettingsTarget?.serverId;
-          setChannelSettingsTarget(null);
-          setServers((prev) =>
-            prev.map((srv) => {
-              if (srv.id !== targetSrvId) return srv;
-              const remaining = srv.channels.filter((c) => c.id !== channelId);
-              if (activeChannelId === channelId) {
-                const nextCh = remaining.find((c) => c.type !== 'voice') ?? remaining[0] ?? null;
-                setActiveChannelId(nextCh?.id ?? null);
-              }
-              return { ...srv, channels: remaining };
-            }),
-          );
-        }}
-      />
-
-      <QuickProfileTopDrawer
-        open={quickProfileOpen}
-        user={currentUser}
-        joinedServerIds={servers.map((s) => s.id)}
-        language={appPreferences.language}
-        onClose={() => setQuickProfileOpen(false)}
-        onUserUpdated={(updated) => setCurrentUser(updated)}
-        onOpenFullSettings={() => openSettingsModal('profile')}
-        onLogout={handleLogout}
-      />
-
-      <ServerSettingsModal
-        open={Boolean(serverSettingsId)}
-        server={servers.find((s) => s.id === serverSettingsId) ?? null}
-        members={
-          serverSettingsId
-            ? (cleanMembersByServerMap[serverSettingsId] ?? []).map((u) => ({
-                ...u,
-                online: onlineUserIds.has(u.id),
-              }))
-            : []
-        }
-        currentUser={currentUser}
-        actorPermissions={settingsServerPermissions}
-        bannedMembers={serverSettingsId ? (bansByServer[serverSettingsId] ?? []) : []}
-        voiceParticipantIds={
-          serverSettingsId ? voiceParticipantIdsByServer[serverSettingsId] : undefined
-        }
-        initialTab={serverSettingsInitialTab}
-        onClose={() => setServerSettingsId(null)}
-        onServerUpdated={(srvId, patch) => {
-          setServers((prev) =>
-            prev.map((s) => (s.id === srvId ? { ...s, ...patch } : s)),
-          );
-        }}
-        onServerDeleted={handleServerDeleted}
-        onOpenCreateChannel={(defaultType = 'text') => {
-          if (serverSettingsId && serverSettingsId !== activeServerId) {
-            handleSelectServer(serverSettingsId);
-          }
-          setChannelModalDefaultType(defaultType);
-          setChannelModalOpen(true);
-        }}
-        onOpenChannelSettings={(ch) =>
-          setChannelSettingsTarget({ serverId: ch.serverId, channelId: ch.id })
-        }
-        onSendInviteToCurrentChat={
-          hasActiveConversation ? handleSendInviteToCurrentChat : undefined
-        }
-        onKickFromVoice={(uid) =>
-          serverSettingsId ? handleKickFromVoice(serverSettingsId, uid) : undefined
-        }
-        onKickFromServer={(uid) =>
-          serverSettingsId ? handleKickFromServer(serverSettingsId, uid) : undefined
-        }
-        onRequestBan={(u) => {
-          if (serverSettingsId) handleOpenBanModal(serverSettingsId, u);
-        }}
-        onUnbanMember={(uid) =>
-          serverSettingsId ? handleUnbanMember(serverSettingsId, uid) : undefined
-        }
-        onCleanupDemoMembers={
-          serverSettingsId === DEFAULT_PROTECTED_SERVER_ID
-            ? handleCleanupCommunityDemoMembers
-            : undefined
-        }
-      />
-
-      <SettingsModal
-        open={settingsModalOpen}
-        initialTab={settingsInitialTab}
-        user={currentUser}
-        joinedServerIds={servers.map((s) => s.id)}
-        voiceSettings={voiceSettings}
-        appPreferences={appPreferences}
-        onClose={() => setSettingsModalOpen(false)}
-        onUserUpdated={(updated) => setCurrentUser(updated)}
-        onUpdateVoiceSettings={updateVoiceSettings}
-        onUpdateAppPreferences={updateAppPreferences}
-        onLogout={handleLogout}
-      />
-
-      <InviteModal
-        open={inviteModalOpen}
-        server={activeServer}
+      {/* Modals */}
+      <CreateGroupModal
+        open={createGroupOpen}
         friends={friends}
-        dmThreads={dmThreads}
-        onClose={() => setInviteModalOpen(false)}
-        onSendInviteToUser={handleSendInviteToUser}
-        onSendInviteToCurrentChat={
-          hasActiveConversation ? handleSendInviteToCurrentChat : undefined
-        }
+        onClose={() => setCreateGroupOpen(false)}
+        onCreateGroup={handleCreateGroup}
+        onOpenAddFriend={() => setFriendsModalOpen(true)}
+      />
+
+      <GroupMembersModal
+        open={groupMembersOpen}
+        thread={activeDmThread}
+        currentUserId={currentUser.id}
+        friends={friends}
+        onlineUserIds={effectiveOnlineIds}
+        onClose={() => setGroupMembersOpen(false)}
+        onRenameGroup={handleRenameGroup}
+        onAddMembers={handleAddGroupMembers}
+        onLeaveGroup={handleLeaveGroup}
+        onOpenProfile={(uid) => setProfileCardUserId(uid)}
+        onStartVoiceCall={(thread) => void handleJoinThreadVoice(thread)}
       />
 
       <FriendsModal
         open={friendsModalOpen}
         friends={friends}
-        directoryUsers={coMembersWithPresence}
+        directoryUsers={directoryUsers}
         currentUserId={currentUser.id}
-        activeServer={activeServer}
+        activeServer={null}
         onClose={() => setFriendsModalOpen(false)}
         onSendFriendRequest={handleSendFriendRequest}
         onAcceptFriend={handleAcceptFriend}
         onRemoveFriend={handleRemoveFriend}
         onStartDm={(uid) => void handleStartDmWithUser(uid)}
-        onOpenProfile={(u) => setProfileCardUser(u)}
-        onInviteToServer={handleSendInviteToUser}
+        onOpenProfile={(user) => {
+          setFriendsModalOpen(false);
+          setProfileCardUserId(user.id);
+        }}
       />
 
       <ProfileCardModal
         profile={profileCardUser}
-        serverRoles={activeMode === 'server' ? (activeServer?.roles ?? []) : []}
         currentUserId={currentUser.id}
         friends={friends}
         language={appPreferences.language}
-        voiceParticipant={
-          activeMode === 'server' && activeServerId && profileCardUser
-            ? (Object.values(voiceParticipantsByChannel)
-                .flat()
-                .find(
-                  (p) => p.serverId === activeServerId && p.userId === profileCardUser.id,
-                ) ?? null)
-            : null
-        }
-        canModerate={Boolean(
-          activeMode === 'server' &&
-            activeServerId &&
-            profileCardUser &&
-            (canModerateMemberInServer(activeServerId, profileCardUser.id, 'kickVoice') ||
-              canModerateMemberInServer(activeServerId, profileCardUser.id, 'muteVoice') ||
-              canModerateMemberInServer(activeServerId, profileCardUser.id, 'banMembers')),
-        )}
-        canKickVoice={
-          activeMode === 'server' &&
-          (activeServerPermissions.administrator || activeServerPermissions.kickVoice)
-        }
-        canMuteVoice={
-          activeMode === 'server' &&
-          (activeServerPermissions.administrator || activeServerPermissions.muteVoice)
-        }
-        canBanMembers={
-          activeMode === 'server' &&
-          (activeServerPermissions.administrator || activeServerPermissions.banMembers)
-        }
-        onKickFromVoice={(uid) =>
-          activeServerId ? handleKickFromVoice(activeServerId, uid) : undefined
-        }
-        onToggleVoiceServerMute={(uid, nextMuted) =>
-          activeServerId ? handleToggleVoiceServerMute(activeServerId, uid, nextMuted) : undefined
-        }
-        onKickFromServer={(uid) =>
-          activeServerId ? handleKickFromServer(activeServerId, uid) : undefined
-        }
-        onRequestBan={(u) => {
-          if (activeServerId) handleOpenBanModal(activeServerId, u);
+        onClose={() => setProfileCardUserId(null)}
+        onStartDm={(uid) => {
+          setProfileCardUserId(null);
+          void handleStartDmWithUser(uid);
         }}
-        onClose={() => setProfileCardUser(null)}
-        onStartDm={(uid) => void handleStartDmWithUser(uid)}
-        onEditOwnProfile={() => openSettingsModal('profile')}
-        onSendFriendRequest={(userId) => handleSendFriendRequest({ userId })}
+        onEditOwnProfile={() => {
+          setProfileCardUserId(null);
+          handleOpenSettings('profile');
+        }}
+        onSendFriendRequest={(uid) => handleSendFriendRequest({ userId: uid })}
         onAcceptFriend={handleAcceptFriend}
-      />
-
-      <BanMemberModal
-        open={Boolean(banTarget)}
-        serverName={banTarget?.serverName ?? ''}
-        targetUser={banTarget?.user ?? null}
-        onClose={() => setBanTarget(null)}
-        onConfirmBan={handleConfirmBanMember}
       />
 
       <GoLiveModal
         open={goLiveModalOpen}
-        serverName={activeServer?.name ?? activeVoiceChannel?.serverName ?? 'Kora Sunucu'}
-        voiceChannels={activeServerVoiceChannels}
-        activeVoiceChannelId={activeVoiceChannel?.id ?? null}
-        activeVoiceChannelName={activeVoiceChannel?.name}
-        error={streamError}
-        onClearError={dismissStreamError}
+        serverName={voice.activeVoiceChannel?.name || 'Sesli Sohbet'}
+        voiceChannels={[]}
+        activeVoiceChannelId={voice.activeVoiceChannel?.id ?? null}
+        activeVoiceChannelName={voice.activeVoiceChannel?.name}
+        error={voice.streamError}
+        onClearError={voice.dismissStreamError}
         onClose={() => setGoLiveModalOpen(false)}
-        onStartBroadcast={handleStartBroadcast}
+        onStartBroadcast={async ({ source, quality, includeSystemAudio }) => {
+          const ok = await voice.startStream({
+            source,
+            quality: quality as StreamQualityPreset,
+            includeSystemAudio,
+          });
+          if (ok) setGoLiveModalOpen(false);
+          return ok;
+        }}
       />
 
-      <QuickSwitcherModal
-        open={quickSwitcherOpen}
-        servers={servers}
-        dmThreads={dmThreads}
-        onClose={() => setQuickSwitcherOpen(false)}
-        onSelectExplore={handleSelectExplore}
-        onSelectFriends={handleSelectFriendsView}
-        onSelectServer={handleSelectServer}
-        onSelectChannel={(srvId, ch) => {
-          setActiveMode('server');
-          setVoiceStageOpen(false);
-          setActiveServerId(srvId);
-          setActiveChannelId(ch.id);
-          setActiveDmThreadId(null);
-        }}
-        onJoinVoiceChannel={(srvId, ch) => {
-          const srv = servers.find((s) => s.id === srvId);
-          setActiveMode('server');
-          setActiveServerId(srvId);
-          if (!checkVoiceRoomCapacity(ch)) return;
-          setVoiceErrorBanner(null);
-          playUiCue('voice_join');
-          void joinVoiceChannel(ch, srv?.name || 'Sunucu');
-          setVoiceStageOpen(true);
-        }}
-        onSelectDmThread={handleSelectDmThread}
-        onOpenSettings={(tab) => openSettingsModal(tab || 'profile')}
+      <SettingsModal
+        open={settingsOpen}
+        initialTab={settingsInitialTab}
+        user={currentUser}
+        joinedServerIds={[]}
+        voiceSettings={voice.voiceSettings}
+        appPreferences={appPreferences}
+        onClose={() => setSettingsOpen(false)}
+        onUserUpdated={(updated) => setCurrentUser(updated)}
+        onUpdateVoiceSettings={(partial) => voice.updateVoiceSettings(partial)}
+        onUpdateAppPreferences={updateAppPreferences}
+        onLogout={handleLogout}
       />
 
-      <OfflineIndicator />
+      <MediaLightbox item={lightboxItem} onClose={() => setLightboxItem(null)} />
+
+      {/* Subtle Toast Notification */}
+      {toastMessage && (
+        <div
+          role="status"
+          className="fixed bottom-5 right-5 z-50 px-4 py-2.5 rounded-xl bg-[var(--kora-elevated)] border border-[var(--kora-accent)]/45 shadow-2xl text-xs font-semibold text-white flex items-center gap-2.5"
+        >
+          <Users className="w-4 h-4 text-[var(--kora-accent)] shrink-0" />
+          <span>{toastMessage}</span>
+          <button
+            type="button"
+            onClick={() => setToastMessage(null)}
+            className="text-zinc-400 hover:text-white cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
     </div>
   );
 }

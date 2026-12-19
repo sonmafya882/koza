@@ -1,4 +1,4 @@
-import type { NoiseSuppressionLevel } from '../types/chat';
+import type { NoiseSuppressionLevel, VoiceTonePreset } from '../types/chat';
 
 export interface NoiseSuppressionProfile {
   level: NoiseSuppressionLevel;
@@ -122,45 +122,45 @@ export function getNoiseSuppressionProfile(
       presenceHz: 2900,
       presenceDb: 1.8,
       gateEnabled: true,
-      floorMultiplier: mobile ? 2.6 : 2.3,
-      minThreshold: mobile ? 0.02 : 0.015,
-      vadScale: 0.9,
-      closeHysteresis: 0.72,
-      holdMs: 260,
-      attackSec: 0.005,
-      releaseSec: 0.12,
+      floorMultiplier: mobile ? 2.4 : 2.1,
+      minThreshold: mobile ? 0.016 : 0.012,
+      vadScale: 0.85,
+      closeHysteresis: 0.65,
+      holdMs: 300,
+      attackSec: 0.004,
+      releaseSec: 0.13,
       closedGain: 0,
-      compressorThreshold: -18,
-      compressorRatio: 2.4,
-      relayFloorRms: 0.012,
+      compressorThreshold: -19,
+      compressorRatio: 2.6,
+      relayFloorRms: 0.01,
     };
   }
 
-  // 'strong' (default): aggressive background noise rejection for desktop & mobile
+  // 'strong' (default): aggressive background noise rejection with fuller, clearer speech
   return {
     level: 'strong',
     label: 'Güçlü (Önerilen)',
     shortLabel: 'Güçlü',
     description:
-      'TV, klavye, rüzgâr, fan ve arka plan konuşmalarını bastırarak yalnızca sesinizi iletir.',
-    highpassHz: mobile ? 165 : 135,
-    lowpassHz: 6800,
+      'TV, klavye, rüzgâr, fan ve arka plan konuşmalarını bastırarak yalnızca sesinizi net ve gür iletir.',
+    highpassHz: mobile ? 150 : 125,
+    lowpassHz: 7600,
     mudCutHz: 250,
-    mudCutDb: -3.5,
+    mudCutDb: -3.0,
     presenceHz: 3000,
-    presenceDb: 2.0,
+    presenceDb: 2.5,
     gateEnabled: true,
-    floorMultiplier: mobile ? 3.3 : 2.8,
-    minThreshold: mobile ? 0.028 : 0.022,
-    vadScale: 1.15,
-    closeHysteresis: 0.72,
-    holdMs: 220,
-    attackSec: 0.004,
-    releaseSec: 0.09,
+    floorMultiplier: mobile ? 3.0 : 2.5,
+    minThreshold: mobile ? 0.022 : 0.017,
+    vadScale: 1.0,
+    closeHysteresis: 0.65,
+    holdMs: 300,
+    attackSec: 0.003,
+    releaseSec: 0.11,
     closedGain: 0,
-    compressorThreshold: -17,
-    compressorRatio: 2.5,
-    relayFloorRms: 0.018,
+    compressorThreshold: -19,
+    compressorRatio: 2.8,
+    relayFloorRms: 0.014,
   };
 }
 
@@ -311,4 +311,132 @@ export function buildVoiceAudioConstraints(
     // Do not force 48kHz on mobile devices/Bluetooth headsets to avoid robotic resampling glitches
     ...(mobile ? {} : { sampleRate: { ideal: 48000 } }),
   };
+}
+
+export interface VoiceTonePresetDef {
+  id: VoiceTonePreset;
+  label: string;
+  shortLabel: string;
+  description: string;
+  lowShelfHz: number;
+  lowShelfDb: number;
+  mudCutDbOffset: number;
+  presenceDbOffset: number;
+  airShelfHz: number;
+  airShelfDb: number;
+  compressorThresholdOffset: number;
+  compressorRatio: number;
+  compressorKnee: number;
+  warmDrive: number; // 0 = clean bypass, 0.08..0.22 = subtle analog warmth
+  outputTrim: number; // makeup gain multiplier
+}
+
+export const VOICE_TONE_PRESETS: VoiceTonePresetDef[] = [
+  {
+    id: 'radio',
+    label: 'Radyo / Podcast',
+    shortLabel: 'Radyo',
+    description: 'Sıcak alt frekans, pürüzsüz sıkıştırma ve yayın kalitesinde dolgun ses.',
+    lowShelfHz: 155,
+    lowShelfDb: 4.5,
+    mudCutDbOffset: -2.0,
+    presenceDbOffset: 3.0,
+    airShelfHz: 6200,
+    airShelfDb: 2.2,
+    compressorThresholdOffset: -5,
+    compressorRatio: 4.2,
+    compressorKnee: 12,
+    warmDrive: 0.14,
+    outputTrim: 1.38,
+  },
+  {
+    id: 'crystal',
+    label: 'Kristal Stüdyo',
+    shortLabel: 'Kristal',
+    description: 'Terti̇miz diksiyon, parlak tizler ve cam gibi net stüdyo mikrofonu hissi.',
+    lowShelfHz: 140,
+    lowShelfDb: 1.2,
+    mudCutDbOffset: -2.6,
+    presenceDbOffset: 4.0,
+    airShelfHz: 5600,
+    airShelfDb: 3.8,
+    compressorThresholdOffset: -4,
+    compressorRatio: 3.2,
+    compressorKnee: 14,
+    warmDrive: 0.05,
+    outputTrim: 1.32,
+  },
+  {
+    id: 'deep',
+    label: 'Derin & Sıcak',
+    shortLabel: 'Derin',
+    description: 'Daha tok, karizmatik ve yumuşak radyo spikeri tonlaması.',
+    lowShelfHz: 180,
+    lowShelfDb: 6.5,
+    mudCutDbOffset: -1.6,
+    presenceDbOffset: 1.8,
+    airShelfHz: 6800,
+    airShelfDb: 1.0,
+    compressorThresholdOffset: -6,
+    compressorRatio: 4.5,
+    compressorKnee: 10,
+    warmDrive: 0.18,
+    outputTrim: 1.42,
+  },
+  {
+    id: 'natural',
+    label: 'Doğal',
+    shortLabel: 'Doğal',
+    description: 'Minimal işlemle mikrofonunuzun kendi doğal ve dengeli karakteri.',
+    lowShelfHz: 140,
+    lowShelfDb: 0,
+    mudCutDbOffset: 0,
+    presenceDbOffset: 0,
+    airShelfHz: 6500,
+    airShelfDb: 0,
+    compressorThresholdOffset: 0,
+    compressorRatio: 2.2,
+    compressorKnee: 18,
+    warmDrive: 0,
+    outputTrim: 1.12,
+  },
+];
+
+export function normalizeVoiceTonePreset(raw: unknown): VoiceTonePreset {
+  if (raw === 'natural' || raw === 'radio' || raw === 'crystal' || raw === 'deep') {
+    return raw;
+  }
+  return 'radio';
+}
+
+export function getVoiceTonePresetDef(preset: VoiceTonePreset): VoiceTonePresetDef {
+  return VOICE_TONE_PRESETS.find((p) => p.id === preset) ?? VOICE_TONE_PRESETS[0];
+}
+
+export function nextVoiceTonePreset(current: VoiceTonePreset): VoiceTonePreset {
+  const idx = VOICE_TONE_PRESETS.findIndex((p) => p.id === current);
+  return VOICE_TONE_PRESETS[(idx + 1) % VOICE_TONE_PRESETS.length].id;
+}
+
+/**
+ * Generates a gentle tanh-style analog warmth saturation curve for WaveShaperNode.
+ * When drive === 0, returns a strictly linear curve (clean bypass).
+ */
+export function createWarmSaturationCurve(drive: number, samples = 256): Float32Array<ArrayBuffer> {
+  const buffer = new ArrayBuffer(samples * 4);
+  const curve = new Float32Array(buffer);
+  const amount = Number.isFinite(drive) ? Math.max(0, Math.min(0.6, drive)) : 0;
+  if (amount <= 0.001) {
+    for (let i = 0; i < samples; i += 1) {
+      curve[i] = (i * 2) / (samples - 1) - 1;
+    }
+    return curve;
+  }
+  const k = amount * 6;
+  const norm = Math.tanh(k);
+  for (let i = 0; i < samples; i += 1) {
+    const x = (i * 2) / (samples - 1) - 1;
+    curve[i] = Math.tanh(x * k) / norm;
+  }
+  return curve;
 }

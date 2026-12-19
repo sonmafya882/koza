@@ -1082,7 +1082,7 @@
     },
     "DmThreadDoc": {
       "title": "DmThreadDoc",
-      "description": "Two-participant direct message conversation.",
+      "description": "Two-participant direct message conversation or multi-participant group chat.",
       "type": "object",
       "properties": {
         "id": {
@@ -1105,6 +1105,23 @@
         },
         "participantIds": {
           "type": "array"
+        },
+        "isGroup": {
+          "type": "boolean"
+        },
+        "groupName": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "groupAvatarColor": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "lastMessage": {
           "type": "object"
@@ -1398,6 +1415,10 @@
     "/dm_threads/{threadId}/typing/{typingId}": {
       "schema": { "$ref": "#/entities/TypingDoc" },
       "description": "Typing indicators in DM threads."
+    },
+    "/dm_threads/{threadId}/voice_participants/{participantId}": {
+      "schema": { "$ref": "#/entities/VoiceParticipantDoc" },
+      "description": "Active voice call participants in a DM or group chat."
     },
     "/dm_threads/{threadId}/file_blobs/{blobId}": {
       "schema": { "$ref": "#/entities/FileBlobDoc" },

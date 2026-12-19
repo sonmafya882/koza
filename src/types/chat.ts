@@ -196,6 +196,8 @@ export interface VoiceParticipant {
 
 export type NoiseSuppressionLevel = 'off' | 'balanced' | 'strong';
 
+export type VoiceTonePreset = 'natural' | 'radio' | 'crystal' | 'deep';
+
 export interface VoiceSettings {
   inputDeviceId: string;
   outputDeviceId: string;
@@ -211,6 +213,7 @@ export interface VoiceSettings {
   selfMonitor: boolean;
   selfMonitorVolume: number; // 0..100
   voiceClarity: boolean;
+  voiceTonePreset: VoiceTonePreset;
 }
 
 export type SidebarLayoutMode = 'discord' | 'drawer';
@@ -351,6 +354,12 @@ export interface ShowcasePackageEntitlement {
 export interface DmThread {
   id: string;
   peer: UserProfile;
+  isGroup?: boolean;
+  groupName?: string;
+  groupAvatarColor?: string;
+  createdBy?: string;
+  participantIds?: string[];
+  participantProfiles?: UserProfile[];
   lastMessage: {
     content: string;
     createdAt: number;

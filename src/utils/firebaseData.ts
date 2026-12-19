@@ -2603,7 +2603,21 @@ export async function createForumReplyInFirestore(input: {
   };
 }
 
-// --- DIRECT MESSAGES ---
+// --- DIRECT MESSAGES & GROUP CHATS ---
+function makeGroupFallbackPeer(threadId: string, groupName: string, groupAvatarColor: string): UserProfile {
+  return {
+    id: threadId,
+    username: 'grup',
+    displayName: groupName,
+    avatarUrl: null,
+    bio: 'Grup sohbeti',
+    bannerColor: groupAvatarColor,
+    accentColor: groupAvatarColor,
+    online: false,
+    createdAt: Date.now(),
+  };
+}
+
 export function subscribeDmThreads(
   uid: string,
   directoryById: Map<string, UserProfile>,
@@ -2613,7 +2627,7 @@ export function subscribeDmThreads(
   const q = query(
     collection(firestoreDb, path),
     where('participantIds', 'array-contains', uid),
-    limit(50),
+    limit(60),
   );
   return onSnapshot(
     q,
@@ -2625,17 +2639,27 @@ export function subscribeDmThreads(
 
       const missingPeerIds = new Set<string>();
       for (const item of rawThreads) {
-        const u1 = String(item.data.user1Id || '');
-        const u2 = String(item.data.user2Id || '');
-        const peerId = u1 === uid ? u2 : u1;
-        if (peerId && !directoryById.has(peerId)) {
-          missingPeerIds.add(peerId);
+        const d = item.data;
+        const pIds = Array.isArray(d.participantIds)
+          ? (d.participantIds as unknown[]).filter((x): x is string => typeof x === 'string')
+          : [];
+        if (d.isGroup === true) {
+          for (const pid of pIds) {
+            if (pid && !directoryById.has(pid)) missingPeerIds.add(pid);
+          }
+        } else {
+          const u1 = String(d.user1Id || '');
+          const u2 = String(d.user2Id || '');
+          const peerId = u1 === uid ? u2 : u1;
+          if (peerId && !directoryById.has(peerId)) {
+            missingPeerIds.add(peerId);
+          }
         }
       }
 
       const fetchedPeers = new Map<string, UserProfile>();
       await Promise.all(
-        [...missingPeerIds].map(async (peerId) => {
+        [...missingPeerIds].slice(0, 80).map(async (peerId) => {
           try {
             const pSnap = await getDoc(doc(firestoreDb, 'public_profiles', peerId));
             if (pSnap.exists()) {
@@ -2653,14 +2677,43 @@ export function subscribeDmThreads(
       const threads: DmThread[] = [];
       for (const item of rawThreads) {
         const d = item.data;
+        const threadId = String(d.id || item.id);
+        const participantIds = Array.isArray(d.participantIds)
+          ? (d.participantIds as unknown[]).filter((x): x is string => typeof x === 'string')
+          : [];
+
+        if (d.isGroup === true) {
+          const groupName = clampTextField(String(d.groupName || 'Grup Sohbeti'), 64, 'Grup Sohbeti');
+          const groupAvatarColor = sanitizeHexColor(d.groupAvatarColor, '#22D3EE');
+          const participantProfiles = participantIds
+            .map((pid) => directoryById.get(pid) || fetchedPeers.get(pid))
+            .filter((p): p is UserProfile => Boolean(p));
+          threads.push({
+            id: threadId,
+            peer: makeGroupFallbackPeer(threadId, groupName, groupAvatarColor),
+            isGroup: true,
+            groupName,
+            groupAvatarColor,
+            createdBy: typeof d.createdBy === 'string' ? d.createdBy : undefined,
+            participantIds,
+            participantProfiles,
+            lastMessage: (d.lastMessage as DmThread['lastMessage'] | undefined) ?? null,
+            createdAt: toMillis(d.createdAt),
+          });
+          continue;
+        }
+
         const u1 = String(d.user1Id || '');
         const u2 = String(d.user2Id || '');
         const peerId = u1 === uid ? u2 : u1;
         const peer = directoryById.get(peerId) || fetchedPeers.get(peerId);
         if (!peer) continue;
         threads.push({
-          id: String(d.id || item.id),
+          id: threadId,
           peer,
+          isGroup: false,
+          participantIds,
+          participantProfiles: [peer],
           lastMessage: (d.lastMessage as DmThread['lastMessage'] | undefined) ?? null,
           createdAt: toMillis(d.createdAt),
         });
@@ -2698,6 +2751,9 @@ export async function startDmWithUserInFirestore(
     return {
       id: threadId,
       peer: targetUser,
+      isGroup: false,
+      participantIds: [u1, u2],
+      participantProfiles: [targetUser],
       lastMessage: (d.lastMessage as DmThread['lastMessage'] | undefined) ?? null,
       createdAt: toMillis(d.createdAt),
     };
@@ -2720,9 +2776,251 @@ export async function startDmWithUserInFirestore(
   return {
     id: threadId,
     peer: targetUser,
+    isGroup: false,
+    participantIds: [u1, u2],
+    participantProfiles: [targetUser],
     lastMessage: null,
     createdAt: Date.now(),
   };
+}
+
+export async function createGroupDmThreadInFirestore(input: {
+  creator: UserProfile;
+  members: UserProfile[];
+  groupName: string;
+  groupAvatarColor?: string;
+}): Promise<DmThread> {
+  const uniqueMembers = new Map<string, UserProfile>();
+  for (const m of input.members) {
+    if (m.id && m.id !== input.creator.id) {
+      uniqueMembers.set(m.id, m);
+    }
+  }
+  const others = [...uniqueMembers.values()].slice(0, 31);
+  if (others.length < 1) {
+    throw new Error('Grup kurmak için en az 1 arkadaş seçin.');
+  }
+
+  const cleanName = clampTextField(input.groupName, 64, 'Yeni Grup');
+  const avatarColor = sanitizeHexColor(input.groupAvatarColor, '#22D3EE');
+  const threadId = `grp_${crypto.randomUUID().replace(/-/g, '').slice(0, 20)}`;
+  const participantIds = [input.creator.id, ...others.map((m) => m.id)];
+  const ref = doc(firestoreDb, 'dm_threads', threadId);
+
+  try {
+    await setDoc(ref, {
+      id: threadId,
+      user1Id: input.creator.id,
+      user2Id: others[0].id,
+      participantIds,
+      isGroup: true,
+      groupName: cleanName,
+      groupAvatarColor: avatarColor,
+      createdBy: input.creator.id,
+      lastMessage: null,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `dm_threads/${threadId}`);
+  }
+
+  return {
+    id: threadId,
+    peer: makeGroupFallbackPeer(threadId, cleanName, avatarColor),
+    isGroup: true,
+    groupName: cleanName,
+    groupAvatarColor: avatarColor,
+    createdBy: input.creator.id,
+    participantIds,
+    participantProfiles: [input.creator, ...others],
+    lastMessage: null,
+    createdAt: Date.now(),
+  };
+}
+
+export async function addGroupDmMembersInFirestore(
+  threadId: string,
+  currentParticipantIds: string[],
+  newMemberIds: string[],
+): Promise<string[]> {
+  const merged = [...new Set([...currentParticipantIds, ...newMemberIds.filter(Boolean)])].slice(0, 32);
+  const ref = doc(firestoreDb, 'dm_threads', threadId);
+  try {
+    await updateDoc(ref, {
+      participantIds: merged,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `dm_threads/${threadId}`);
+  }
+  return merged;
+}
+
+export async function updateGroupDmNameInFirestore(
+  threadId: string,
+  groupName: string,
+  groupAvatarColor?: string,
+): Promise<void> {
+  const cleanName = clampTextField(groupName, 64, 'Grup Sohbeti');
+  const patch: Record<string, unknown> = {
+    groupName: cleanName,
+    updatedAt: serverTimestamp(),
+  };
+  if (groupAvatarColor) {
+    patch.groupAvatarColor = sanitizeHexColor(groupAvatarColor, '#22D3EE');
+  }
+  const ref = doc(firestoreDb, 'dm_threads', threadId);
+  try {
+    await updateDoc(ref, patch);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `dm_threads/${threadId}`);
+  }
+}
+
+export async function leaveGroupDmThreadInFirestore(
+  threadId: string,
+  currentParticipantIds: string[],
+  myUid: string,
+): Promise<void> {
+  const nextIds = currentParticipantIds.filter((id) => id !== myUid);
+  const ref = doc(firestoreDb, 'dm_threads', threadId);
+  try {
+    await deleteDoc(doc(firestoreDb, 'dm_threads', threadId, 'voice_participants', myUid)).catch(() => {});
+    if (nextIds.length >= 1) {
+      await updateDoc(ref, {
+        participantIds: nextIds,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `dm_threads/${threadId}`);
+  }
+}
+
+// --- DM & GROUP VOICE CALLS ---
+export function subscribeDmVoiceParticipants(
+  threadId: string,
+  onParticipants: (threadId: string, participants: VoiceParticipant[]) => void,
+): Unsubscribe {
+  const path = `dm_threads/${threadId}/voice_participants`;
+  return onSnapshot(
+    query(collection(firestoreDb, 'dm_threads', threadId, 'voice_participants'), limit(32)),
+    (snap) => {
+      const list: VoiceParticipant[] = snap.docs.map((d) => {
+        const data = d.data() as Record<string, unknown>;
+        return {
+          userId: String(data.userId || d.id),
+          username: String(data.username || 'kullanici'),
+          displayName: String(data.displayName || 'Üye'),
+          avatarUrl: typeof data.avatarUrl === 'string' ? data.avatarUrl : null,
+          channelId: String(data.channelId || threadId),
+          serverId: String(data.serverId || threadId),
+          muted: Boolean(data.muted),
+          deafened: Boolean(data.deafened),
+          serverMuted: false,
+          mutedBy: null,
+          speaking: Boolean(data.speaking),
+          isStreaming: Boolean(data.isStreaming),
+          streamTitle: typeof data.streamTitle === 'string' ? data.streamTitle : '',
+          streamSource:
+            data.streamSource === 'screen' || data.streamSource === 'camera'
+              ? data.streamSource
+              : null,
+          streamStartedAt:
+            typeof data.streamStartedAt === 'number' && Number.isFinite(data.streamStartedAt)
+              ? data.streamStartedAt
+              : null,
+          joinedAt: toMillis(data.joinedAt),
+        };
+      });
+      onParticipants(threadId, list);
+    },
+    (error) => {
+      if (isFirestoreOfflineError(error)) return;
+      onParticipants(threadId, []);
+    },
+  );
+}
+
+export async function joinDmVoiceInFirestore(input: {
+  user: UserProfile;
+  threadId: string;
+  muted: boolean;
+  deafened: boolean;
+}): Promise<void> {
+  const ref = doc(firestoreDb, 'dm_threads', input.threadId, 'voice_participants', input.user.id);
+  try {
+    await setDoc(ref, {
+      userId: input.user.id,
+      username: clampTextField(input.user.username, 32, 'kullanici'),
+      displayName: clampTextField(input.user.displayName, 40, 'Üye'),
+      avatarUrl:
+        typeof input.user.avatarUrl === 'string' && input.user.avatarUrl.length <= 150_000
+          ? input.user.avatarUrl
+          : null,
+      channelId: input.threadId,
+      serverId: input.threadId,
+      muted: Boolean(input.muted),
+      deafened: Boolean(input.deafened),
+      speaking: false,
+      isStreaming: false,
+      streamTitle: '',
+      streamSource: null,
+      streamStartedAt: null,
+      joinedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, ref.path);
+  }
+}
+
+export async function updateDmVoiceStateInFirestore(input: {
+  userId: string;
+  threadId: string;
+  muted?: boolean;
+  deafened?: boolean;
+  speaking?: boolean;
+  isStreaming?: boolean;
+  streamTitle?: string;
+  streamSource?: 'screen' | 'camera' | null;
+  streamStartedAt?: number | null;
+}): Promise<void> {
+  const ref = doc(firestoreDb, 'dm_threads', input.threadId, 'voice_participants', input.userId);
+  const patch: Record<string, unknown> = { updatedAt: serverTimestamp() };
+  if (typeof input.muted === 'boolean') patch.muted = input.muted;
+  if (typeof input.deafened === 'boolean') patch.deafened = input.deafened;
+  if (typeof input.speaking === 'boolean') patch.speaking = input.speaking;
+  if (typeof input.isStreaming === 'boolean') patch.isStreaming = input.isStreaming;
+  if (typeof input.streamTitle === 'string') {
+    patch.streamTitle = clampTextField(input.streamTitle, 80, '');
+  }
+  if (input.streamSource !== undefined) {
+    patch.streamSource =
+      input.streamSource === 'screen' || input.streamSource === 'camera'
+        ? input.streamSource
+        : null;
+  }
+  if (input.streamStartedAt !== undefined) {
+    patch.streamStartedAt =
+      typeof input.streamStartedAt === 'number' && Number.isFinite(input.streamStartedAt)
+        ? Math.max(0, Math.floor(input.streamStartedAt))
+        : null;
+  }
+  try {
+    await updateDoc(ref, patch);
+  } catch {
+    // Ignore if already left call
+  }
+}
+
+export async function leaveDmVoiceInFirestore(userId: string, threadId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(firestoreDb, 'dm_threads', threadId, 'voice_participants', userId));
+  } catch {
+    // Ignore if already removed
+  }
 }
 
 // --- FRIENDS ---

@@ -309,7 +309,7 @@ export function ProfileCardModal({
                     whileTap={{ scale: 0.96 }}
                     disabled={actionBusy}
                     onClick={() => void handleFriendAction(() => onAcceptFriend(relation.id))}
-                    className="px-3.5 py-2.5 rounded-xl bg-[var(--kora-secondary)] hover:opacity-90 disabled:opacity-55 text-[#04141c] text-xs font-bold flex items-center gap-1.5 whitespace-nowrap transition-opacity cursor-pointer"
+                    className="px-3.5 py-2.5 rounded-xl bg-[var(--kora-secondary)] hover:opacity-90 disabled:opacity-55 text-[var(--kora-secondary-fg)] text-xs font-bold flex items-center gap-1.5 whitespace-nowrap transition-opacity cursor-pointer"
                   >
                     <Check className="w-4 h-4" />
                     <span>{actionBusy ? '...' : 'Kabul Et'}</span>

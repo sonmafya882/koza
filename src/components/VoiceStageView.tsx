@@ -15,17 +15,24 @@ import {
   MonitorUp,
   PhoneOff,
   PictureInPicture2,
-  Radio,
   Settings,
+  Sparkles,
   Users,
   Volume2,
   VolumeX,
   X,
 } from 'lucide-react';
 import type { ActiveVoiceChannelInfo, VoiceConnectionState, VoiceTransportMode } from '../hooks/useVoiceChat';
-import type { NoiseSuppressionLevel, StreamSource, UserProfile, VoiceParticipant } from '../types/chat';
+import type {
+  NoiseSuppressionLevel,
+  StreamSource,
+  UserProfile,
+  VoiceParticipant,
+  VoiceTonePreset,
+} from '../types/chat';
 import { formatStreamDuration, formatVoiceHeaderRoomMeta } from '../utils/chatLogic';
-import { getNoiseSuppressionProfile } from '../utils/voiceDsp';
+import { startOutgoingRingtone } from '../utils/notificationSounds';
+import { getNoiseSuppressionProfile, VOICE_TONE_PRESETS } from '../utils/voiceDsp';
 import { Avatar } from './Avatar';
 
 interface ActiveStreamEntry {
@@ -66,9 +73,11 @@ interface VoiceStageViewProps {
   canModerateUser?: (targetUserId: string) => boolean;
   selfMonitor?: boolean;
   noiseSuppressionLevel?: NoiseSuppressionLevel;
+  voiceTonePreset?: VoiceTonePreset;
   localMicLevel?: number;
   onToggleSelfMonitor?: () => void;
   onCycleNoiseSuppression?: () => void;
+  onSelectVoiceTonePreset?: (preset: VoiceTonePreset) => void;
   onKickParticipant?: (userId: string) => Promise<void> | void;
   onToggleParticipantMute?: (userId: string, nextServerMuted: boolean) => Promise<void> | void;
   onBanParticipant?: (userId: string) => void;
@@ -84,6 +93,7 @@ interface VoiceStageViewProps {
   onBackToChat: () => void;
   onOpenVoiceSettings: () => void;
   onOpenProfile: (userId: string) => void;
+  playCallRingtone?: boolean;
   directoryUsers: UserProfile[];
 }
 
@@ -120,9 +130,11 @@ export function VoiceStageView({
   canModerateUser,
   selfMonitor = false,
   noiseSuppressionLevel = 'strong',
+  voiceTonePreset = 'radio',
   localMicLevel = 0,
   onToggleSelfMonitor,
   onCycleNoiseSuppression,
+  onSelectVoiceTonePreset,
   onKickParticipant,
   onToggleParticipantMute,
   onBanParticipant,
@@ -138,6 +150,7 @@ export function VoiceStageView({
   onBackToChat,
   onOpenVoiceSettings,
   onOpenProfile,
+  playCallRingtone = true,
   directoryUsers,
 }: VoiceStageViewProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -147,6 +160,23 @@ export function VoiceStageView({
   const [streamMuted, setStreamMuted] = useState(false);
   const [streamVolume, setStreamVolume] = useState(100);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [ringtoneSilenced, setRingtoneSilenced] = useState(false);
+
+  const isDialing = participants.length <= 1;
+
+  // Reset ringtone silence state when entering a new call
+  useEffect(() => {
+    setRingtoneSilenced(false);
+  }, [channel.id]);
+
+  // Play gentle outgoing ringback tone while alone waiting for the other person to answer
+  useEffect(() => {
+    if (!isDialing || !playCallRingtone || ringtoneSilenced || deafened) return;
+    const stop = startOutgoingRingtone();
+    return () => {
+      stop();
+    };
+  }, [isDialing, playCallRingtone, ringtoneSilenced, deafened, channel.id]);
 
   const activeStreams = useMemo<ActiveStreamEntry[]>(() => {
     const entries: ActiveStreamEntry[] = [];
@@ -275,7 +305,9 @@ export function VoiceStageView({
       ? 'Yeniden bağlanıyor...'
       : connectionState === 'connecting'
         ? 'Bağlanıyor...'
-        : 'Ses Bağlı';
+        : isDialing
+          ? 'Aranıyor...'
+          : 'Ses Bağlı';
 
   const supportsPip =
     typeof document !== 'undefined' &&
@@ -346,6 +378,22 @@ export function VoiceStageView({
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
+          {isDialing && playCallRingtone && !deafened && (
+            <button
+              type="button"
+              onClick={() => setRingtoneSilenced((v) => !v)}
+              title={ringtoneSilenced ? 'Arama sesini aç' : 'Arama sesini kapat'}
+              aria-label={ringtoneSilenced ? 'Arama sesini aç' : 'Arama sesini kapat'}
+              className={`px-2.5 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer ${
+                ringtoneSilenced
+                  ? 'bg-[var(--kora-elevated)] border-[var(--kora-hairline)] text-zinc-400 hover:text-white'
+                  : 'bg-[var(--kora-accent-soft)] border-[var(--kora-accent-ring)] text-[var(--kora-accent)]'
+              }`}
+            >
+              {ringtoneSilenced ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5 animate-pulse" />}
+              <span className="hidden sm:inline">{ringtoneSilenced ? 'Arama Sesi Kapalı' : 'Çalıyor'}</span>
+            </button>
+          )}
           {audioPlaybackBlocked && (
             <button
               type="button"
@@ -478,7 +526,7 @@ export function VoiceStageView({
                       onClick={() => setFocusedBroadcasterId(entry.userId)}
                       className={`px-2.5 py-1 rounded-lg text-xs font-medium flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer ${
                         active
-                          ? 'bg-[var(--kora-secondary)] text-[#041410] font-semibold'
+                          ? 'bg-[var(--kora-secondary)] text-[var(--kora-secondary-fg)] font-semibold'
                           : 'bg-[var(--kora-elevated)] text-zinc-300 hover:bg-white/[0.08]'
                       }`}
                     >
@@ -592,176 +640,96 @@ export function VoiceStageView({
           </div>
         )}
 
-        {/* Discord-inspired Clean Participant Grid */}
-        <div className="max-w-5xl mx-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+        {/* Clean 3-column solid single-color profile tiles (no name/mic clutter) */}
+        <div
+          data-testid="voice-participants-grid"
+          className="max-w-4xl mx-auto grid grid-cols-3 gap-2.5 sm:gap-4 lg:gap-5 py-2 sm:py-4"
+        >
           {participants.map((p) => {
             const isSpeaking = p.speaking && !p.muted && !p.deafened;
             const isMe = p.userId === currentUserId;
             const profile = directoryUsers.find((u) => u.id === p.userId);
-            const bannerColor = profile?.bannerColor || '#171C28';
-            const accentColor = profile?.accentColor || '#2EC486';
+            const rawProfileColor = profile?.accentColor?.trim() || profile?.bannerColor?.trim() || '';
+            const tileColor =
+              rawProfileColor && /^#[0-9a-fA-F]{6}$/.test(rawProfileColor)
+                ? rawProfileColor
+                : '#22d3ee';
 
             return (
-              <div
+              <button
                 key={p.userId}
-                className={`relative rounded-2xl overflow-hidden border transition-all duration-150 bg-[var(--kora-surface)] ${
-                  isSpeaking
-                    ? 'border-[var(--kora-secondary)] ring-2 ring-[var(--kora-secondary)]/40 shadow-xl'
-                    : p.isStreaming
-                      ? 'border-[var(--kora-secondary)]/45'
-                      : 'border-[var(--kora-hairline)] hover:border-white/20'
+                type="button"
+                data-testid={`voice-tile-${p.userId}`}
+                data-speaking={isSpeaking ? 'true' : 'false'}
+                onClick={() => {
+                  if (p.isStreaming) {
+                    setFocusedBroadcasterId(p.userId);
+                  } else {
+                    onOpenProfile(p.userId);
+                  }
+                }}
+                aria-label={`${p.displayName}${isMe ? ' (Sen)' : ''}${isSpeaking ? ' — konuşuyor' : ''}`}
+                title={`${p.displayName}${isMe ? ' (Sen)' : ''}`}
+                className={`relative aspect-square w-full rounded-2xl sm:rounded-3xl flex items-center justify-center overflow-hidden transition-all duration-150 cursor-pointer focus:outline-none ${
+                  isSpeaking ? 'opacity-100 scale-[1.03]' : 'opacity-80 hover:opacity-100'
                 }`}
+                style={{
+                  backgroundColor: tileColor,
+                  boxShadow: isSpeaking
+                    ? `0 0 0 4px ${tileColor}, 0 0 32px -2px ${tileColor}aa`
+                    : 'none',
+                }}
               >
-                {/* Participant Banner Header */}
-                <div
-                  className="h-20 relative"
-                  style={{
-                    backgroundColor: bannerColor,
-                    backgroundImage: profile?.bannerUrl
-                      ? `url(${profile.bannerUrl})`
-                      : `linear-gradient(135deg, ${bannerColor} 0%, ${accentColor}30 100%)`,
-                    backgroundSize: 'cover',
-                    backgroundPosition: 'center',
-                  }}
-                >
-                  <div
-                    aria-hidden="true"
-                    className="absolute inset-0 bg-gradient-to-t from-[var(--kora-surface)]/90 via-black/20 to-transparent"
+                <div className="w-[62%] h-[62%] flex items-center justify-center">
+                  <Avatar
+                    name={p.displayName}
+                    avatarUrl={p.avatarUrl}
+                    size="xl"
+                    className="!w-full !h-full !rounded-2xl sm:!rounded-3xl !text-xl sm:!text-3xl lg:!text-4xl shadow-md"
                   />
-                  <div className="absolute left-3 top-2.5 flex items-center gap-1.5">
-                    {p.isStreaming && (
-                      <button
-                        type="button"
-                        onClick={() => setFocusedBroadcasterId(p.userId)}
-                        className="px-2 py-0.5 rounded-lg bg-[var(--kora-secondary)] text-[#041410] text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer shadow"
-                      >
-                        {p.streamSource === 'camera' ? (
-                          <Camera className="w-3 h-3" />
-                        ) : (
-                          <Monitor className="w-3 h-3" />
-                        )}
-                        <span>{p.streamSource === 'camera' ? 'Kamera' : 'Ekran'}</span>
-                      </button>
-                    )}
-                    {isSpeaking && (
-                      <span className="px-2 py-0.5 rounded-lg bg-[var(--kora-secondary)] text-[#041410] text-[10px] font-bold inline-flex items-center gap-1 shadow">
-                        <Radio className="w-3 h-3" />
-                        <span>Konuşuyor</span>
-                      </span>
-                    )}
-                  </div>
                 </div>
-
-                {/* Avatar & Identity */}
-                <div className="px-4 pb-4 -mt-9 flex flex-col items-center text-center relative">
-                  <button
-                    type="button"
-                    onClick={() => onOpenProfile(p.userId)}
-                    className={`rounded-2xl p-1 bg-[var(--kora-surface)] transition-transform hover:scale-105 cursor-pointer ${
-                      isSpeaking ? 'ring-2 ring-[var(--kora-secondary)]' : ''
-                    }`}
-                  >
-                    <Avatar name={p.displayName} avatarUrl={p.avatarUrl} size="xl" />
-                  </button>
-
-                  <div className="mt-2.5 min-w-0 w-full">
-                    <button
-                      type="button"
-                      onClick={() => onOpenProfile(p.userId)}
-                      className="font-display text-sm font-bold text-white hover:text-[var(--kora-accent)] truncate max-w-full cursor-pointer"
-                    >
-                      {p.displayName} {isMe ? '(Sen)' : ''}
-                    </button>
-                    <div className="text-[11px] text-zinc-400 truncate">
-                      {p.isStreaming ? 'Ekran paylaşıyor' : `@${p.username}`}
-                    </div>
-                  </div>
-
-                  {/* Audio status indicator */}
-                  <div className="mt-3 pt-2.5 border-t border-[var(--kora-hairline)] w-full flex flex-col items-center gap-2 text-xs">
-                    {p.serverMuted ? (
-                      <span className="inline-flex items-center gap-1.5 text-rose-300 font-semibold">
-                        <MicOff className="w-3.5 h-3.5" />
-                        <span>Yetkili Susturması</span>
-                      </span>
-                    ) : p.deafened ? (
-                      <span className="inline-flex items-center gap-1.5 text-rose-300 font-medium">
-                        <HeadphoneOff className="w-3.5 h-3.5" />
-                        <span>Kulaklık Kapalı</span>
-                      </span>
-                    ) : p.muted ? (
-                      <span className="inline-flex items-center gap-1.5 text-rose-300 font-medium">
-                        <MicOff className="w-3.5 h-3.5" />
-                        <span>Mikrofon Kapalı</span>
-                      </span>
-                    ) : (
-                      <span
-                        className={`inline-flex items-center gap-1.5 font-medium ${
-                          isSpeaking ? 'text-[var(--kora-secondary)]' : 'text-zinc-400'
-                        }`}
-                      >
-                        <Mic className="w-3.5 h-3.5" />
-                        <span>{isSpeaking ? 'Ses İletiliyor' : 'Mikrofon Açık'}</span>
-                      </span>
-                    )}
-
-                    {!isMe && canModerateUser?.(p.userId) && (canMuteVoice || canKickVoice || canBanMembers) && (
-                      <div className="flex flex-wrap items-center justify-center gap-1.5 pt-1">
-                        {canMuteVoice && onToggleParticipantMute && (
-                          <button
-                            type="button"
-                            onClick={() => void onToggleParticipantMute(p.userId, !p.serverMuted)}
-                            className={`px-2 py-1 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${
-                              p.serverMuted
-                                ? 'bg-[var(--kora-secondary-soft)] border-[var(--kora-secondary)]/35 text-[var(--kora-secondary)]'
-                                : 'bg-white/[0.05] hover:bg-white/10 border-white/10 text-zinc-200'
-                            }`}
-                          >
-                            {p.serverMuted ? (
-                              <Mic className="w-3 h-3" />
-                            ) : (
-                              <MicOff className="w-3 h-3 text-amber-300" />
-                            )}
-                            <span>{p.serverMuted ? 'Sesi Aç' : 'Sustur'}</span>
-                          </button>
-                        )}
-                        {canKickVoice && onKickParticipant && (
-                          <button
-                            type="button"
-                            onClick={() => void onKickParticipant(p.userId)}
-                            className="px-2 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors"
-                          >
-                            <PhoneOff className="w-3 h-3" />
-                            <span>Sesten At</span>
-                          </button>
-                        )}
-                        {canBanMembers && onBanParticipant && (
-                          <button
-                            type="button"
-                            onClick={() => onBanParticipant(p.userId)}
-                            className="px-2 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors"
-                          >
-                            <Ban className="w-3 h-3" />
-                            <span>Yasakla</span>
-                          </button>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </div>
+              </button>
             );
           })}
         </div>
       </div>
 
-      {/* Centered Clean Discord-Style Control Dock (Mobile Safe-Area Optimized, No Reaction Bar) */}
+      {/* Live Studio Voice Tone Preset Strip */}
+      {onSelectVoiceTonePreset && (
+        <div className="px-3 sm:px-6 py-2 border-t border-[var(--kora-hairline)] bg-[var(--kora-surface)]/90 flex items-center justify-center gap-1.5 sm:gap-2 overflow-x-auto shrink-0">
+          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--kora-accent)] shrink-0 mr-1">
+            <Sparkles className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Ses Tonu:</span>
+          </span>
+          {VOICE_TONE_PRESETS.map((preset) => {
+            const active = voiceTonePreset === preset.id;
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                data-testid={`stage-tone-${preset.id}`}
+                onClick={() => onSelectVoiceTonePreset(preset.id)}
+                title={preset.description}
+                className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold whitespace-nowrap transition-colors cursor-pointer border ${
+                  active
+                    ? 'bg-[var(--kora-accent)] border-[var(--kora-accent)] text-[var(--kora-accent-fg)]'
+                    : 'bg-[var(--kora-elevated)] border-[var(--kora-hairline)] text-zinc-300 hover:border-white/25 hover:text-white'
+                }`}
+              >
+                {preset.shortLabel}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Centered Clean Control Dock (Mobile Safe-Area Optimized) */}
       <div className="px-3 sm:px-6 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] border-t border-[var(--kora-hairline)] bg-[var(--kora-header)] flex flex-wrap items-center justify-center gap-2 sm:gap-2.5 shrink-0">
         {listenOnly && (
           <button
             type="button"
             onClick={onRetryMicrophone}
-            className="px-3 sm:px-3.5 py-2.5 sm:py-2 rounded-xl bg-[var(--kora-secondary)] hover:opacity-90 text-[#041410] text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+            className="px-3 sm:px-3.5 py-2.5 sm:py-2 rounded-xl bg-[var(--kora-secondary)] hover:opacity-90 text-[var(--kora-secondary-fg)] text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
           >
             <Mic className="w-4 h-4" />
             <span>Mikrofon İzni Ver</span>

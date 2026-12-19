@@ -1,74 +1,51 @@
 import { useEffect, useMemo, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import {
   ArrowRight,
-  AudioLines,
-  BarChart3,
-  Compass,
-  Film,
-  Hash,
-  Megaphone,
   MessageCircle,
-  MessagesSquare,
+  MessageSquarePlus,
   Search,
   Settings,
+  UserPlus,
   Users,
   X,
 } from 'lucide-react';
-import type { Channel, DmThread, ServerSummary } from '../types/chat';
+import type { DmThread } from '../types/chat';
 import type { SettingsTabId } from './SettingsModal';
 
 interface QuickSwitcherItem {
   id: string;
-  kind: 'explore' | 'friends' | 'settings' | 'server' | 'channel' | 'dm';
+  kind: 'friends' | 'create-group' | 'settings' | 'dm' | 'group';
   title: string;
   subtitle: string;
   keywords: string;
-  serverId?: string;
-  channel?: Channel;
   dmThreadId?: string;
   settingsTab?: SettingsTabId;
 }
 
 interface QuickSwitcherModalProps {
   open: boolean;
-  servers: ServerSummary[];
   dmThreads: DmThread[];
   onClose: () => void;
-  onSelectExplore: () => void;
   onSelectFriends: () => void;
-  onSelectServer: (serverId: string) => void;
-  onSelectChannel: (serverId: string, channel: Channel) => void;
-  onJoinVoiceChannel: (serverId: string, channel: Channel) => void;
+  onOpenCreateGroup: () => void;
   onSelectDmThread: (dmThreadId: string) => void;
   onOpenSettings: (tab?: SettingsTabId) => void;
 }
 
 function renderItemIcon(item: QuickSwitcherItem) {
-  if (item.kind === 'explore') return <Compass className="w-4 h-4 text-[var(--kora-secondary)]" />;
-  if (item.kind === 'friends') return <Users className="w-4 h-4 text-[var(--kora-secondary)]" />;
+  if (item.kind === 'friends') return <UserPlus className="w-4 h-4 text-[var(--kora-secondary)]" />;
+  if (item.kind === 'create-group') return <MessageSquarePlus className="w-4 h-4 text-[var(--kora-accent)]" />;
   if (item.kind === 'settings') return <Settings className="w-4 h-4 text-[var(--kora-accent)]" />;
-  if (item.kind === 'dm') return <MessageCircle className="w-4 h-4 text-[var(--kora-accent)]" />;
-  if (item.kind === 'channel' && item.channel) {
-    if (item.channel.type === 'voice') return <AudioLines className="w-4 h-4 text-[var(--kora-secondary)]" />;
-    if (item.channel.type === 'media') return <Film className="w-4 h-4 text-[var(--kora-accent)]" />;
-    if (item.channel.type === 'announcement') return <Megaphone className="w-4 h-4 text-[var(--kora-accent)]" />;
-    if (item.channel.type === 'poll') return <BarChart3 className="w-4 h-4 text-[var(--kora-secondary)]" />;
-    if (item.channel.type === 'forum') return <MessagesSquare className="w-4 h-4 text-[var(--kora-accent)]" />;
-    return <Hash className="w-4 h-4 text-zinc-300" />;
-  }
-  return <Hash className="w-4 h-4 text-[var(--kora-accent)]" />;
+  if (item.kind === 'group') return <Users className="w-4 h-4 text-[var(--kora-secondary)]" />;
+  return <MessageCircle className="w-4 h-4 text-[var(--kora-accent)]" />;
 }
 
 export function QuickSwitcherModal({
   open,
-  servers,
   dmThreads,
   onClose,
-  onSelectExplore,
   onSelectFriends,
-  onSelectServer,
-  onSelectChannel,
-  onJoinVoiceChannel,
+  onOpenCreateGroup,
   onSelectDmThread,
   onOpenSettings,
 }: QuickSwitcherModalProps) {
@@ -85,65 +62,62 @@ export function QuickSwitcherModal({
   const allItems = useMemo<QuickSwitcherItem[]>(() => {
     const items: QuickSwitcherItem[] = [
       {
-        id: 'nav_explore',
-        kind: 'explore',
-        title: 'Öne Çıkarılan Sunucular',
-        subtitle: 'Keşif Vitrini · Kora Keşif Paketi',
-        keywords: 'one cikarilanlar kesif vitrin sunucular explore',
-      },
-      {
         id: 'nav_friends',
         kind: 'friends',
         title: 'Arkadaşlar ve İstekler',
-        subtitle: 'Direkt Mesajlar',
-        keywords: 'arkadaslar friends dm direkt mesaj',
+        subtitle: 'Arkadaş ekle, çevrimiçi kişileri gör',
+        keywords: 'arkadaslar friends ekle istek dm',
+      },
+      {
+        id: 'nav_create_group',
+        kind: 'create-group',
+        title: 'Yeni Grup Kur',
+        subtitle: 'Birden fazla arkadaşınla grup sohbeti başlat',
+        keywords: 'grup kur olustur create group',
+      },
+      {
+        id: 'nav_settings_voice',
+        kind: 'settings',
+        title: 'Ses Ayarları & Sesimi Duy',
+        subtitle: 'Stüdyo ses tonları ve gürültü filtresi',
+        keywords: 'ses mikrofon sesimi duy ton radyo kristal derin ayarlar',
+        settingsTab: 'voice',
       },
       {
         id: 'nav_settings_profile',
         kind: 'settings',
         title: 'Profil ve Ayarlarım',
-        subtitle: 'Görünüm, Dil, Ses ve Gizlilik',
-        keywords: 'ayarlarim profil ses tema dil settings',
+        subtitle: 'Görünüm, Dil ve Gizlilik',
+        keywords: 'ayarlarim profil tema dil settings',
         settingsTab: 'profile',
       },
     ];
 
-    for (const srv of servers) {
-      items.push({
-        id: `srv_${srv.id}`,
-        kind: 'server',
-        title: srv.name,
-        subtitle: `Sunucu · ${srv.channels.length} oda`,
-        keywords: `${srv.name} ${srv.description || ''} sunucu`,
-        serverId: srv.id,
-      });
-
-      for (const ch of srv.channels) {
+    for (const dm of dmThreads) {
+      if (dm.isGroup) {
+        const gName = dm.groupName || 'Grup Sohbeti';
         items.push({
-          id: `ch_${srv.id}_${ch.id}`,
-          kind: 'channel',
-          title: ch.name,
-          subtitle: `${srv.name} · ${ch.type === 'voice' ? 'Sesli Oda' : 'Kanal'}`,
-          keywords: `${ch.name} ${srv.name} ${ch.topic || ''}`,
-          serverId: srv.id,
-          channel: ch,
+          id: `grp_${dm.id}`,
+          kind: 'group',
+          title: gName,
+          subtitle: `Grup · ${dm.participantIds?.length ?? 2} üye`,
+          keywords: `${gName} grup sohbet`,
+          dmThreadId: dm.id,
+        });
+      } else {
+        items.push({
+          id: `dm_${dm.id}`,
+          kind: 'dm',
+          title: dm.peer.displayName,
+          subtitle: `DM · @${dm.peer.username}`,
+          keywords: `${dm.peer.displayName} ${dm.peer.username} dm sohbet`,
+          dmThreadId: dm.id,
         });
       }
     }
 
-    for (const dm of dmThreads) {
-      items.push({
-        id: `dm_${dm.id}`,
-        kind: 'dm',
-        title: dm.peer.displayName,
-        subtitle: `DM · @${dm.peer.username}`,
-        keywords: `${dm.peer.displayName} ${dm.peer.username} dm sohbet`,
-        dmThreadId: dm.id,
-      });
-    }
-
     return items;
-  }, [servers, dmThreads]);
+  }, [dmThreads]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -168,31 +142,19 @@ export function QuickSwitcherModal({
 
   const activateItem = (item: QuickSwitcherItem) => {
     onClose();
-    if (item.kind === 'explore') {
-      onSelectExplore();
-      return;
-    }
     if (item.kind === 'friends') {
       onSelectFriends();
+      return;
+    }
+    if (item.kind === 'create-group') {
+      onOpenCreateGroup();
       return;
     }
     if (item.kind === 'settings') {
       onOpenSettings(item.settingsTab || 'profile');
       return;
     }
-    if (item.kind === 'server' && item.serverId) {
-      onSelectServer(item.serverId);
-      return;
-    }
-    if (item.kind === 'channel' && item.serverId && item.channel) {
-      if (item.channel.type === 'voice') {
-        onJoinVoiceChannel(item.serverId, item.channel);
-      } else {
-        onSelectChannel(item.serverId, item.channel);
-      }
-      return;
-    }
-    if (item.kind === 'dm' && item.dmThreadId) {
+    if ((item.kind === 'dm' || item.kind === 'group') && item.dmThreadId) {
       onSelectDmThread(item.dmThreadId);
     }
   };
@@ -240,7 +202,7 @@ export function QuickSwitcherModal({
               setSelectedIndex(0);
             }}
             onKeyDown={handleKeyDown}
-            placeholder="Sunucu, kanal, sesli oda veya DM ara..."
+            placeholder="Arkadaş, grup, sohbet veya ses ayarı ara..."
             aria-label="Hızlı geçiş araması"
             className="flex-1 bg-transparent text-sm text-white placeholder:text-zinc-500 focus:outline-none"
           />
@@ -257,7 +219,7 @@ export function QuickSwitcherModal({
         <div className="max-h-80 overflow-y-auto p-2 space-y-1">
           {filtered.length === 0 ? (
             <div className="py-10 text-center text-xs text-zinc-500">
-              Eşleşen sunucu, oda veya sohbet bulunamadı.
+              Eşleşen sohbet veya grup bulunamadı.
             </div>
           ) : (
             filtered.map((item, idx) => {

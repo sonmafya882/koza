@@ -21,7 +21,9 @@ import {
   buildVoiceAudioConstraints,
   computeByteTimeDomainRms,
   createAdaptiveNoiseGateState,
+  createWarmSaturationCurve,
   getNoiseSuppressionProfile,
+  getVoiceTonePresetDef,
   isMobileVoiceDevice,
   stepAdaptiveNoiseGate,
   type AdaptiveNoiseGateState,
@@ -296,6 +298,10 @@ export function useVoiceChat({
   const mudCutFilterRef = useRef<BiquadFilterNode | null>(null);
   const lowpassFilterRef = useRef<BiquadFilterNode | null>(null);
   const presenceFilterRef = useRef<BiquadFilterNode | null>(null);
+  const lowShelfFilterRef = useRef<BiquadFilterNode | null>(null);
+  const airShelfFilterRef = useRef<BiquadFilterNode | null>(null);
+  const warmthShaperRef = useRef<WaveShaperNode | null>(null);
+  const toneTrimGainRef = useRef<GainNode | null>(null);
   const compressorRef = useRef<DynamicsCompressorNode | null>(null);
   const outboundDestRef = useRef<MediaStreamAudioDestinationNode | null>(null);
   const scriptNodeRef = useRef<ScriptProcessorNode | null>(null);
@@ -457,6 +463,10 @@ export function useVoiceChat({
     mudCutFilterRef.current = null;
     lowpassFilterRef.current = null;
     presenceFilterRef.current = null;
+    lowShelfFilterRef.current = null;
+    airShelfFilterRef.current = null;
+    warmthShaperRef.current = null;
+    toneTrimGainRef.current = null;
     compressorRef.current = null;
     outboundDestRef.current = null;
     if (audioCtxRef.current) {
@@ -690,6 +700,7 @@ export function useVoiceChat({
         audioCtxRef.current = ctx;
 
         const profile = getNoiseSuppressionProfile(settings.noiseSuppressionLevel, mobile);
+        const tone = getVoiceTonePresetDef(settings.voiceTonePreset);
         const source = ctx.createMediaStreamSource(rawStream);
 
         // Vocal cleanup & background noise rejection chain:
@@ -705,22 +716,22 @@ export function useVoiceChat({
         mudCut.type = 'peaking';
         mudCut.frequency.value = profile.mudCutHz;
         mudCut.Q.value = 1.0;
-        mudCut.gain.value = settings.voiceClarity ? profile.mudCutDb : 0;
+        mudCut.gain.value = settings.voiceClarity ? profile.mudCutDb + tone.mudCutDbOffset : tone.mudCutDbOffset;
         mudCutFilterRef.current = mudCut;
 
         // 3) Low-pass removes high-frequency hiss, fan whine, static & paper rustle
         const lowpass = ctx.createBiquadFilter();
         lowpass.type = 'lowpass';
-        lowpass.frequency.value = profile.lowpassHz;
+        lowpass.frequency.value = Math.max(profile.lowpassHz, tone.id === 'crystal' ? 11000 : tone.id === 'radio' ? 9200 : profile.lowpassHz);
         lowpass.Q.value = 0.7;
         lowpassFilterRef.current = lowpass;
 
-        // 4) Gentle presence boost keeps consonant speech intelligible without exaggerating keyboard clatter
+        // 4) Presence boost keeps consonant speech intelligible without exaggerating keyboard clatter
         const presence = ctx.createBiquadFilter();
         presence.type = 'peaking';
         presence.frequency.value = profile.presenceHz;
-        presence.Q.value = 1.1;
-        presence.gain.value = settings.voiceClarity ? profile.presenceDb : 0;
+        presence.Q.value = 1.05;
+        presence.gain.value = settings.voiceClarity ? profile.presenceDb + tone.presenceDbOffset : tone.presenceDbOffset;
         presenceFilterRef.current = presence;
 
         // Dedicated speech-band detector (220Hz - 3400Hz) so bumps & high-freq clicks don't open the mic
@@ -732,21 +743,47 @@ export function useVoiceChat({
         const detectorAnalyser = ctx.createAnalyser();
         detectorAnalyser.fftSize = 512;
 
-        // Adaptive noise gate sits BEFORE compressor so quiet background noise is silenced instead of boosted
+        // Adaptive noise gate sits BEFORE beautifier & compressor so background noise is silenced, never boosted
         const gateGain = ctx.createGain();
         gateGain.gain.value = profile.gateEnabled ? profile.closedGain : 1;
         gateGainRef.current = gateGain;
         const gateState = createAdaptiveNoiseGateState(mobile ? 0.008 : 0.005);
         gateStateRef.current = gateState;
 
-        // Gentle speech compressor only levels loud/quiet speech once gate is open
+        // Studio Voice Beautifier (runs strictly POST-GATE):
+        // A) Low-shelf warmth / body
+        const lowShelf = ctx.createBiquadFilter();
+        lowShelf.type = 'lowshelf';
+        lowShelf.frequency.value = tone.lowShelfHz;
+        lowShelf.gain.value = tone.lowShelfDb;
+        lowShelfFilterRef.current = lowShelf;
+
+        // B) Gentle analog warmth saturation (transparent at drive=0)
+        const warmthShaper = ctx.createWaveShaper();
+        warmthShaper.curve = createWarmSaturationCurve(tone.warmDrive);
+        warmthShaper.oversample = '2x';
+        warmthShaperRef.current = warmthShaper;
+
+        // C) Broadcast air sheen for crisp vocal sparkle
+        const airShelf = ctx.createBiquadFilter();
+        airShelf.type = 'highshelf';
+        airShelf.frequency.value = tone.airShelfHz;
+        airShelf.gain.value = tone.airShelfDb;
+        airShelfFilterRef.current = airShelf;
+
+        // D) Studio vocal compressor levels loud & soft speech smoothly
         const compressor = ctx.createDynamicsCompressor();
-        compressor.threshold.value = profile.compressorThreshold;
-        compressor.knee.value = 18;
-        compressor.ratio.value = profile.compressorRatio;
-        compressor.attack.value = 0.005;
-        compressor.release.value = 0.14;
+        compressor.threshold.value = Math.max(-40, Math.min(-6, profile.compressorThreshold + tone.compressorThresholdOffset));
+        compressor.knee.value = tone.compressorKnee;
+        compressor.ratio.value = tone.compressorRatio;
+        compressor.attack.value = 0.004;
+        compressor.release.value = 0.12;
         compressorRef.current = compressor;
+
+        // E) Makeup trim gain keeps perceived volume consistent across presets
+        const toneTrimGain = ctx.createGain();
+        toneTrimGain.gain.value = tone.outputTrim;
+        toneTrimGainRef.current = toneTrimGain;
 
         const gainNode = ctx.createGain();
         gainNode.gain.value = clampVoiceVolume(settings.inputVolume, 200) / 100;
@@ -755,19 +792,19 @@ export function useVoiceChat({
         const postGateAnalyser = ctx.createAnalyser();
         postGateAnalyser.fftSize = 512;
 
-        // Live own-voice sidetone monitoring chain with soft limiter to keep boosted speech crisp & distortion-free
+        // Live own-voice sidetone monitoring chain ("Sesimi Duy") with crisp limiter
         const selfMonitorGain = ctx.createGain();
         const canHearSelf = Boolean(settings.selfMonitor) && enabled;
         selfMonitorGain.gain.value = computeSelfMonitorGain(
-          settings.selfMonitorVolume ?? 65,
+          settings.selfMonitorVolume ?? 72,
           canHearSelf,
         );
         selfMonitorGainRef.current = selfMonitorGain;
 
         const sidetoneLimiter = ctx.createDynamicsCompressor();
-        sidetoneLimiter.threshold.value = -6;
+        sidetoneLimiter.threshold.value = -3;
         sidetoneLimiter.knee.value = 6;
-        sidetoneLimiter.ratio.value = 12;
+        sidetoneLimiter.ratio.value = 10;
         sidetoneLimiter.attack.value = 0.002;
         sidetoneLimiter.release.value = 0.08;
 
@@ -780,10 +817,14 @@ export function useVoiceChat({
         presence.connect(detectorBandpass);
         detectorBandpass.connect(detectorAnalyser);
 
-        // Main audio path (post-gate -> gentle compressor -> gain -> outbound/meter/monitor)
+        // Main audio path (post-gate -> studio tone shaper -> compressor -> makeup trim -> gain -> outbound/meter/monitor)
         presence.connect(gateGain);
-        gateGain.connect(compressor);
-        compressor.connect(gainNode);
+        gateGain.connect(lowShelf);
+        lowShelf.connect(warmthShaper);
+        warmthShaper.connect(airShelf);
+        airShelf.connect(compressor);
+        compressor.connect(toneTrimGain);
+        toneTrimGain.connect(gainNode);
         gainNode.connect(postGateAnalyser);
         gainNode.connect(selfMonitorGain);
         selfMonitorGain.connect(sidetoneLimiter);
@@ -1355,6 +1396,7 @@ export function useVoiceChat({
         next.noiseSuppressionLevel,
         mobileDeviceRef.current,
       );
+      const tone = getVoiceTonePresetDef(next.voiceTonePreset);
       if (gainNodeRef.current) {
         gainNodeRef.current.gain.value = next.inputVolume / 100;
       }
@@ -1365,18 +1407,43 @@ export function useVoiceChat({
       }
       if (mudCutFilterRef.current) {
         mudCutFilterRef.current.frequency.value = profile.mudCutHz;
-        mudCutFilterRef.current.gain.value = next.voiceClarity ? profile.mudCutDb : 0;
+        mudCutFilterRef.current.gain.value = next.voiceClarity
+          ? profile.mudCutDb + tone.mudCutDbOffset
+          : tone.mudCutDbOffset;
       }
       if (lowpassFilterRef.current) {
-        lowpassFilterRef.current.frequency.value = profile.lowpassHz;
+        lowpassFilterRef.current.frequency.value = Math.max(
+          profile.lowpassHz,
+          tone.id === 'crystal' ? 11000 : tone.id === 'radio' ? 9200 : profile.lowpassHz,
+        );
       }
       if (presenceFilterRef.current) {
         presenceFilterRef.current.frequency.value = profile.presenceHz;
-        presenceFilterRef.current.gain.value = next.voiceClarity ? profile.presenceDb : 0;
+        presenceFilterRef.current.gain.value = next.voiceClarity
+          ? profile.presenceDb + tone.presenceDbOffset
+          : tone.presenceDbOffset;
+      }
+      if (lowShelfFilterRef.current) {
+        lowShelfFilterRef.current.frequency.value = tone.lowShelfHz;
+        lowShelfFilterRef.current.gain.value = tone.lowShelfDb;
+      }
+      if (airShelfFilterRef.current) {
+        airShelfFilterRef.current.frequency.value = tone.airShelfHz;
+        airShelfFilterRef.current.gain.value = tone.airShelfDb;
+      }
+      if (warmthShaperRef.current) {
+        warmthShaperRef.current.curve = createWarmSaturationCurve(tone.warmDrive);
+      }
+      if (toneTrimGainRef.current) {
+        toneTrimGainRef.current.gain.value = tone.outputTrim;
       }
       if (compressorRef.current) {
-        compressorRef.current.threshold.value = profile.compressorThreshold;
-        compressorRef.current.ratio.value = profile.compressorRatio;
+        compressorRef.current.threshold.value = Math.max(
+          -40,
+          Math.min(-6, profile.compressorThreshold + tone.compressorThresholdOffset),
+        );
+        compressorRef.current.knee.value = tone.compressorKnee;
+        compressorRef.current.ratio.value = tone.compressorRatio;
       }
       if (gateGainRef.current && !profile.gateEnabled) {
         gateGainRef.current.gain.value = 1;
