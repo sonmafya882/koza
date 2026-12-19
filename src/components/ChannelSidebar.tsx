@@ -6,7 +6,6 @@ import {
   ChevronRight,
   Film,
   HeadphoneOff,
-  Headphones,
   Lock,
   Megaphone,
   MessagesSquare,
@@ -14,8 +13,6 @@ import {
   Mic,
   MicOff,
   Monitor,
-  MonitorOff,
-  MonitorUp,
   PhoneOff,
   Plus,
   Search,
@@ -23,7 +20,6 @@ import {
   Share2,
   UserPlus,
   Users,
-  Volume2,
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { t } from '../i18n/translations';
@@ -54,7 +50,7 @@ interface ChannelSidebarProps {
   currentUser: UserProfile;
   wsConnected: boolean;
   servers: ServerSummary[];
-  activeMode: 'dm' | 'server';
+  activeMode: 'dm' | 'server' | 'explore';
   dmSubView?: 'friends' | 'thread';
   activeServer: ServerSummary | null;
   activeServerId: string | null;
@@ -89,6 +85,7 @@ interface ChannelSidebarProps {
   onResizeStart?: (e: PointerEvent<HTMLDivElement>) => void;
   onCollapsePanel?: () => void;
   onSelectDmHome: () => void;
+  onSelectExplore?: () => void;
   onSelectFriendsView: () => void;
   onSelectServer: (serverId: string) => void;
   onOpenServerModal: () => void;
@@ -154,6 +151,7 @@ export function ChannelSidebar({
   onResizeStart,
   onCollapsePanel,
   onSelectDmHome,
+  onSelectExplore,
   onSelectFriendsView,
   onSelectServer,
   onOpenServerModal,
@@ -465,7 +463,13 @@ export function ChannelSidebar({
 
   return (
     <aside
-      aria-label={activeMode === 'server' ? 'Sunucu Kanalları' : t(language, 'dmHeading')}
+      aria-label={
+        activeMode === 'server'
+          ? 'Sunucu Kanalları'
+          : activeMode === 'explore'
+            ? 'Öne Çıkarılan Sunucular'
+            : t(language, 'dmHeading')
+      }
       style={width ? { width: `${width}px` } : undefined}
       className={`relative shrink-0 max-w-[calc(100vw-24px)] bg-[var(--kora-surface)] border-r border-[var(--kora-hairline)] flex flex-col h-full ${
         width ? '' : 'w-[296px]'
@@ -478,6 +482,7 @@ export function ChannelSidebar({
           activeMode={activeMode}
           activeServerId={activeServerId}
           onSelectDmHome={onSelectDmHome}
+          onSelectExplore={onSelectExplore}
           onSelectServer={onSelectServer}
           onOpenServerModal={onOpenServerModal}
           onOpenServerSettings={onOpenServerSettings}
@@ -485,46 +490,113 @@ export function ChannelSidebar({
         />
       )}
 
-      {/* Active Workspace Subheader */}
+      {/* Active Workspace Subheader with Server Banner */}
       {activeMode === 'server' && activeServer ? (
-        <div className="px-3.5 py-2.5 border-b border-[var(--kora-hairline)] flex items-center justify-between gap-2 shrink-0 bg-[var(--kora-header)]">
-          <div className="min-w-0 flex-1">
-            <h2 className="font-display text-sm font-bold text-white truncate tracking-tight">
-              {activeServer.name}
-            </h2>
-            <div className="text-[10px] text-zinc-400 truncate">
-              {activeServer.visibility === 'public'
-                ? `${t(language, 'openCommunity')}${activeServer.memberLimit ? ` · ${activeServer.memberLimit}+` : ''}`
-                : t(language, 'privateInviteOnly')}
+        <div
+          data-testid="server-sidebar-banner-header"
+          className="relative border-b border-[var(--kora-hairline)] shrink-0 overflow-hidden bg-[var(--kora-header)]"
+        >
+          {activeServer.bannerUrl ? (
+            <div className="relative h-24 w-full">
+              <img
+                src={activeServer.bannerUrl}
+                alt={activeServer.name}
+                className="w-full h-full object-cover"
+              />
+              <div
+                aria-hidden="true"
+                className="absolute inset-0 bg-gradient-to-t from-[var(--kora-header)] via-black/65 to-black/25"
+              />
+              <div className="absolute inset-x-3.5 bottom-2.5 flex items-end justify-between gap-2">
+                <div className="min-w-0 flex-1">
+                  <h2 className="font-display text-sm font-bold text-white truncate tracking-tight drop-shadow">
+                    {activeServer.name}
+                  </h2>
+                  <div className="text-[10px] text-zinc-200/85 truncate">
+                    {activeServer.description?.trim()
+                      ? activeServer.description
+                      : `Davet: ${activeServer.inviteCode}`}
+                  </div>
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  {onOpenServerSettings && (
+                    <motion.button
+                      type="button"
+                      whileHover={{ scale: 1.05 }}
+                      whileTap={{ scale: 0.94 }}
+                      onClick={() => onOpenServerSettings(activeServer.id)}
+                      aria-label="Sunucu ayarları"
+                      title="Sunucu Ayarları ve Roller"
+                      className="p-1.5 rounded-lg bg-black/55 hover:bg-black/75 border border-white/15 text-zinc-200 hover:text-white transition-colors shrink-0 cursor-pointer backdrop-blur-sm"
+                    >
+                      <Settings className="w-3.5 h-3.5" />
+                    </motion.button>
+                  )}
+                  <motion.button
+                    type="button"
+                    whileHover={{ scale: 1.03 }}
+                    whileTap={{ scale: 0.95 }}
+                    onClick={onOpenInviteModal}
+                    aria-label={t(language, 'inviteLabel')}
+                    title={`${t(language, 'inviteLabel')} (${activeServer.inviteCode})`}
+                    className="px-2 py-1 rounded-lg bg-[var(--kora-accent)] hover:bg-[var(--kora-accent-hover)] text-[11px] font-bold text-[var(--kora-accent-fg)] flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow"
+                  >
+                    <Share2 className="w-3 h-3" />
+                    <span>{t(language, 'inviteLabel')}</span>
+                  </motion.button>
+                </div>
+              </div>
             </div>
-          </div>
-          <div className="flex items-center gap-1 shrink-0">
-            {onOpenServerSettings && (
-              <motion.button
-                type="button"
-                whileHover={{ scale: 1.05 }}
-                whileTap={{ scale: 0.94 }}
-                onClick={() => onOpenServerSettings(activeServer.id)}
-                aria-label="Sunucu ayarları"
-                title="Sunucu Ayarları ve Roller"
-                className="p-1.5 rounded-lg bg-[var(--kora-elevated)] hover:bg-white/[0.1] border border-[var(--kora-hairline)] text-zinc-300 hover:text-white transition-colors shrink-0 cursor-pointer"
-              >
-                <Settings className="w-3.5 h-3.5" />
-              </motion.button>
-            )}
-            <motion.button
-              type="button"
-              whileHover={{ scale: 1.03 }}
-              whileTap={{ scale: 0.95 }}
-              onClick={onOpenInviteModal}
-              aria-label={t(language, 'inviteLabel')}
-              title={`${t(language, 'inviteLabel')} (${activeServer.inviteCode})`}
-              className="px-2 py-1 rounded-lg bg-[var(--kora-accent-soft)] hover:bg-[var(--kora-accent)]/25 border border-[var(--kora-accent-ring)] text-[11px] font-semibold text-white flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          ) : (
+            <div
+              className="px-3.5 py-2.5 flex items-center justify-between gap-2"
+              style={
+                activeServer.bannerColor
+                  ? {
+                      backgroundImage: `linear-gradient(135deg, ${activeServer.bannerColor}CC 0%, transparent 100%)`,
+                    }
+                  : undefined
+              }
             >
-              <Share2 className="w-3 h-3 text-[var(--kora-accent)]" />
-              <span>{t(language, 'inviteLabel')}</span>
-            </motion.button>
-          </div>
+              <div className="min-w-0 flex-1">
+                <h2 className="font-display text-sm font-bold text-white truncate tracking-tight">
+                  {activeServer.name}
+                </h2>
+                <div className="text-[10px] text-zinc-400 truncate">
+                  {activeServer.description?.trim()
+                    ? activeServer.description
+                    : `Davet: ${activeServer.inviteCode}`}
+                </div>
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                {onOpenServerSettings && (
+                  <motion.button
+                    type="button"
+                    whileHover={{ scale: 1.05 }}
+                    whileTap={{ scale: 0.94 }}
+                    onClick={() => onOpenServerSettings(activeServer.id)}
+                    aria-label="Sunucu ayarları"
+                    title="Sunucu Ayarları ve Roller"
+                    className="p-1.5 rounded-lg bg-[var(--kora-elevated)] hover:bg-white/[0.1] border border-[var(--kora-hairline)] text-zinc-300 hover:text-white transition-colors shrink-0 cursor-pointer"
+                  >
+                    <Settings className="w-3.5 h-3.5" />
+                  </motion.button>
+                )}
+                <motion.button
+                  type="button"
+                  whileHover={{ scale: 1.03 }}
+                  whileTap={{ scale: 0.95 }}
+                  onClick={onOpenInviteModal}
+                  aria-label={t(language, 'inviteLabel')}
+                  title={`${t(language, 'inviteLabel')} (${activeServer.inviteCode})`}
+                  className="px-2 py-1 rounded-lg bg-[var(--kora-accent-soft)] hover:bg-[var(--kora-accent)]/25 border border-[var(--kora-accent-ring)] text-[11px] font-semibold text-white flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Share2 className="w-3 h-3 text-[var(--kora-accent)]" />
+                  <span>{t(language, 'inviteLabel')}</span>
+                </motion.button>
+              </div>
+            </div>
+          )}
         </div>
       ) : (
         <div className="px-3.5 py-2.5 border-b border-[var(--kora-hairline)] flex items-center justify-between gap-2 shrink-0 bg-[var(--kora-header)]">
@@ -535,9 +607,9 @@ export function ChannelSidebar({
             type="button"
             onClick={onSelectFriendsView}
             aria-label={t(language, 'friendsAndRequests')}
-            aria-pressed={dmSubView === 'friends'}
+            aria-pressed={activeMode === 'dm' && dmSubView === 'friends'}
             className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-              dmSubView === 'friends'
+              activeMode === 'dm' && dmSubView === 'friends'
                 ? 'bg-[var(--kora-secondary)] text-[#041410] border-transparent'
                 : 'bg-[var(--kora-secondary-soft)] hover:opacity-90 border-[var(--kora-hairline)] text-white'
             }`}
@@ -869,141 +941,7 @@ export function ChannelSidebar({
         )}
       </div>
 
-      {/* Active Voice Studio Dock */}
-      {activeVoiceChannel && (
-        <div className="mx-2.5 mb-2.5 p-3 rounded-2xl bg-[var(--kora-canvas)] border border-[var(--kora-secondary)]/30 space-y-2.5 shrink-0 shadow-[0_8px_24px_rgba(0,0,0,0.35)]">
-          <div className="flex items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={onOpenVoiceStage}
-              className="min-w-0 flex-1 text-left group/stage focus:outline-none"
-              title="Sesli oda arayüzünü aç"
-            >
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--kora-secondary)] group-hover/stage:opacity-85 transition-opacity">
-                <AudioLines className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">{t(language, 'floatingConnectedVoice')}</span>
-              </div>
-              <div className="text-[11px] text-zinc-400 truncate mt-0.5">
-                {activeVoiceChannel.name} · {activeVoiceChannel.serverName}
-              </div>
-              {voiceListenOnly && (
-                <div className="text-[10px] text-amber-300 mt-0.5">Dinleme modu</div>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={onLeaveVoiceChannel}
-              aria-label="Ses kanalından ayrıl"
-              title="Ses kanalından ayrıl"
-              className="p-2 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 hover:text-rose-200 transition-colors shrink-0"
-            >
-              <PhoneOff className="w-4 h-4" />
-            </button>
-          </div>
-
-          <div className="grid grid-cols-2 gap-1.5">
-            <button
-              type="button"
-              onClick={onToggleVoiceMute}
-              aria-pressed={voiceMuted}
-              title={
-                voiceServerMuted
-                  ? 'Yetkili tarafından seste susturuldunuz'
-                  : voiceMuted
-                    ? 'Mikrofonu Aç'
-                    : 'Mikrofonu Kapat'
-              }
-              className={`py-1.5 px-2 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors ${
-                voiceServerMuted
-                  ? 'bg-rose-500/25 text-rose-200 cursor-not-allowed'
-                  : voiceMuted
-                    ? 'bg-rose-500/20 text-rose-200 hover:bg-rose-500/30'
-                    : 'bg-[var(--kora-elevated)] text-zinc-200 hover:bg-white/[0.1]'
-              }`}
-            >
-              {voiceMuted || voiceServerMuted ? (
-                <MicOff className="w-3.5 h-3.5 shrink-0" />
-              ) : (
-                <Mic className="w-3.5 h-3.5 shrink-0" />
-              )}
-              <span>{voiceServerMuted ? 'Susturuldu' : voiceMuted ? 'Sessiz' : 'Mikrofon'}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onToggleVoiceDeafen}
-              aria-pressed={voiceDeafened}
-              title={voiceDeafened ? 'Kulaklığı Aç' : 'Kulaklığı Kapat'}
-              className={`py-1.5 px-2 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors ${
-                voiceDeafened
-                  ? 'bg-rose-500/20 text-rose-200 hover:bg-rose-500/30'
-                  : 'bg-[var(--kora-elevated)] text-zinc-200 hover:bg-white/[0.1]'
-              }`}
-            >
-              {voiceDeafened ? (
-                <HeadphoneOff className="w-3.5 h-3.5 shrink-0" />
-              ) : (
-                <Headphones className="w-3.5 h-3.5 shrink-0" />
-              )}
-              <span>{voiceDeafened ? 'Sağır' : 'Kulaklık'}</span>
-            </button>
-          </div>
-
-          {onToggleSelfMonitor && (
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between gap-2">
-                <button
-                  type="button"
-                  onClick={onToggleSelfMonitor}
-                  aria-pressed={selfMonitor}
-                  data-testid="sidebar-self-monitor-btn"
-                  title="Kendi sesini kulaklıktan canlı duy"
-                  className={`flex-1 py-1.5 px-2.5 rounded-lg text-[11px] font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer ${
-                    selfMonitor
-                      ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-fg)]'
-                      : 'bg-[var(--kora-elevated)] text-zinc-300 hover:bg-white/[0.1] hover:text-white'
-                  }`}
-                >
-                  <Volume2 className="w-3.5 h-3.5 shrink-0" />
-                  <span>{selfMonitor ? 'Sesimi Duy: Açık' : 'Sesimi Duy'}</span>
-                </button>
-              </div>
-              <div
-                aria-label="Mikrofon seviyesi"
-                className="h-1.5 w-full rounded-full bg-white/[0.06] overflow-hidden"
-              >
-                <div
-                  className="h-full rounded-full bg-[var(--kora-secondary)] transition-all duration-75"
-                  style={{ width: `${Math.min(100, Math.max(0, localMicLevel))}%` }}
-                />
-              </div>
-            </div>
-          )}
-
-          {(onOpenGoLive || onStopStream) && (
-            <button
-              type="button"
-              data-testid="sidebar-go-live-btn"
-              onClick={() => (isStreaming ? onStopStream?.() : onOpenGoLive?.())}
-              className={`w-full py-1.5 px-2.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer ${
-                isStreaming
-                  ? 'bg-rose-500 hover:bg-rose-400 text-white'
-                  : 'bg-[var(--kora-secondary-soft)] hover:opacity-90 border border-[var(--kora-secondary)]/35 text-white'
-              }`}
-            >
-              {isStreaming ? (
-                <MonitorOff className="w-3.5 h-3.5 shrink-0" />
-              ) : (
-                <MonitorUp className="w-3.5 h-3.5 shrink-0" />
-              )}
-              <span>{isStreaming ? 'Paylaşımı Durdur' : 'Ekran Paylaş'}</span>
-            </button>
-          )}
-        </div>
-      )}
-
-      {/* Sleek Modern Floating Profile & Settings Dock */}
+      {/* Unified Discord-Style Floating Voice & Profile Dock */}
       <FloatingProfileBar
         currentUser={currentUser}
         wsConnected={wsConnected}
@@ -1012,10 +950,21 @@ export function ChannelSidebar({
         showQuickActions={showFloatingQuickActions}
         variant="sidebar-dock"
         inVoice={Boolean(activeVoiceChannel)}
+        activeVoiceChannel={activeVoiceChannel}
         voiceMuted={voiceMuted}
+        voiceServerMuted={voiceServerMuted}
         voiceDeafened={voiceDeafened}
+        voiceListenOnly={voiceListenOnly}
+        isStreaming={isStreaming}
+        selfMonitor={selfMonitor}
+        localMicLevel={localMicLevel}
         onToggleVoiceMute={onToggleVoiceMute}
         onToggleVoiceDeafen={onToggleVoiceDeafen}
+        onToggleSelfMonitor={onToggleSelfMonitor}
+        onOpenVoiceStage={onOpenVoiceStage}
+        onLeaveVoiceChannel={onLeaveVoiceChannel}
+        onOpenGoLive={onOpenGoLive}
+        onStopStream={onStopStream}
         onSelectPalette={(pal) => onSelectPalette?.(pal)}
         onSelectLanguage={(lang) => onSelectLanguage?.(lang)}
         onChangePresence={onChangePresence}

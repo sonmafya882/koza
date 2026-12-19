@@ -277,6 +277,23 @@
           "type": "string",
           "maxLength": 150000
         },
+        "bannerUrl": {
+          "type": "string",
+          "maxLength": 200000
+        },
+        "bannerColor": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "featured": {
+          "type": "boolean"
+        },
         "inviteCode": {
           "type": "string",
           "minLength": 4,
@@ -1231,6 +1248,58 @@
         }
       },
       "required": ["code", "label", "status", "createdBy", "createdAt"]
+    },
+    "FeaturedServerDoc": {
+      "title": "FeaturedServerDoc",
+      "description": "Public non-PII showcase record for Öne Çıkarılanlar discovery hub.",
+      "type": "object",
+      "properties": {
+        "serverId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 50 },
+        "description": { "type": "string", "maxLength": 240 },
+        "iconText": { "type": "string", "minLength": 1, "maxLength": 4 },
+        "iconColor": { "type": "string", "minLength": 7, "maxLength": 7 },
+        "avatarUrl": { "type": "string", "maxLength": 150000 },
+        "bannerUrl": { "type": "string", "maxLength": 200000 },
+        "bannerColor": { "type": "string", "minLength": 7, "maxLength": 7 },
+        "inviteCode": { "type": "string", "minLength": 4, "maxLength": 32 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "memberCount": { "type": "number" },
+        "channelsSummary": { "type": "array" },
+        "rolesSummary": { "type": "array" },
+        "featured": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "serverId",
+        "name",
+        "description",
+        "iconText",
+        "iconColor",
+        "bannerColor",
+        "inviteCode",
+        "ownerId",
+        "memberCount",
+        "channelsSummary",
+        "rolesSummary",
+        "featured",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ShowcasePackageDoc": {
+      "title": "ShowcasePackageDoc",
+      "description": "User entitlement unlocking full server inspection inside Öne Çıkarılanlar.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "packageId": { "type": "string", "enum": ["kora_kesif_paketi"] },
+        "active": { "type": "boolean" },
+        "unlockedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "packageId", "active", "unlockedAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -1345,6 +1414,14 @@
     "/voice_signals/{signalId}": {
       "schema": { "$ref": "#/entities/VoiceSignalDoc" },
       "description": "Ephemeral WebRTC SDP and ICE signaling packets."
+    },
+    "/featured_servers/{serverId}": {
+      "schema": { "$ref": "#/entities/FeaturedServerDoc" },
+      "description": "Discoverable featured servers showcase entries."
+    },
+    "/showcase_packages/{userId}": {
+      "schema": { "$ref": "#/entities/ShowcasePackageDoc" },
+      "description": "Owner-only showcase discovery package unlock entitlement."
     }
   }
 }

@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
+  AudioLines,
   Bell,
+  Calendar,
   Check,
   Copy,
   Download,
@@ -13,9 +15,12 @@ import {
   Palette,
   Plus,
   RefreshCw,
+  RotateCcw,
+  Search,
   Shield,
   ShieldCheck,
   Sliders,
+  Smartphone,
   Trash2,
   Upload,
   User as UserIcon,
@@ -23,7 +28,7 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
-import { motion } from 'motion/react';
+import { AnimatePresence, motion } from 'motion/react';
 import { getLanguageOption, getStatusLabel, LANGUAGE_OPTIONS, t } from '../i18n/translations';
 import type {
   AccessInviteEntry,
@@ -36,11 +41,22 @@ import type {
 import { useResolvedFileUrl } from '../utils/blobCache';
 import {
   computeSelfMonitorGain,
+  formatMemberSinceDate,
+  hasProfileDraftChanges,
   isAdminEmail,
   KORA_COLOR_PALETTES,
   STUDIO_ACCENT_COLORS,
   STUDIO_BANNER_COLORS,
 } from '../utils/chatLogic';
+import {
+  buildVoiceAudioConstraints,
+  computeByteTimeDomainRms,
+  createAdaptiveNoiseGateState,
+  getNoiseSuppressionProfile,
+  isMobileVoiceDevice,
+  NOISE_SUPPRESSION_LEVELS,
+  stepAdaptiveNoiseGate,
+} from '../utils/voiceDsp';
 import {
   addAllowedFriendEmail,
   createAccessInviteCode,
@@ -82,12 +98,45 @@ interface SettingsModalProps {
 
 const STATUS_EMOJIS = ['', '🎧', '🎮', '💻', '☕', '🔥', '✨'] as const;
 
-const PRESENCE_OPTIONS: Array<{ value: PresenceStatus; label: string; dot: string }> = [
-  { value: 'online', label: 'Çevrimiçi', dot: 'bg-[#2EC486]' },
-  { value: 'busy', label: 'Meşgul', dot: 'bg-amber-400' },
-  { value: 'dnd', label: 'Rahatsız Etmeyin', dot: 'bg-rose-500' },
-  { value: 'invisible', label: 'Görünmez', dot: 'bg-zinc-500' },
+const PRESENCE_OPTIONS: Array<{ value: PresenceStatus; dot: string }> = [
+  { value: 'online', dot: 'bg-emerald-400' },
+  { value: 'busy', dot: 'bg-amber-400' },
+  { value: 'dnd', dot: 'bg-rose-500' },
+  { value: 'invisible', dot: 'bg-zinc-500' },
 ];
+
+function KoraSwitch({
+  checked,
+  onChange,
+  ariaLabel,
+  tone = 'accent',
+}: {
+  checked: boolean;
+  onChange: (next: boolean) => void;
+  ariaLabel: string;
+  tone?: 'accent' | 'secondary';
+}) {
+  const activeBg =
+    tone === 'secondary' ? 'bg-[var(--kora-secondary)]' : 'bg-[var(--kora-accent)]';
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={ariaLabel}
+      onClick={() => onChange(!checked)}
+      className={`w-11 h-6 rounded-full p-0.5 transition-colors shrink-0 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kora-accent)] ${
+        checked ? activeBg : 'bg-zinc-700/90'
+      }`}
+    >
+      <span
+        className={`block w-5 h-5 rounded-full bg-white shadow-sm transition-transform duration-150 ${
+          checked ? 'translate-x-5' : 'translate-x-0'
+        }`}
+      />
+    </button>
+  );
+}
 
 export function SettingsModal({
   open,
@@ -103,7 +152,9 @@ export function SettingsModal({
   onLogout,
 }: SettingsModalProps) {
   const lang = appPreferences.language;
+  const locale = getLanguageOption(lang).locale;
   const [tab, setTab] = useState<SettingsTabId>(initialTab);
+  const [navSearch, setNavSearch] = useState('');
 
   // Profile form state
   const [displayName, setDisplayName] = useState(user.displayName);
@@ -132,11 +183,15 @@ export function SettingsModal({
   const [testingMic, setTestingMic] = useState(false);
   const [selfMonitor, setSelfMonitor] = useState(false);
   const [micLevel, setMicLevel] = useState(0);
+  const [testGateOpen, setTestGateOpen] = useState(false);
   const [micTestError, setMicTestError] = useState<string | null>(null);
   const testCtxRef = useRef<AudioContext | null>(null);
   const testStreamRef = useRef<MediaStream | null>(null);
   const testTimerRef = useRef<number | null>(null);
   const monitorGainRef = useRef<GainNode | null>(null);
+  const voiceSettingsLiveRef = useRef<VoiceSettings>(voiceSettings);
+  voiceSettingsLiveRef.current = voiceSettings;
+  const isMobileMic = useMemo(() => isMobileVoiceDevice(), []);
 
   const [downloadingExe, setDownloadingExe] = useState(false);
   const [downloadExeErr, setDownloadExeErr] = useState<string | null>(null);
@@ -153,6 +208,58 @@ export function SettingsModal({
   const [copiedInviteCode, setCopiedInviteCode] = useState<string | null>(null);
 
   const wasOpenRef = useRef(false);
+
+  const resetProfileDraft = useCallback(() => {
+    setDisplayName(user.displayName);
+    setBio(user.bio);
+    setAvatarUrl(user.avatarUrl);
+    setBannerColor(user.bannerColor || '#171A21');
+    setBannerUrl(user.bannerUrl ?? null);
+    setCustomStatus(user.customStatus || '');
+    setStatusEmoji(user.statusEmoji || '');
+    setProfileTitle(user.profileTitle || '');
+    setPresenceStatus(user.presenceStatus || 'online');
+    setAccentColor(user.accentColor || '#E8A33D');
+    setProfileMsg(null);
+  }, [user]);
+
+  const isProfileDirty = useMemo(
+    () =>
+      hasProfileDraftChanges(user, {
+        displayName,
+        bio,
+        avatarUrl,
+        bannerColor,
+        bannerUrl,
+        customStatus,
+        statusEmoji,
+        profileTitle,
+        presenceStatus,
+        accentColor,
+      }),
+    [
+      user,
+      displayName,
+      bio,
+      avatarUrl,
+      bannerColor,
+      bannerUrl,
+      customStatus,
+      statusEmoji,
+      profileTitle,
+      presenceStatus,
+      accentColor,
+    ],
+  );
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
 
   const handleDownloadInstaller = async () => {
     if (downloadingExe) return;
@@ -196,21 +303,12 @@ export function SettingsModal({
   useEffect(() => {
     if (open && !wasOpenRef.current) {
       setTab(initialTab);
-      setDisplayName(user.displayName);
-      setBio(user.bio);
-      setAvatarUrl(user.avatarUrl);
-      setBannerColor(user.bannerColor || '#171A21');
-      setBannerUrl(user.bannerUrl ?? null);
-      setCustomStatus(user.customStatus || '');
-      setStatusEmoji(user.statusEmoji || '');
-      setProfileTitle(user.profileTitle || '');
-      setPresenceStatus(user.presenceStatus || 'online');
-      setAccentColor(user.accentColor || '#E8A33D');
-      setProfileMsg(null);
+      setNavSearch('');
+      resetProfileDraft();
       setMicTestError(null);
     }
     wasOpenRef.current = open;
-  }, [open, initialTab, user]);
+  }, [open, initialTab, resetProfileDraft]);
 
   useEffect(() => {
     if (!open || tab !== 'voice') return;
@@ -232,7 +330,7 @@ export function SettingsModal({
       testTimerRef.current = null;
     }
     if (testStreamRef.current) {
-      for (const t of testStreamRef.current.getTracks()) t.stop();
+      for (const track of testStreamRef.current.getTracks()) track.stop();
       testStreamRef.current = null;
     }
     if (testCtxRef.current) {
@@ -354,6 +452,118 @@ export function SettingsModal({
 
   const resolvedBannerSrc = useResolvedFileUrl(bannerUrl);
 
+  const navGroups = useMemo(() => {
+    const groups: Array<{
+      id: string;
+      title: string;
+      items: Array<{
+        id: SettingsTabId;
+        label: string;
+        keywords: string;
+        icon: typeof UserIcon;
+        tone: 'accent' | 'secondary' | 'danger';
+      }>;
+    }> = [
+      {
+        id: 'user',
+        title: t(lang, 'settingsGroupUser'),
+        items: [
+          {
+            id: 'profile',
+            label: t(lang, 'tabProfile'),
+            keywords: 'profil avatar banner durum bio name',
+            icon: UserIcon,
+            tone: 'accent',
+          },
+          {
+            id: 'voice',
+            label: t(lang, 'tabVoice'),
+            keywords: 'ses mikrofon hoparlör audio mic speaker ptt vad',
+            icon: Mic,
+            tone: 'secondary',
+          },
+        ],
+      },
+      {
+        id: 'app',
+        title: t(lang, 'settingsGroupApp'),
+        items: [
+          {
+            id: 'appearance',
+            label: t(lang, 'tabAppearance'),
+            keywords: 'tema renk palet görünüm layout discord font',
+            icon: Sliders,
+            tone: 'accent',
+          },
+          {
+            id: 'language',
+            label: t(lang, 'tabLanguage'),
+            keywords: 'dil bölge saat language english deutsch español français日本語',
+            icon: Globe,
+            tone: 'accent',
+          },
+          {
+            id: 'notifications',
+            label: t(lang, 'tabNotifications'),
+            keywords: 'bildirim ses uyarı dm mention',
+            icon: Bell,
+            tone: 'accent',
+          },
+          {
+            id: 'privacy',
+            label: t(lang, 'tabPrivacy'),
+            keywords: 'gizlilik durum yazıyor dm',
+            icon: Shield,
+            tone: 'secondary',
+          },
+          {
+            id: 'shortcuts',
+            label: t(lang, 'tabShortcuts'),
+            keywords: 'kısayol windows exe kurulum klavye',
+            icon: Keyboard,
+            tone: 'accent',
+          },
+        ],
+      },
+      {
+        id: 'session',
+        title: t(lang, 'settingsGroupSession'),
+        items: [
+          ...(isAdmin
+            ? [
+                {
+                  id: 'access' as const,
+                  label: t(lang, 'tabAccess'),
+                  keywords: 'özel erişim davet arkadaş allowlist',
+                  icon: Lock,
+                  tone: 'secondary' as const,
+                },
+              ]
+            : []),
+          {
+            id: 'account',
+            label: t(lang, 'tabAccount'),
+            keywords: 'hesap çıkış oturum logout email',
+            icon: ShieldCheck,
+            tone: 'danger',
+          },
+        ],
+      },
+    ];
+
+    const q = navSearch.trim().toLowerCase();
+    if (!q) return groups;
+    return groups
+      .map((g) => ({
+        ...g,
+        items: g.items.filter(
+          (item) =>
+            item.label.toLowerCase().includes(q) || item.keywords.toLowerCase().includes(q),
+        ),
+      }))
+      .filter((g) => g.items.length > 0);
+  }, [lang, isAdmin, navSearch]);
+
   if (!open) return null;
 
   const handleGrantAndScanDevices = async () => {
@@ -365,7 +575,7 @@ export function SettingsModal({
     setScanningDevices(true);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      for (const t of stream.getTracks()) t.stop();
+      for (const track of stream.getTracks()) track.stop();
       setMicPermission('granted');
       await refreshDevices();
     } catch {
@@ -435,6 +645,7 @@ export function SettingsModal({
   const startMicTest = async () => {
     if (testingMic) {
       stopMicTest();
+      setTestGateOpen(false);
       return;
     }
     setMicTestError(null);
@@ -443,17 +654,36 @@ export function SettingsModal({
       return;
     }
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          deviceId:
-            voiceSettings.inputDeviceId !== 'default'
-              ? { exact: voiceSettings.inputDeviceId }
-              : undefined,
-          echoCancellation: selfMonitor ? false : voiceSettings.echoCancellation,
-          noiseSuppression: voiceSettings.noiseSuppression,
-          autoGainControl: voiceSettings.autoGainControl,
-        },
-      });
+      const mobile = isMobileVoiceDevice();
+      const effectiveEcho = selfMonitor ? false : voiceSettings.echoCancellation;
+      let stream: MediaStream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: buildVoiceAudioConstraints(
+            {
+              inputDeviceId: voiceSettings.inputDeviceId,
+              echoCancellation: effectiveEcho,
+              noiseSuppression: voiceSettings.noiseSuppression,
+              autoGainControl: voiceSettings.autoGainControl,
+              mobile,
+            },
+            false,
+          ),
+        });
+      } catch {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: buildVoiceAudioConstraints(
+            {
+              inputDeviceId: voiceSettings.inputDeviceId,
+              echoCancellation: effectiveEcho,
+              noiseSuppression: voiceSettings.noiseSuppression,
+              autoGainControl: voiceSettings.autoGainControl,
+              mobile,
+            },
+            true,
+          ),
+        });
+      }
       testStreamRef.current = stream;
       setMicPermission('granted');
       void refreshDevices();
@@ -465,17 +695,47 @@ export function SettingsModal({
       if (ctx.state === 'suspended') await ctx.resume().catch(() => {});
       testCtxRef.current = ctx;
 
+      const initProfile = getNoiseSuppressionProfile(
+        voiceSettingsLiveRef.current.noiseSuppressionLevel,
+        mobile,
+      );
       const source = ctx.createMediaStreamSource(stream);
       const highpass = ctx.createBiquadFilter();
       highpass.type = 'highpass';
-      highpass.frequency.value = voiceSettings.voiceClarity ? 85 : 20;
+      highpass.frequency.value = voiceSettings.voiceClarity ? initProfile.highpassHz : 40;
+      const mudCut = ctx.createBiquadFilter();
+      mudCut.type = 'peaking';
+      mudCut.frequency.value = initProfile.mudCutHz;
+      mudCut.Q.value = 1.0;
+      mudCut.gain.value = voiceSettings.voiceClarity ? initProfile.mudCutDb : 0;
+      const lowpass = ctx.createBiquadFilter();
+      lowpass.type = 'lowpass';
+      lowpass.frequency.value = initProfile.lowpassHz;
+      const presence = ctx.createBiquadFilter();
+      presence.type = 'peaking';
+      presence.frequency.value = initProfile.presenceHz;
+      presence.Q.value = 1.1;
+      presence.gain.value = voiceSettings.voiceClarity ? initProfile.presenceDb : 0;
+
+      const detectorBandpass = ctx.createBiquadFilter();
+      detectorBandpass.type = 'bandpass';
+      detectorBandpass.frequency.value = 1100;
+      detectorBandpass.Q.value = 0.65;
+      const detectorAnalyser = ctx.createAnalyser();
+      detectorAnalyser.fftSize = 256;
+
+      const gateGain = ctx.createGain();
+      gateGain.gain.value = initProfile.gateEnabled ? 0 : 1;
+      const gateState = createAdaptiveNoiseGateState(mobile ? 0.008 : 0.005);
+
       const compressor = ctx.createDynamicsCompressor();
-      compressor.threshold.value = -24;
-      compressor.ratio.value = 4;
+      compressor.threshold.value = initProfile.compressorThreshold;
+      compressor.knee.value = 18;
+      compressor.ratio.value = initProfile.compressorRatio;
       const gain = ctx.createGain();
       gain.gain.value = voiceSettings.inputVolume / 100;
-      const analyser = ctx.createAnalyser();
-      analyser.fftSize = 256;
+      const postAnalyser = ctx.createAnalyser();
+      postAnalyser.fftSize = 256;
 
       const monitorGain = ctx.createGain();
       monitorGain.gain.value = computeSelfMonitorGain(
@@ -489,27 +749,65 @@ export function SettingsModal({
       limiter.ratio.value = 12;
 
       source.connect(highpass);
-      highpass.connect(compressor);
+      highpass.connect(mudCut);
+      mudCut.connect(lowpass);
+      lowpass.connect(presence);
+      presence.connect(detectorBandpass);
+      detectorBandpass.connect(detectorAnalyser);
+      presence.connect(gateGain);
+      gateGain.connect(compressor);
       compressor.connect(gain);
-      gain.connect(analyser);
+      gain.connect(postAnalyser);
       gain.connect(monitorGain);
       monitorGain.connect(limiter);
       limiter.connect(ctx.destination);
 
-      const data = new Uint8Array(analyser.fftSize);
+      const detectData = new Uint8Array(detectorAnalyser.fftSize);
+      const postData = new Uint8Array(postAnalyser.fftSize);
+      let meterTick = 0;
       setTestingMic(true);
       testTimerRef.current = window.setInterval(() => {
-        analyser.getByteTimeDomainData(data);
-        let sumSq = 0;
-        for (let i = 0; i < data.length; i++) {
-          const norm = (data[i] - 128) / 128;
-          sumSq += norm * norm;
+        const cur = voiceSettingsLiveRef.current;
+        const prof = getNoiseSuppressionProfile(cur.noiseSuppressionLevel, mobile);
+        highpass.frequency.value = cur.voiceClarity ? prof.highpassHz : Math.min(80, prof.highpassHz);
+        mudCut.gain.value = cur.voiceClarity ? prof.mudCutDb : 0;
+        lowpass.frequency.value = prof.lowpassHz;
+        presence.gain.value = cur.voiceClarity ? prof.presenceDb : 0;
+        gain.gain.value = cur.inputVolume / 100;
+
+        detectorAnalyser.getByteTimeDomainData(detectData);
+        const speechRms = computeByteTimeDomainRms(detectData);
+        const res = stepAdaptiveNoiseGate(
+          gateState,
+          speechRms,
+          prof,
+          cur.vadSensitivity || 0.026,
+          25,
+        );
+        try {
+          gateGain.gain.setTargetAtTime(
+            res.targetGain,
+            ctx.currentTime,
+            res.isOpen ? prof.attackSec : prof.releaseSec,
+          );
+        } catch {
+          gateGain.gain.value = res.targetGain;
         }
-        const rms = Math.sqrt(sumSq / data.length);
-        setMicLevel(Math.min(100, Math.round(rms * 350)));
-      }, 60);
+
+        meterTick += 1;
+        if (meterTick % 2 === 0) {
+          setTestGateOpen(res.isOpen && prof.gateEnabled ? true : !prof.gateEnabled && res.isSpeaking);
+          if (!res.isOpen && prof.gateEnabled) {
+            setMicLevel(0);
+          } else {
+            postAnalyser.getByteTimeDomainData(postData);
+            setMicLevel(Math.min(100, Math.round(computeByteTimeDomainRms(postData) * 350)));
+          }
+        }
+      }, 25);
     } catch {
       setMicTestError('Mikrofona erişilemedi. İzinleri kontrol edin.');
+      setTestGateOpen(false);
       stopMicTest();
     }
   };
@@ -552,8 +850,7 @@ export function SettingsModal({
     }
   };
 
-  const handleSaveProfile = async (e: FormEvent) => {
-    e.preventDefault();
+  const submitProfileSave = async () => {
     setProfileMsg(null);
     if (displayName.trim().length < 2) {
       setProfileMsg({ type: 'err', text: 'Görünen ad en az 2 karakter olmalıdır.' });
@@ -589,6 +886,13 @@ export function SettingsModal({
     }
   };
 
+  const handleSaveProfile = async (e: FormEvent) => {
+    e.preventDefault();
+    await submitProfileSave();
+  };
+
+  const allFlatItems = navGroups.flatMap((g) => g.items);
+
   return (
     <motion.div
       role="dialog"
@@ -597,101 +901,128 @@ export function SettingsModal({
       data-testid="settings-fullscreen-modal"
       initial={{ opacity: 0, scale: 0.99 }}
       animate={{ opacity: 1, scale: 1 }}
-      transition={{ duration: 0.18 }}
+      transition={{ duration: 0.16 }}
       className="fixed inset-0 z-50 bg-[var(--kora-canvas)] flex flex-col md:flex-row overflow-hidden"
     >
       {/* Settings Left Navigation */}
-      <div className="w-full md:w-64 shrink-0 bg-[var(--kora-rail)] border-b md:border-b-0 md:border-r border-[var(--kora-hairline)] p-3 md:p-5 flex md:flex-col gap-1.5 overflow-x-auto no-scrollbar">
-        <div className="hidden md:block px-2.5 pb-3 mb-2 border-b border-[var(--kora-hairline)]">
-          <h2 className="font-display text-base font-bold text-white">{t(lang, 'settingsTitle')}</h2>
-          <p className="text-xs text-zinc-400 truncate mt-0.5">@{user.username}</p>
+      <aside className="w-full md:w-68 shrink-0 bg-[var(--kora-rail)] border-b md:border-b-0 md:border-r border-[var(--kora-hairline)] p-3 md:p-4 flex flex-col gap-3 overflow-hidden">
+        <div className="hidden md:flex items-center justify-between gap-2 px-2 pt-1">
+          <div className="min-w-0">
+            <h2 className="font-display text-base font-bold text-white truncate">
+              {t(lang, 'settingsTitle')}
+            </h2>
+            <p className="text-xs text-zinc-400 truncate mt-0.5">@{user.username}</p>
+          </div>
+          <span
+            className="w-3 h-3 rounded-full shrink-0"
+            style={{ backgroundColor: accentColor }}
+            aria-hidden="true"
+          />
         </div>
 
-        {[
-          {
-            id: 'profile' as const,
-            label: t(lang, 'tabProfile'),
-            icon: UserIcon,
-            activeClass: 'bg-[var(--kora-accent-soft)] text-white ring-1 ring-[var(--kora-accent-ring)]',
-          },
-          {
-            id: 'voice' as const,
-            label: t(lang, 'tabVoice'),
-            icon: Mic,
-            activeClass: 'bg-[var(--kora-secondary-soft)] text-white ring-1 ring-[var(--kora-secondary)]/40',
-          },
-          {
-            id: 'appearance' as const,
-            label: t(lang, 'tabAppearance'),
-            icon: Sliders,
-            activeClass: 'bg-[var(--kora-accent-soft)] text-white ring-1 ring-[var(--kora-accent-ring)]',
-          },
-          {
-            id: 'language' as const,
-            label: t(lang, 'tabLanguage'),
-            icon: Globe,
-            activeClass: 'bg-[var(--kora-accent-soft)] text-white ring-1 ring-[var(--kora-accent-ring)]',
-          },
-          {
-            id: 'notifications' as const,
-            label: t(lang, 'tabNotifications'),
-            icon: Bell,
-            activeClass: 'bg-[var(--kora-accent-soft)] text-white ring-1 ring-[var(--kora-accent-ring)]',
-          },
-          {
-            id: 'privacy' as const,
-            label: t(lang, 'tabPrivacy'),
-            icon: Shield,
-            activeClass: 'bg-[var(--kora-secondary-soft)] text-white ring-1 ring-[var(--kora-secondary)]/40',
-          },
-          {
-            id: 'shortcuts' as const,
-            label: t(lang, 'tabShortcuts'),
-            icon: Keyboard,
-            activeClass: 'bg-[var(--kora-accent-soft)] text-white ring-1 ring-[var(--kora-accent-ring)]',
-          },
-          ...(isAdmin
-            ? [
-                {
-                  id: 'access' as const,
-                  label: t(lang, 'tabAccess'),
-                  icon: Lock,
-                  activeClass: 'bg-[var(--kora-secondary-soft)] text-white ring-1 ring-[var(--kora-secondary)]/40',
-                },
-              ]
-            : []),
-          {
-            id: 'account' as const,
-            label: t(lang, 'tabAccount'),
-            icon: ShieldCheck,
-            activeClass: 'bg-rose-500/15 text-rose-200 ring-1 ring-rose-500/35',
-          },
-        ].map((item) => {
-          const Icon = item.icon;
-          return (
-            <motion.button
-              key={item.id}
+        {/* Desktop Search Box */}
+        <div className="hidden md:block relative">
+          <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="text"
+            value={navSearch}
+            onChange={(e) => setNavSearch(e.target.value)}
+            placeholder={t(lang, 'settingsSearchPlaceholder')}
+            aria-label={t(lang, 'settingsSearchPlaceholder')}
+            className="w-full pl-8 pr-7 py-2 rounded-xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)] text-xs text-white placeholder:text-zinc-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kora-accent)]"
+          />
+          {navSearch && (
+            <button
               type="button"
-              data-testid={`settings-tab-${item.id}`}
-              whileTap={{ scale: 0.97 }}
-              onClick={() => setTab(item.id)}
-              className={`px-3.5 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-2.5 whitespace-nowrap shrink-0 transition-all cursor-pointer ${
-                tab === item.id
-                  ? item.activeClass
-                  : 'text-zinc-400 hover:bg-white/[0.05] hover:text-white'
-              }`}
+              onClick={() => setNavSearch('')}
+              aria-label="Aramayı temizle"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-white cursor-pointer"
             >
-              <Icon className="w-4 h-4 shrink-0" />
-              <span>{item.label}</span>
-            </motion.button>
-          );
-        })}
-      </div>
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+
+        {/* Mobile Horizontal Tabs */}
+        <div className="flex md:hidden items-center gap-1.5 overflow-x-auto no-scrollbar">
+          {allFlatItems.map((item) => {
+            const Icon = item.icon;
+            const active = tab === item.id;
+            const activeClass =
+              item.tone === 'danger'
+                ? 'bg-rose-500/15 text-rose-200 ring-1 ring-rose-500/35'
+                : item.tone === 'secondary'
+                  ? 'bg-[var(--kora-secondary-soft)] text-white ring-1 ring-[var(--kora-secondary)]/45'
+                  : 'bg-[var(--kora-accent-soft)] text-white ring-1 ring-[var(--kora-accent-ring)]';
+            return (
+              <button
+                key={item.id}
+                type="button"
+                data-testid={`settings-tab-mobile-${item.id}`}
+                onClick={() => setTab(item.id)}
+                className={`px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  active ? activeClass : 'text-zinc-400 hover:bg-white/[0.05] hover:text-white'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5 shrink-0" />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Desktop Categorized Sidebar */}
+        <nav className="hidden md:flex flex-col gap-4 overflow-y-auto pr-1 flex-1">
+          {navGroups.length === 0 ? (
+            <div className="px-2.5 py-4 text-xs text-zinc-500 text-center">
+              {t(lang, 'settingsNoResults')}
+            </div>
+          ) : (
+            navGroups.map((group, gIdx) => (
+              <div
+                key={group.id}
+                className={gIdx > 0 ? 'pt-3 border-t border-[var(--kora-hairline)] space-y-1' : 'space-y-1'}
+              >
+                <div className="px-2.5 pb-1 text-[10px] font-bold uppercase tracking-wider text-zinc-500">
+                  {group.title}
+                </div>
+                {group.items.map((item) => {
+                  const Icon = item.icon;
+                  const active = tab === item.id;
+                  const activeClass =
+                    item.tone === 'danger'
+                      ? 'bg-rose-500/15 text-rose-200 ring-1 ring-rose-500/35'
+                      : item.tone === 'secondary'
+                        ? 'bg-[var(--kora-secondary-soft)] text-white ring-1 ring-[var(--kora-secondary)]/40'
+                        : 'bg-[var(--kora-accent-soft)] text-white ring-1 ring-[var(--kora-accent-ring)]';
+                  return (
+                    <motion.button
+                      key={item.id}
+                      type="button"
+                      data-testid={`settings-tab-${item.id}`}
+                      whileTap={{ scale: 0.98 }}
+                      onClick={() => setTab(item.id)}
+                      className={`w-full px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-2.5 whitespace-nowrap transition-all cursor-pointer ${
+                        active
+                          ? activeClass
+                          : 'text-zinc-400 hover:bg-white/[0.05] hover:text-white'
+                      }`}
+                    >
+                      <Icon className="w-4 h-4 shrink-0" />
+                      <span className="truncate">{item.label}</span>
+                    </motion.button>
+                  );
+                })}
+              </div>
+            ))
+          )}
+        </nav>
+      </aside>
 
       {/* Settings Main Content */}
-      <div className="flex-1 min-w-0 flex flex-col overflow-hidden bg-[var(--kora-surface)]">
-        <div className="px-5 sm:px-8 py-4 border-b border-[var(--kora-hairline)] flex items-center justify-between gap-2 shrink-0 bg-[var(--kora-header)]">
-          <h3 className="font-display text-base sm:text-lg font-bold text-white">
+      <div className="flex-1 min-w-0 flex flex-col overflow-hidden bg-[var(--kora-surface)] relative">
+        <div className="px-5 sm:px-8 py-3.5 border-b border-[var(--kora-hairline)] flex items-center justify-between gap-2 shrink-0 bg-[var(--kora-header)]">
+          <h3 className="font-display text-base sm:text-lg font-bold text-white truncate">
             {tab === 'profile'
               ? t(lang, 'headerProfile')
               : tab === 'voice'
@@ -710,83 +1041,39 @@ export function SettingsModal({
                             ? t(lang, 'headerAccess')
                             : t(lang, 'headerAccount')}
           </h3>
-          <motion.button
-            type="button"
-            whileHover={{ scale: 1.04 }}
-            whileTap={{ scale: 0.94 }}
-            onClick={onClose}
-            aria-label={t(lang, 'closeBtn')}
-            className="px-3 py-1.5 rounded-xl bg-white/[0.06] hover:bg-white/12 text-zinc-300 hover:text-white text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-            <span className="hidden sm:inline">{t(lang, 'closeBtn')}</span>
-          </motion.button>
+          <div className="flex items-center gap-2 shrink-0">
+            <kbd className="hidden sm:inline-block px-1.5 py-0.5 rounded-md bg-[var(--kora-canvas)] border border-[var(--kora-hairline)] text-[10px] font-mono-nums text-zinc-400">
+              ESC
+            </kbd>
+            <motion.button
+              type="button"
+              whileHover={{ scale: 1.03 }}
+              whileTap={{ scale: 0.95 }}
+              onClick={onClose}
+              aria-label={t(lang, 'closeBtn')}
+              className="px-3 py-1.5 rounded-xl bg-white/[0.06] hover:bg-white/12 text-zinc-200 hover:text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+              <span className="hidden sm:inline">{t(lang, 'closeBtn')}</span>
+            </motion.button>
+          </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto px-5 py-6 sm:px-10">
-          <div className="max-w-4xl mx-auto space-y-5">
+        <div className="flex-1 overflow-y-auto px-5 py-6 sm:px-10 pb-24">
+          <div className="max-w-5xl mx-auto space-y-5">
             {tab === 'profile' && (
               <form onSubmit={handleSaveProfile} className="space-y-5">
-                {/* Live Rich Profile Card Preview */}
-                <div className="rounded-2xl overflow-hidden border border-white/10 bg-[#0E1014]">
-                  <div
-                    className="h-28 relative border-b border-white/[0.07]"
-                    style={{
-                      backgroundColor: bannerColor,
-                      backgroundImage: resolvedBannerSrc ? `url(${resolvedBannerSrc})` : undefined,
-                      backgroundSize: 'cover',
-                      backgroundPosition: 'center',
-                    }}
-                  >
-                    <label className="absolute right-2.5 bottom-2.5 px-2.5 py-1 rounded-lg bg-black/75 hover:bg-black/90 text-[11px] font-medium text-white cursor-pointer inline-flex items-center gap-1.5 transition-colors">
-                      <Upload className="w-3 h-3 text-[#E8A33D]" />
-                      <span>{uploadingBanner ? 'Yükleniyor...' : 'Özel Banner Yükle'}</span>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        onChange={handleBannerFile}
-                        className="hidden"
-                      />
-                    </label>
-                    {bannerUrl && (
-                      <button
-                        type="button"
-                        onClick={() => setBannerUrl(null)}
-                        className="absolute left-2.5 bottom-2.5 px-2.5 py-1 rounded-lg bg-black/75 hover:bg-black/90 text-[11px] text-zinc-200 hover:text-white cursor-pointer"
-                      >
-                        Görseli Kaldır
-                      </button>
-                    )}
-                  </div>
-
-                  <div className="px-4 pb-4 pt-2 relative">
-                    <div className="flex flex-wrap items-end justify-between gap-3 -mt-10 mb-3">
-                      <div
-                        className="rounded-2xl p-1 bg-[#0E1014]"
-                        style={{ boxShadow: `0 0 0 2px ${accentColor}` }}
-                      >
-                        <Avatar
-                          name={displayName || user.displayName}
-                          avatarUrl={avatarUrl}
-                          size="xl"
-                          online={presenceStatus !== 'invisible'}
-                          presenceStatus={presenceStatus}
-                          showPresence
-                        />
-                      </div>
-                      <div className="flex items-center gap-2">
-                        {avatarUrl && (
-                          <button
-                            type="button"
-                            onClick={() => setAvatarUrl(null)}
-                            className="px-3 py-1.5 rounded-xl bg-rose-500/12 hover:bg-rose-500/22 border border-rose-500/25 text-xs font-medium text-rose-200 transition-colors cursor-pointer"
-                          >
-                            Avatarı Kaldır
-                          </button>
-                        )}
-                        <label className="px-3 py-1.5 rounded-xl bg-[#1D2028] hover:bg-[#272B36] text-xs font-medium text-white cursor-pointer inline-flex items-center gap-1.5 transition-colors">
-                          <Upload className="w-3.5 h-3.5 text-[#E8A33D]" />
-                          <span>{uploadingAvatar ? 'Yükleniyor...' : 'Avatar Değiştir'}</span>
+                <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+                  {/* Left: Profile Editor Controls */}
+                  <div className="xl:col-span-7 space-y-4">
+                    {/* Media Upload Bar */}
+                    <div className="p-4 rounded-2xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)] flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center gap-2.5 flex-wrap">
+                        <label className="px-3 py-2 rounded-xl bg-[var(--kora-accent)] hover:bg-[var(--kora-accent-hover)] text-[var(--kora-accent-fg)] text-xs font-bold cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap transition-colors">
+                          <Upload className="w-3.5 h-3.5" />
+                          <span>
+                            {uploadingAvatar ? '...' : t(lang, 'profileAvatarChange')}
+                          </span>
                           <input
                             type="file"
                             accept="image/*"
@@ -794,267 +1081,370 @@ export function SettingsModal({
                             className="hidden"
                           />
                         </label>
-                      </div>
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-display text-base font-bold text-white">
-                          {displayName || user.displayName}
-                        </span>
-                        <span className="text-xs text-zinc-400">@{user.username}</span>
-                        {profileTitle.trim() && (
-                          <span
-                            className="px-2 py-0.5 rounded-md text-[11px] font-medium border"
-                            style={{
-                              borderColor: `${accentColor}55`,
-                              backgroundColor: `${accentColor}16`,
-                              color: accentColor,
-                            }}
+                        {avatarUrl && (
+                          <button
+                            type="button"
+                            onClick={() => setAvatarUrl(null)}
+                            className="px-3 py-2 rounded-xl bg-rose-500/12 hover:bg-rose-500/20 border border-rose-500/25 text-xs font-medium text-rose-200 whitespace-nowrap transition-colors cursor-pointer"
                           >
-                            {profileTitle.trim()}
-                          </span>
+                            {t(lang, 'profileAvatarRemove')}
+                          </button>
                         )}
                       </div>
-                      {(statusEmoji.trim() || customStatus.trim()) && (
-                        <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#161922] border border-white/[0.08] text-xs">
-                          {statusEmoji.trim() && <span>{statusEmoji.trim()}</span>}
-                          {customStatus.trim() && (
-                            <span style={{ color: accentColor }}>{customStatus.trim()}</span>
-                          )}
-                        </div>
-                      )}
-                      {bio.trim() && (
-                        <p className="text-xs text-zinc-300 leading-relaxed pt-0.5">{bio.trim()}</p>
-                      )}
-                    </div>
-                  </div>
-                </div>
 
-                {/* Solid Banner Color & Accent Color */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div className="p-3.5 rounded-2xl bg-[#0E1014] border border-white/10 space-y-2.5">
-                    <span className="text-xs font-semibold text-zinc-200 flex items-center gap-1.5">
-                      <Palette className="w-3.5 h-3.5 text-[#E8A33D]" />
-                      <span>Düz Kapak Rengi (Tek Renk)</span>
-                    </span>
-                    <div className="flex flex-wrap items-center gap-2">
-                      {STUDIO_BANNER_COLORS.map((preset) => (
-                        <button
-                          key={preset.id}
-                          type="button"
-                          onClick={() => {
-                            setBannerColor(preset.color);
-                            setBannerUrl(null);
-                          }}
-                          className={`px-2.5 py-1.5 rounded-xl border text-xs font-medium flex items-center gap-2 transition-colors cursor-pointer ${
-                            bannerColor === preset.color && !bannerUrl
-                              ? 'border-[#E8A33D] bg-[#E8A33D]/12 text-white'
-                              : 'border-white/10 bg-[#151820] text-zinc-300 hover:border-white/25'
-                          }`}
-                        >
-                          <span
-                            className="w-3.5 h-3.5 rounded-md border border-white/20"
-                            style={{ backgroundColor: preset.color }}
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <label className="px-3 py-2 rounded-xl bg-[var(--kora-elevated)] hover:bg-white/[0.1] border border-[var(--kora-hairline)] text-xs font-semibold text-white cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap transition-colors">
+                          <Upload className="w-3.5 h-3.5 text-[var(--kora-accent)]" />
+                          <span>
+                            {uploadingBanner ? '...' : t(lang, 'profileBannerUpload')}
+                          </span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            onChange={handleBannerFile}
+                            className="hidden"
                           />
-                          <span>{preset.label}</span>
-                        </button>
-                      ))}
-                      <label className="px-2.5 py-1.5 rounded-xl border border-white/10 bg-[#151820] text-xs text-zinc-300 flex items-center gap-1.5 cursor-pointer">
-                        <input
-                          type="color"
-                          value={bannerColor}
-                          onChange={(e) => {
-                            setBannerColor(e.target.value);
-                            setBannerUrl(null);
-                          }}
-                          aria-label="Özel düz kapak rengi"
-                          className="w-4 h-4 bg-transparent border-0 cursor-pointer"
-                        />
-                        <span>Özel</span>
-                      </label>
+                        </label>
+                        {bannerUrl && (
+                          <button
+                            type="button"
+                            onClick={() => setBannerUrl(null)}
+                            className="px-2.5 py-2 rounded-xl bg-white/[0.06] hover:bg-white/10 text-xs text-zinc-300 hover:text-white whitespace-nowrap cursor-pointer"
+                          >
+                            {t(lang, 'profileBannerRemove')}
+                          </button>
+                        )}
+                      </div>
                     </div>
-                  </div>
 
-                  <div className="p-3.5 rounded-2xl bg-[#0E1014] border border-white/10 space-y-2.5">
-                    <span className="block text-xs font-semibold text-zinc-200">
-                      Profil Vurgu Rengi
-                    </span>
-                    <div className="flex flex-wrap items-center gap-2">
-                      {STUDIO_ACCENT_COLORS.map((item) => (
-                        <button
-                          key={item.color}
-                          type="button"
-                          onClick={() => setAccentColor(item.color)}
-                          aria-label={`Vurgu rengi seç: ${item.label}`}
-                          title={item.label}
-                          style={{ backgroundColor: item.color }}
-                          className={`w-7 h-7 rounded-lg transition-transform cursor-pointer ${
-                            accentColor === item.color
-                              ? 'ring-2 ring-white scale-110'
-                              : 'opacity-80 hover:opacity-100'
-                          }`}
+                    {/* Solid Banner Color & Accent Color */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div className="p-3.5 rounded-2xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)] space-y-2.5">
+                        <span className="text-xs font-semibold text-zinc-200 flex items-center gap-1.5">
+                          <Palette className="w-3.5 h-3.5 text-[var(--kora-accent)]" />
+                          <span>Düz Kapak Rengi</span>
+                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {STUDIO_BANNER_COLORS.map((preset) => (
+                            <button
+                              key={preset.id}
+                              type="button"
+                              onClick={() => {
+                                setBannerColor(preset.color);
+                                setBannerUrl(null);
+                              }}
+                              className={`px-2 py-1.5 rounded-xl border text-[11px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
+                                bannerColor === preset.color && !bannerUrl
+                                  ? 'border-[var(--kora-accent)] bg-[var(--kora-accent-soft)] text-white'
+                                  : 'border-[var(--kora-hairline)] bg-[var(--kora-elevated)] text-zinc-300 hover:border-white/25'
+                              }`}
+                            >
+                              <span
+                                className="w-3 h-3 rounded"
+                                style={{ backgroundColor: preset.color }}
+                              />
+                              <span>{preset.label}</span>
+                            </button>
+                          ))}
+                          <label className="px-2 py-1.5 rounded-xl border border-[var(--kora-hairline)] bg-[var(--kora-elevated)] text-[11px] text-zinc-300 flex items-center gap-1.5 cursor-pointer">
+                            <input
+                              type="color"
+                              value={bannerColor}
+                              onChange={(e) => {
+                                setBannerColor(e.target.value);
+                                setBannerUrl(null);
+                              }}
+                              aria-label="Özel düz kapak rengi"
+                              className="w-3.5 h-3.5 bg-transparent border-0 cursor-pointer"
+                            />
+                            <span>Özel</span>
+                          </label>
+                        </div>
+                      </div>
+
+                      <div className="p-3.5 rounded-2xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)] space-y-2.5">
+                        <span className="block text-xs font-semibold text-zinc-200">
+                          Profil Vurgu Rengi
+                        </span>
+                        <div className="flex flex-wrap items-center gap-2">
+                          {STUDIO_ACCENT_COLORS.map((item) => (
+                            <button
+                              key={item.color}
+                              type="button"
+                              onClick={() => setAccentColor(item.color)}
+                              aria-label={`Vurgu rengi seç: ${item.label}`}
+                              title={item.label}
+                              style={{ backgroundColor: item.color }}
+                              className={`w-7 h-7 rounded-lg transition-transform cursor-pointer ${
+                                accentColor === item.color
+                                  ? 'ring-2 ring-white scale-110'
+                                  : 'opacity-80 hover:opacity-100'
+                              }`}
+                            />
+                          ))}
+                          <input
+                            type="color"
+                            value={accentColor}
+                            onChange={(e) => setAccentColor(e.target.value)}
+                            aria-label="Özel vurgu rengi"
+                            className="w-7 h-7 rounded-lg bg-transparent cursor-pointer border border-white/15"
+                          />
+                        </div>
+                        <p className="text-[11px] text-zinc-400">
+                          Avatar çerçevesi, durum ve ünvan etiketinde kullanılır.
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Presence Status */}
+                    <div className="p-3.5 rounded-2xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)]">
+                      <span className="block text-xs font-semibold text-zinc-200 mb-2">
+                        {t(lang, 'floatingStatusTitle')}
+                      </span>
+                      <div className="flex flex-wrap gap-2">
+                        {PRESENCE_OPTIONS.map((opt) => (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            onClick={() => setPresenceStatus(opt.value)}
+                            className={`px-3 py-2 rounded-xl border text-xs font-medium flex items-center gap-2 whitespace-nowrap transition-colors cursor-pointer ${
+                              presenceStatus === opt.value
+                                ? 'border-[var(--kora-accent)] bg-[var(--kora-accent-soft)] text-white'
+                                : 'border-[var(--kora-hairline)] bg-[var(--kora-elevated)]/60 text-zinc-400 hover:text-zinc-200'
+                            }`}
+                          >
+                            <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${opt.dot}`} />
+                            <span>{getStatusLabel(lang, opt.value)}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Form Inputs */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                      <div>
+                        <label
+                          htmlFor="set-prof-name"
+                          className="block text-xs font-medium text-zinc-300 mb-1.5"
+                        >
+                          {t(lang, 'authDisplayNameLabel')}
+                        </label>
+                        <input
+                          id="set-prof-name"
+                          type="text"
+                          maxLength={40}
+                          value={displayName}
+                          onChange={(e) => setDisplayName(e.target.value)}
+                          placeholder="İstediğiniz adı yazın..."
+                          className="w-full px-3.5 py-2 rounded-xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)] text-sm text-white placeholder:text-zinc-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kora-accent)]"
                         />
-                      ))}
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="set-prof-title"
+                          className="block text-xs font-medium text-zinc-300 mb-1.5"
+                        >
+                          Profil Unvanı / Etiketi
+                        </label>
+                        <input
+                          id="set-prof-title"
+                          type="text"
+                          maxLength={40}
+                          value={profileTitle}
+                          onChange={(e) => setProfileTitle(e.target.value)}
+                          placeholder="Örn: Ses Mühendisi, Oyuncu..."
+                          className="w-full px-3.5 py-2 rounded-xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)] text-sm text-white placeholder:text-zinc-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kora-accent)]"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label
+                          htmlFor="set-prof-status"
+                          className="text-xs font-medium text-zinc-300"
+                        >
+                          Özel Durum Mesajı ve İkonu
+                        </label>
+                        <div className="flex items-center gap-1">
+                          {STATUS_EMOJIS.map((em) => (
+                            <button
+                              key={em || 'none'}
+                              type="button"
+                              onClick={() => setStatusEmoji(em)}
+                              aria-label={em ? `Durum ikonu ${em}` : 'Durum ikonunu kaldır'}
+                              className={`px-2 py-1 rounded-lg border text-xs transition-colors cursor-pointer ${
+                                statusEmoji === em
+                                  ? 'border-[var(--kora-accent)] bg-[var(--kora-accent-soft)] text-white'
+                                  : 'border-[var(--kora-hairline)] bg-[var(--kora-canvas)] text-zinc-400 hover:text-white'
+                              }`}
+                            >
+                              {em || 'Yok'}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
                       <input
-                        type="color"
-                        value={accentColor}
-                        onChange={(e) => setAccentColor(e.target.value)}
-                        aria-label="Özel vurgu rengi"
-                        className="w-7 h-7 rounded-lg bg-transparent cursor-pointer border border-white/15"
+                        id="set-prof-status"
+                        type="text"
+                        maxLength={80}
+                        value={customStatus}
+                        onChange={(e) => setCustomStatus(e.target.value)}
+                        placeholder="Örn: Yayında, Kahve molasında, Oyunda..."
+                        className="w-full px-3.5 py-2 rounded-xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)] text-sm text-white placeholder:text-zinc-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kora-accent)]"
                       />
                     </div>
-                    <p className="text-[11px] text-zinc-400">
-                      Avatar çerçevesi, durum vurgusu ve unvan etiketinde kullanılır.
-                    </p>
-                  </div>
-                </div>
 
-                {/* Presence Status */}
-                <div>
-                  <span className="block text-xs font-medium text-zinc-300 mb-2">
-                    {t(lang, 'floatingStatusTitle')}
-                  </span>
-                  <div className="flex flex-wrap gap-2">
-                    {PRESENCE_OPTIONS.map((opt) => (
-                      <button
-                        key={opt.value}
-                        type="button"
-                        onClick={() => setPresenceStatus(opt.value)}
-                        className={`px-3 py-2 rounded-xl border text-xs font-medium flex items-center gap-2 whitespace-nowrap transition-colors cursor-pointer ${
-                          presenceStatus === opt.value
-                            ? 'border-[var(--kora-accent)] bg-[var(--kora-accent-soft)] text-white'
-                            : 'border-[var(--kora-hairline)] bg-[var(--kora-canvas)] text-zinc-400 hover:text-zinc-200'
+                    <div>
+                      <label
+                        htmlFor="set-prof-bio"
+                        className="block text-xs font-medium text-zinc-300 mb-1.5"
+                      >
+                        {t(lang, 'profileAboutHeading')}
+                      </label>
+                      <textarea
+                        id="set-prof-bio"
+                        rows={3}
+                        maxLength={240}
+                        value={bio}
+                        onChange={(e) => setBio(e.target.value)}
+                        placeholder="Kendinizden kısaca bahsedin..."
+                        className="w-full px-3.5 py-2 rounded-xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)] text-sm text-white placeholder:text-zinc-500 resize-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kora-accent)]"
+                      />
+                    </div>
+
+                    {profileMsg && (
+                      <div
+                        className={`px-3 py-2 rounded-xl border text-xs ${
+                          profileMsg.type === 'ok'
+                            ? 'bg-[var(--kora-secondary-soft)] border-[var(--kora-secondary)]/35 text-white'
+                            : 'bg-rose-500/15 border-rose-500/30 text-rose-200'
                         }`}
                       >
-                        <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${opt.dot}`} />
-                        <span>{getStatusLabel(lang, opt.value)}</span>
+                        {profileMsg.text}
+                      </div>
+                    )}
+
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="submit"
+                        disabled={saving || uploadingAvatar || uploadingBanner}
+                        className="px-4 py-2 rounded-xl bg-[var(--kora-accent)] hover:bg-[var(--kora-accent-hover)] disabled:opacity-50 text-xs font-bold text-[var(--kora-accent-fg)] cursor-pointer"
+                      >
+                        {saving ? t(lang, 'savingBtn') : t(lang, 'saveProfileBtn')}
                       </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Form Inputs */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                  <div>
-                    <label
-                      htmlFor="set-prof-name"
-                      className="block text-xs font-medium text-zinc-300 mb-1.5"
-                    >
-                      Görünen Ad (İstediğiniz İsim)
-                    </label>
-                    <input
-                      id="set-prof-name"
-                      type="text"
-                      maxLength={40}
-                      value={displayName}
-                      onChange={(e) => setDisplayName(e.target.value)}
-                      placeholder="İstediğiniz adı yazın..."
-                      className="w-full px-3.5 py-2 rounded-xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)] text-sm text-white placeholder:text-zinc-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kora-accent)]"
-                    />
-                  </div>
-                  <div>
-                    <label
-                      htmlFor="set-prof-title"
-                      className="block text-xs font-medium text-zinc-300 mb-1.5"
-                    >
-                      Profil Unvanı / Etiketi
-                    </label>
-                    <input
-                      id="set-prof-title"
-                      type="text"
-                      maxLength={40}
-                      value={profileTitle}
-                      onChange={(e) => setProfileTitle(e.target.value)}
-                      placeholder="Örn: Ses Mühendisi, Oyuncu..."
-                      className="w-full px-3.5 py-2 rounded-xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)] text-sm text-white placeholder:text-zinc-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kora-accent)]"
-                    />
-                  </div>
-                </div>
-
-                <div className="space-y-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <label
-                      htmlFor="set-prof-status"
-                      className="text-xs font-medium text-zinc-300"
-                    >
-                      Özel Durum Mesajı ve İkonu
-                    </label>
-                    <div className="flex items-center gap-1">
-                      {STATUS_EMOJIS.map((em) => (
-                        <button
-                          key={em || 'none'}
-                          type="button"
-                          onClick={() => setStatusEmoji(em)}
-                          aria-label={em ? `Durum ikonu ${em}` : 'Durum ikonunu kaldır'}
-                          className={`px-2 py-1 rounded-lg border text-xs transition-colors cursor-pointer ${
-                            statusEmoji === em
-                              ? 'border-[var(--kora-accent)] bg-[var(--kora-accent-soft)] text-white'
-                              : 'border-[var(--kora-hairline)] bg-[var(--kora-canvas)] text-zinc-400 hover:text-white'
-                          }`}
-                        >
-                          {em || 'Yok'}
-                        </button>
-                      ))}
                     </div>
                   </div>
-                  <input
-                    id="set-prof-status"
-                    type="text"
-                    maxLength={80}
-                    value={customStatus}
-                    onChange={(e) => setCustomStatus(e.target.value)}
-                    placeholder="Örn: Yayında, Kahve molasında, Oyunda..."
-                    className="w-full px-3.5 py-2 rounded-xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)] text-sm text-white placeholder:text-zinc-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kora-accent)]"
-                  />
-                </div>
 
-                <div>
-                  <label
-                    htmlFor="set-prof-bio"
-                    className="block text-xs font-medium text-zinc-300 mb-1.5"
-                  >
-                    Hakkında
-                  </label>
-                  <textarea
-                    id="set-prof-bio"
-                    rows={2}
-                    maxLength={240}
-                    value={bio}
-                    onChange={(e) => setBio(e.target.value)}
-                    placeholder="Kendinizden kısaca bahsedin..."
-                    className="w-full px-3.5 py-2 rounded-xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)] text-sm text-white placeholder:text-zinc-500 resize-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kora-accent)]"
-                  />
-                </div>
+                  {/* Right: Sticky Live Discord Profile Card Preview */}
+                  <div className="xl:col-span-5 xl:sticky xl:top-0 space-y-2">
+                    <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                      {t(lang, 'profilePreviewTitle')}
+                    </div>
 
-                {profileMsg && (
-                  <div
-                    className={`px-3 py-2 rounded-xl border text-xs ${
-                      profileMsg.type === 'ok'
-                        ? 'bg-[var(--kora-secondary-soft)] border-[var(--kora-secondary)]/35 text-white'
-                        : 'bg-rose-500/15 border-rose-500/30 text-rose-200'
-                    }`}
-                  >
-                    {profileMsg.text}
+                    <div
+                      data-testid="settings-profile-live-preview"
+                      className="rounded-2xl overflow-hidden border border-[var(--kora-hairline)] bg-[var(--kora-canvas)] shadow-[0_24px_60px_-20px_rgba(0,0,0,0.85)]"
+                    >
+                      <div
+                        className="h-28 relative border-b border-white/[0.06]"
+                        style={{
+                          backgroundColor: bannerColor,
+                          backgroundImage: resolvedBannerSrc
+                            ? `url(${resolvedBannerSrc})`
+                            : `linear-gradient(135deg, ${accentColor}26 0%, transparent 72%)`,
+                          backgroundSize: 'cover',
+                          backgroundPosition: 'center',
+                        }}
+                      >
+                        <div className="absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-transparent pointer-events-none" />
+                      </div>
+
+                      <div className="px-4 pb-4">
+                        <div className="flex items-end justify-between gap-2 -mt-10 mb-3 relative">
+                          <div
+                            className="rounded-2xl p-1 bg-[var(--kora-canvas)]"
+                            style={{ boxShadow: `0 0 0 2.5px ${accentColor}` }}
+                          >
+                            <Avatar
+                              name={displayName || user.displayName}
+                              avatarUrl={avatarUrl}
+                              size="xl"
+                              online={presenceStatus !== 'invisible'}
+                              presenceStatus={presenceStatus}
+                              showPresence
+                            />
+                          </div>
+                          <span className="px-2.5 py-1 rounded-lg bg-[var(--kora-elevated)] border border-[var(--kora-hairline)] text-[11px] font-semibold text-zinc-200">
+                            {getStatusLabel(lang, presenceStatus)}
+                          </span>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-display text-base font-bold text-white truncate">
+                              {displayName || user.displayName}
+                            </span>
+                            {profileTitle.trim() && (
+                              <span
+                                className="px-2 py-0.5 rounded-md text-[10px] font-semibold border"
+                                style={{
+                                  borderColor: `${accentColor}55`,
+                                  backgroundColor: `${accentColor}16`,
+                                  color: accentColor,
+                                }}
+                              >
+                                {profileTitle.trim()}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-xs text-zinc-400">@{user.username}</div>
+
+                          {(statusEmoji.trim() || customStatus.trim()) && (
+                            <div className="mt-2 px-3 py-2 rounded-xl bg-[var(--kora-elevated)]/80 border border-[var(--kora-hairline)] flex items-center gap-2 text-xs">
+                              {statusEmoji.trim() && (
+                                <span className="shrink-0">{statusEmoji.trim()}</span>
+                              )}
+                              {customStatus.trim() && (
+                                <span className="text-zinc-200 font-medium truncate">
+                                  {customStatus.trim()}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="mt-3 p-3 rounded-xl bg-[var(--kora-surface)] border border-[var(--kora-hairline)] space-y-2.5">
+                          <div>
+                            <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 mb-1">
+                              {t(lang, 'profileAboutHeading')}
+                            </div>
+                            <p className="text-xs text-zinc-200 leading-relaxed whitespace-pre-wrap">
+                              {bio.trim() ? bio.trim() : t(lang, 'profileAboutEmpty')}
+                            </p>
+                          </div>
+
+                          <div className="pt-2 border-t border-white/[0.06] flex items-center justify-between gap-2 text-[11px]">
+                            <span className="text-zinc-400 flex items-center gap-1.5">
+                              <Calendar className="w-3 h-3 text-[var(--kora-accent)]" />
+                              <span>{t(lang, 'profileMemberSince')}</span>
+                            </span>
+                            <span className="font-mono-nums text-zinc-200">
+                              {formatMemberSinceDate(user.createdAt, locale)}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
                   </div>
-                )}
-
-                <div className="flex justify-end gap-2">
-                  <button
-                    type="submit"
-                    disabled={saving || uploadingAvatar || uploadingBanner}
-                    className="px-4 py-2 rounded-xl bg-[var(--kora-accent)] hover:bg-[var(--kora-accent-hover)] disabled:opacity-50 text-sm font-bold text-[var(--kora-accent-fg)] cursor-pointer"
-                  >
-                    {saving ? t(lang, 'savingBtn') : t(lang, 'saveProfileBtn')}
-                  </button>
                 </div>
               </form>
             )}
 
             {tab === 'voice' && (
-              <div className="space-y-5">
+              <div className="space-y-4">
                 {/* Explicit Microphone Permission & Device Detection */}
-                <div className="p-4 rounded-2xl bg-[#0E1014] border border-white/10 flex flex-wrap items-center justify-between gap-3">
+                <div className="p-4 rounded-2xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)] flex flex-wrap items-center justify-between gap-3">
                   <div className="space-y-0.5">
                     <div className="flex items-center gap-2 text-xs font-semibold text-white">
                       <span>Mikrofon ve Hoparlör İzni</span>
@@ -1064,7 +1454,7 @@ export function SettingsModal({
                       <span
                         className={
                           micPermission === 'granted'
-                            ? 'text-[#2EC486]'
+                            ? 'text-[var(--kora-secondary)]'
                             : micPermission === 'denied'
                               ? 'text-rose-400'
                               : 'text-amber-300'
@@ -1081,21 +1471,21 @@ export function SettingsModal({
                       Sisteminizdeki gerçek mikrofon ve hoparlörlerin isimlerini görmek için izin verip cihazları tarayın.
                     </p>
                   </div>
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex items-center gap-2 shrink-0 flex-wrap">
                     <button
                       type="button"
                       onClick={() => void handlePlaySpeakerTest()}
                       disabled={testingSpeaker}
-                      className="px-3 py-1.5 rounded-xl bg-[#1A1D24] hover:bg-[#242834] border border-white/10 text-xs font-medium text-zinc-200 flex items-center gap-1.5 whitespace-nowrap"
+                      className="px-3 py-1.5 rounded-xl bg-[var(--kora-elevated)] hover:bg-white/[0.1] border border-[var(--kora-hairline)] text-xs font-medium text-zinc-200 flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
                     >
-                      <Volume2 className="w-3.5 h-3.5 text-[#E8A33D]" />
+                      <Volume2 className="w-3.5 h-3.5 text-[var(--kora-accent)]" />
                       <span>{testingSpeaker ? 'Çalınıyor...' : 'Hoparlörü Test Et'}</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => void handleGrantAndScanDevices()}
                       disabled={scanningDevices}
-                      className="px-3 py-1.5 rounded-xl bg-[#2EC486] hover:bg-[#38D493] disabled:opacity-50 text-[#08120E] text-xs font-bold flex items-center gap-1.5 whitespace-nowrap"
+                      className="px-3 py-1.5 rounded-xl bg-[var(--kora-secondary)] hover:opacity-90 disabled:opacity-50 text-[#04141c] text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
                     >
                       <RefreshCw className={`w-3.5 h-3.5 ${scanningDevices ? 'animate-spin' : ''}`} />
                       <span>İzin Ver ve Cihazları Tara</span>
@@ -1117,7 +1507,7 @@ export function SettingsModal({
                       onChange={(e) =>
                         void onUpdateVoiceSettings({ inputDeviceId: e.target.value })
                       }
-                      className="w-full px-3 py-2 rounded-xl bg-[#0C0D10] border border-white/10 text-xs text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2EC486]"
+                      className="w-full px-3 py-2 rounded-xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)] text-xs text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kora-secondary)]"
                     >
                       <option value="default">Varsayılan Mikrofon</option>
                       {inputDevices.map((d, idx) => (
@@ -1141,7 +1531,7 @@ export function SettingsModal({
                       onChange={(e) =>
                         void onUpdateVoiceSettings({ outputDeviceId: e.target.value })
                       }
-                      className="w-full px-3 py-2 rounded-xl bg-[#0C0D10] border border-white/10 text-xs text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2EC486]"
+                      className="w-full px-3 py-2 rounded-xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)] text-xs text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kora-secondary)]"
                     >
                       <option value="default">Varsayılan Çıkış</option>
                       {outputDevices.map((d, idx) => (
@@ -1154,7 +1544,7 @@ export function SettingsModal({
                 </div>
 
                 {/* Input Mode: Voice Activity vs Push-to-Talk */}
-                <div className="p-4 rounded-2xl bg-[#0E1014] border border-white/10 space-y-3">
+                <div className="p-4 rounded-2xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)] space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <div className="text-xs font-semibold text-white">Giriş Modu</div>
@@ -1166,10 +1556,10 @@ export function SettingsModal({
                       <button
                         type="button"
                         onClick={() => void onUpdateVoiceSettings({ inputMode: 'vad' })}
-                        className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors ${
+                        className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
                           voiceSettings.inputMode === 'vad'
-                            ? 'bg-[#2EC486] text-[#08120E]'
-                            : 'bg-[#171A21] text-zinc-400 hover:text-white'
+                            ? 'bg-[var(--kora-secondary)] text-[#04141c]'
+                            : 'bg-[var(--kora-elevated)] text-zinc-400 hover:text-white'
                         }`}
                       >
                         Ses Algılama
@@ -1177,10 +1567,10 @@ export function SettingsModal({
                       <button
                         type="button"
                         onClick={() => void onUpdateVoiceSettings({ inputMode: 'ptt' })}
-                        className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors ${
+                        className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
                           voiceSettings.inputMode === 'ptt'
-                            ? 'bg-[#E8A33D] text-[#0C0D10]'
-                            : 'bg-[#171A21] text-zinc-400 hover:text-white'
+                            ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-fg)]'
+                            : 'bg-[var(--kora-elevated)] text-zinc-400 hover:text-white'
                         }`}
                       >
                         Bas-Konuş
@@ -1197,7 +1587,7 @@ export function SettingsModal({
                           void onUpdateVoiceSettings({ pttKey: e.target.value })
                         }
                         aria-label="Bas-Konuş tuşu"
-                        className="px-3 py-1.5 rounded-xl bg-[#0C0D10] border border-white/10 text-xs text-white"
+                        className="px-3 py-1.5 rounded-xl bg-[var(--kora-elevated)] border border-[var(--kora-hairline)] text-xs text-white"
                       >
                         <option value="Space">Boşluk (Space)</option>
                         <option value="KeyV">V Tuşu</option>
@@ -1209,7 +1599,7 @@ export function SettingsModal({
                 </div>
 
                 {/* Live Mic Test Box */}
-                <div className="p-4 rounded-2xl bg-[#0E1014] border border-white/10 space-y-3">
+                <div className="p-4 rounded-2xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)] space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <div className="text-xs font-semibold text-white">Canlı Mikrofon Testi</div>
@@ -1217,23 +1607,23 @@ export function SettingsModal({
                         Ses seviyenizi ve mikrofonunuzun çalıştığını anlık doğrulayın.
                       </div>
                     </div>
-                    <div className="flex items-center gap-2">
-                      <label className="flex items-center gap-1.5 text-xs text-zinc-300 cursor-pointer">
-                        <input
-                          type="checkbox"
+                    <div className="flex items-center gap-3">
+                      <div className="flex items-center gap-2 text-xs text-zinc-300">
+                        <span>{t(lang, 'voiceSelfMonitorLabel')}</span>
+                        <KoraSwitch
                           checked={selfMonitor}
-                          onChange={(e) => setSelfMonitor(e.target.checked)}
-                          className="accent-[#2EC486]"
+                          onChange={setSelfMonitor}
+                          ariaLabel="Test sırasında sesimi duy"
+                          tone="secondary"
                         />
-                        <span>Sesimi Duy</span>
-                      </label>
+                      </div>
                       <button
                         type="button"
                         onClick={startMicTest}
-                        className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors ${
+                        className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
                           testingMic
                             ? 'bg-rose-500/20 text-rose-200 hover:bg-rose-500/30'
-                            : 'bg-[#2EC486] text-[#08120E] hover:bg-[#38D493]'
+                            : 'bg-[var(--kora-secondary)] text-[#04141c] hover:opacity-90'
                         }`}
                       >
                         {testingMic ? 'Testi Durdur' : 'Mikrofonu Test Et'}
@@ -1241,21 +1631,94 @@ export function SettingsModal({
                     </div>
                   </div>
 
-                  <div className="w-full h-3 rounded-full bg-[#1C1F27] overflow-hidden">
+                  <div className="w-full h-3 rounded-full bg-[var(--kora-elevated)] overflow-hidden">
                     <div
-                      className="h-full bg-gradient-to-r from-[#2EC486] to-[#E8A33D] transition-all duration-75"
-                      style={{ width: `${micLevel}%` }}
+                      className="h-full transition-all duration-75"
+                      style={{
+                        width: `${micLevel}%`,
+                        background:
+                          'linear-gradient(90deg, var(--kora-secondary) 0%, var(--kora-accent) 100%)',
+                      }}
                     />
                   </div>
+                  {testingMic && (
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span
+                        className={
+                          testGateOpen
+                            ? 'text-[var(--kora-secondary)] font-semibold'
+                            : 'text-zinc-400 font-medium'
+                        }
+                      >
+                        {testGateOpen
+                          ? 'Ses iletiliyor'
+                          : voiceSettings.noiseSuppressionLevel === 'off'
+                            ? 'Sessizlik (filtre kapalı)'
+                            : 'Arka plan gürültüsü kesiliyor'}
+                      </span>
+                      <span className="text-zinc-500 font-mono-nums">
+                        {getNoiseSuppressionProfile(voiceSettings.noiseSuppressionLevel, isMobileMic).shortLabel}
+                      </span>
+                    </div>
+                  )}
                   {micTestError && <p className="text-xs text-rose-400">{micTestError}</p>}
+                </div>
+
+                {/* Adaptive Background Noise Suppression Selector */}
+                <div className="p-4 rounded-2xl bg-[var(--kora-canvas)] border border-[var(--kora-secondary)]/30 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-semibold text-white flex items-center gap-1.5">
+                        <AudioLines className="w-3.5 h-3.5 text-[var(--kora-secondary)]" />
+                        <span>Arka Plan Gürültü Filtresi</span>
+                      </div>
+                      <div className="text-[11px] text-zinc-400 mt-0.5">
+                        {
+                          getNoiseSuppressionProfile(
+                            voiceSettings.noiseSuppressionLevel,
+                            isMobileMic,
+                          ).description
+                        }
+                      </div>
+                    </div>
+                    {isMobileMic && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[var(--kora-secondary-soft)] text-[var(--kora-secondary)] text-[10px] font-semibold">
+                        <Smartphone className="w-3 h-3" />
+                        <span>Mobil Optimizasyonu Açık</span>
+                      </span>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    {NOISE_SUPPRESSION_LEVELS.map((lvl) => {
+                      const prof = getNoiseSuppressionProfile(lvl, isMobileMic);
+                      const active = voiceSettings.noiseSuppressionLevel === lvl;
+                      return (
+                        <button
+                          key={lvl}
+                          type="button"
+                          data-testid={`noise-level-${lvl}`}
+                          onClick={() =>
+                            void onUpdateVoiceSettings({ noiseSuppressionLevel: lvl })
+                          }
+                          className={`px-2.5 py-2 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-[var(--kora-secondary)] border-[var(--kora-secondary)] text-[#04141c]'
+                              : 'bg-[var(--kora-elevated)] border-[var(--kora-hairline)] text-zinc-300 hover:border-white/25 hover:text-white'
+                          }`}
+                        >
+                          {prof.shortLabel}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
 
                 {/* Volume Sliders */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div className="p-3.5 rounded-xl bg-[#0E1014] border border-white/10 space-y-2">
+                  <div className="p-3.5 rounded-xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)] space-y-2">
                     <div className="flex items-center justify-between text-xs">
                       <span className="font-medium text-zinc-200 flex items-center gap-1.5">
-                        <Mic className="w-3.5 h-3.5 text-[#2EC486]" />
+                        <Mic className="w-3.5 h-3.5 text-[var(--kora-secondary)]" />
                         <span>Mikrofon Kazancı</span>
                       </span>
                       <span className="font-mono-nums text-zinc-400">
@@ -1271,14 +1734,14 @@ export function SettingsModal({
                         void onUpdateVoiceSettings({ inputVolume: Number(e.target.value) })
                       }
                       aria-label="Mikrofon kazancı"
-                      className="w-full accent-[#2EC486]"
+                      className="w-full accent-[var(--kora-secondary)]"
                     />
                   </div>
 
-                  <div className="p-3.5 rounded-xl bg-[#0E1014] border border-white/10 space-y-2">
+                  <div className="p-3.5 rounded-xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)] space-y-2">
                     <div className="flex items-center justify-between text-xs">
                       <span className="font-medium text-zinc-200 flex items-center gap-1.5">
-                        <Volume2 className="w-3.5 h-3.5 text-[#E8A33D]" />
+                        <Volume2 className="w-3.5 h-3.5 text-[var(--kora-accent)]" />
                         <span>Çıkış Sesi</span>
                       </span>
                       <span className="font-mono-nums text-zinc-400">
@@ -1294,13 +1757,13 @@ export function SettingsModal({
                         void onUpdateVoiceSettings({ outputVolume: Number(e.target.value) })
                       }
                       aria-label="Çıkış sesi"
-                      className="w-full accent-[#E8A33D]"
+                      className="w-full accent-[var(--kora-accent)]"
                     />
                   </div>
                 </div>
 
                 {/* Own-Voice Sidetone & Clarity Studio Controls */}
-                <div className="p-4 rounded-2xl bg-[#0E1014] border border-[#2EC486]/25 space-y-3">
+                <div className="p-4 rounded-2xl bg-[var(--kora-canvas)] border border-[var(--kora-secondary)]/30 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <div className="text-xs font-semibold text-white">
@@ -1310,24 +1773,12 @@ export function SettingsModal({
                         Ses odasında konuşurken kendi sesinizi kulaklığınızdan gecikmesiz duyun.
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={voiceSettings.selfMonitor}
-                      aria-label="Sesimi Duy canlı monitörünü aç veya kapat"
-                      onClick={() =>
-                        void onUpdateVoiceSettings({ selfMonitor: !voiceSettings.selfMonitor })
-                      }
-                      className={`w-11 h-6 rounded-full p-0.5 transition-colors shrink-0 cursor-pointer ${
-                        voiceSettings.selfMonitor ? 'bg-[#2EC486]' : 'bg-zinc-700'
-                      }`}
-                    >
-                      <span
-                        className={`block w-5 h-5 rounded-full bg-white transition-transform ${
-                          voiceSettings.selfMonitor ? 'translate-x-5' : 'translate-x-0'
-                        }`}
-                      />
-                    </button>
+                    <KoraSwitch
+                      checked={voiceSettings.selfMonitor}
+                      onChange={(next) => void onUpdateVoiceSettings({ selfMonitor: next })}
+                      ariaLabel="Sesimi Duy canlı monitörünü aç veya kapat"
+                      tone="secondary"
+                    />
                   </div>
 
                   <div className="space-y-1.5 pt-2 border-t border-white/[0.06]">
@@ -1346,28 +1797,26 @@ export function SettingsModal({
                         void onUpdateVoiceSettings({ selfMonitorVolume: Number(e.target.value) })
                       }
                       aria-label="Kendi ses düzeyim monitör seviyesi"
-                      className="w-full accent-[#2EC486]"
+                      className="w-full accent-[var(--kora-secondary)]"
                     />
                   </div>
 
-                  <label className="flex items-center justify-between gap-3 pt-2 border-t border-white/[0.06] cursor-pointer">
+                  <div className="flex items-center justify-between gap-3 pt-2 border-t border-white/[0.06]">
                     <div>
                       <div className="text-xs font-semibold text-white">
-                        Net Ses Filtresi (85Hz + Ses Dengeleyici)
+                        Net Ses Filtresi (Ses Bandı + Dengeleyici)
                       </div>
                       <div className="text-[11px] text-zinc-400">
-                        Dip uğultusunu keser, konuşma frekanslarını öne çıkarır ve yüksek kaliteli 64kbps ses iletir.
+                        Dip uğultusunu ve tiz paraziti keser, konuşma netliğini artırarak temiz ses iletir.
                       </div>
                     </div>
-                    <input
-                      type="checkbox"
+                    <KoraSwitch
                       checked={voiceSettings.voiceClarity}
-                      onChange={(e) =>
-                        void onUpdateVoiceSettings({ voiceClarity: e.target.checked })
-                      }
-                      className="w-4 h-4 accent-[#2EC486]"
+                      onChange={(next) => void onUpdateVoiceSettings({ voiceClarity: next })}
+                      ariaLabel="Net Ses Filtresi"
+                      tone="secondary"
                     />
-                  </label>
+                  </div>
                 </div>
 
                 {/* Audio Processing Toggles */}
@@ -1385,34 +1834,29 @@ export function SettingsModal({
                     },
                     {
                       key: 'autoGainControl' as const,
-                      title: 'Otomatik Ses Dengeleme',
-                      desc: 'Konuşma ses düzeyini otomatik dengeler.',
+                      title: 'Otomatik Ses Dengeleme (AGC)',
+                      desc: 'Çok kısık mikrofonlarda sesi artırır; gürültülü ortamlarda kapalı önerilir.',
                     },
-                  ].map((item) => {
-                    const checked = voiceSettings[item.key];
-                    return (
-                      <label
-                        key={item.key}
-                        className="flex items-center justify-between gap-3 p-3 rounded-xl bg-[#0E1014] border border-white/[0.08] cursor-pointer hover:border-white/15"
-                      >
-                        <div>
-                          <div className="text-xs font-semibold text-white">{item.title}</div>
-                          <div className="text-[11px] text-zinc-400">{item.desc}</div>
-                        </div>
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={(e) =>
-                            void onUpdateVoiceSettings({ [item.key]: e.target.checked })
-                          }
-                          className="w-4 h-4 accent-[#2EC486]"
-                        />
-                      </label>
-                    );
-                  })}
+                  ].map((item) => (
+                    <div
+                      key={item.key}
+                      className="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)]"
+                    >
+                      <div>
+                        <div className="text-xs font-semibold text-white">{item.title}</div>
+                        <div className="text-[11px] text-zinc-400">{item.desc}</div>
+                      </div>
+                      <KoraSwitch
+                        checked={voiceSettings[item.key]}
+                        onChange={(next) => void onUpdateVoiceSettings({ [item.key]: next })}
+                        ariaLabel={item.title}
+                        tone="secondary"
+                      />
+                    </div>
+                  ))}
                 </div>
 
-                <div className="p-3.5 rounded-xl bg-[#0E1014] border border-white/10 space-y-2">
+                <div className="p-3.5 rounded-xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)] space-y-2">
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-medium text-zinc-200">
                       Ses Algılama Eşiği (Konuşma Hassasiyeti)
@@ -1432,7 +1876,7 @@ export function SettingsModal({
                       })
                     }
                     aria-label="Ses algılama eşiği"
-                    className="w-full accent-[#2EC486]"
+                    className="w-full accent-[var(--kora-secondary)]"
                   />
                 </div>
               </div>
@@ -1630,21 +2074,20 @@ export function SettingsModal({
                       desc: t(lang, 'reduceMotionDesc'),
                     },
                   ].map((item) => (
-                    <label
+                    <div
                       key={item.key}
-                      className="flex items-center justify-between gap-3 p-3 rounded-xl bg-[var(--kora-elevated)]/60 border border-[var(--kora-hairline)] cursor-pointer hover:border-white/25"
+                      className="flex items-center justify-between gap-3 p-3 rounded-xl bg-[var(--kora-elevated)]/60 border border-[var(--kora-hairline)]"
                     >
                       <div>
                         <div className="text-xs font-semibold text-white">{item.title}</div>
                         <div className="text-[11px] text-zinc-400 mt-0.5">{item.desc}</div>
                       </div>
-                      <input
-                        type="checkbox"
+                      <KoraSwitch
                         checked={appPreferences[item.key]}
-                        onChange={(e) => onUpdateAppPreferences({ [item.key]: e.target.checked })}
-                        className="w-4 h-4 accent-[var(--kora-accent)]"
+                        onChange={(next) => onUpdateAppPreferences({ [item.key]: next })}
+                        ariaLabel={item.title}
                       />
-                    </label>
+                    </div>
                   ))}
                 </div>
 
@@ -1677,21 +2120,20 @@ export function SettingsModal({
                       desc: 'Mesaj ve işlem ses efektlerini aktif tutar.',
                     },
                   ].map((item) => (
-                    <label
+                    <div
                       key={item.key}
-                      className="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)] cursor-pointer hover:border-white/25"
+                      className="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)]"
                     >
                       <div>
                         <div className="text-xs font-semibold text-white">{item.title}</div>
                         <div className="text-[11px] text-zinc-400 mt-0.5">{item.desc}</div>
                       </div>
-                      <input
-                        type="checkbox"
+                      <KoraSwitch
                         checked={appPreferences[item.key]}
-                        onChange={(e) => onUpdateAppPreferences({ [item.key]: e.target.checked })}
-                        className="w-4 h-4 accent-[var(--kora-accent)]"
+                        onChange={(next) => onUpdateAppPreferences({ [item.key]: next })}
+                        ariaLabel={item.title}
                       />
-                    </label>
+                    </div>
                   ))}
                 </div>
               </div>
@@ -1755,7 +2197,7 @@ export function SettingsModal({
                       {t(lang, 'timeFormatSectionTitle')}
                     </span>
                     <span className="text-xs font-mono-nums text-[var(--kora-accent)]">
-                      {new Intl.DateTimeFormat(getLanguageOption(lang).locale, {
+                      {new Intl.DateTimeFormat(locale, {
                         hour: '2-digit',
                         minute: '2-digit',
                         hour12: appPreferences.timeFormat === '12h',
@@ -1819,19 +2261,17 @@ export function SettingsModal({
                     desc: 'Bir ses kanalına katıldığınızda katılımcı sahnesi ve kontroller otomatik açılır.',
                   },
                 ].map((item) => (
-                  <label
+                  <div
                     key={item.key}
-                    className="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-[#0E1014] border border-white/[0.08] cursor-pointer hover:border-white/15"
+                    className="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)]"
                   >
                     <div>
                       <div className="text-xs font-semibold text-white">{item.title}</div>
                       <div className="text-[11px] text-zinc-400 mt-0.5">{item.desc}</div>
                     </div>
-                    <input
-                      type="checkbox"
+                    <KoraSwitch
                       checked={appPreferences[item.key]}
-                      onChange={(e) => {
-                        const checked = e.target.checked;
+                      onChange={(checked) => {
                         if (
                           item.key === 'desktopNotifications' &&
                           checked &&
@@ -1842,9 +2282,9 @@ export function SettingsModal({
                         }
                         onUpdateAppPreferences({ [item.key]: checked });
                       }}
-                      className="w-4 h-4 accent-[#E8A33D]"
+                      ariaLabel={item.title}
                     />
-                  </label>
+                  </div>
                 ))}
               </div>
             )}
@@ -1873,28 +2313,28 @@ export function SettingsModal({
                     desc: 'Aynı sunucudaki arkadaş listenizde olmayan kişilerden direkt mesaj alın.',
                   },
                 ].map((item) => (
-                  <label
+                  <div
                     key={item.key}
-                    className="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-[#0E1014] border border-white/[0.08] cursor-pointer hover:border-white/15"
+                    className="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)]"
                   >
                     <div>
                       <div className="text-xs font-semibold text-white">{item.title}</div>
                       <div className="text-[11px] text-zinc-400 mt-0.5">{item.desc}</div>
                     </div>
-                    <input
-                      type="checkbox"
+                    <KoraSwitch
                       checked={appPreferences[item.key]}
-                      onChange={(e) => onUpdateAppPreferences({ [item.key]: e.target.checked })}
-                      className="w-4 h-4 accent-[#2EC486]"
+                      onChange={(checked) => onUpdateAppPreferences({ [item.key]: checked })}
+                      ariaLabel={item.title}
+                      tone="secondary"
                     />
-                  </label>
+                  </div>
                 ))}
               </div>
             )}
 
             {tab === 'shortcuts' && (
               <div className="space-y-4">
-                <div className="p-4 rounded-2xl bg-[#0E1014] border border-white/10 space-y-2.5">
+                <div className="p-4 rounded-2xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)] space-y-2.5">
                   <h4 className="text-xs font-semibold text-white">Klavye Kısayolları</h4>
                   {[
                     { keys: 'Ctrl / Cmd + B', desc: 'Sol sunucu ve kanal panelini aç / kapat' },
@@ -1908,14 +2348,14 @@ export function SettingsModal({
                       className="flex items-center justify-between gap-3 py-1.5 border-b border-white/[0.05] last:border-b-0 text-xs"
                     >
                       <span className="text-zinc-300">{s.desc}</span>
-                      <kbd className="px-2 py-1 rounded-lg bg-[#1A1D24] border border-white/10 font-mono-nums text-[11px] text-[#F5C56B] shrink-0">
+                      <kbd className="px-2 py-1 rounded-lg bg-[var(--kora-elevated)] border border-[var(--kora-hairline)] font-mono-nums text-[11px] text-[var(--kora-accent)] shrink-0">
                         {s.keys}
                       </kbd>
                     </div>
                   ))}
                 </div>
 
-                <div className="p-4 rounded-2xl bg-[#0E1014] border border-white/10 space-y-3">
+                <div className="p-4 rounded-2xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)] space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="min-w-0 flex-1">
                       <div className="text-xs font-semibold text-white">Windows Kurulum Sihirbazı (.exe)</div>
@@ -1927,7 +2367,7 @@ export function SettingsModal({
                       type="button"
                       onClick={() => void handleDownloadInstaller()}
                       disabled={downloadingExe}
-                      className="px-3.5 py-2 rounded-xl bg-[#E8A33D] hover:bg-[#f2b354] disabled:opacity-60 text-zinc-950 text-xs font-bold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+                      className="px-3.5 py-2 rounded-xl bg-[var(--kora-accent)] hover:bg-[var(--kora-accent-hover)] disabled:opacity-60 text-[var(--kora-accent-fg)] text-xs font-bold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                     >
                       <Download className="w-3.5 h-3.5" />
                       <span>{downloadingExe ? 'İndiriliyor...' : 'Kurulum .exe İndir (244 KB)'}</span>
@@ -1946,15 +2386,19 @@ export function SettingsModal({
                         Kurulum Sihirbazına Girilecek Sunucu Adresi
                       </div>
                       <div className="flex items-center gap-2">
-                        <code className="flex-1 min-w-0 truncate px-2.5 py-1.5 rounded-lg bg-[#090A0D] border border-white/10 text-[11px] text-zinc-300">
+                        <code className="flex-1 min-w-0 truncate px-2.5 py-1.5 rounded-lg bg-[var(--kora-rail)] border border-[var(--kora-hairline)] text-[11px] text-zinc-300">
                           {window.location.origin}
                         </code>
                         <button
                           type="button"
                           onClick={() => void handleCopyCurrentOrigin()}
-                          className="px-2.5 py-1.5 rounded-lg bg-[#1A1D24] hover:bg-[#232732] border border-white/10 text-[11px] font-medium text-zinc-200 inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+                          className="px-2.5 py-1.5 rounded-lg bg-[var(--kora-elevated)] hover:bg-white/[0.1] border border-[var(--kora-hairline)] text-[11px] font-medium text-zinc-200 inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
                         >
-                          {copiedServerUrl ? <Check className="w-3 h-3 text-[#2EC486]" /> : <Copy className="w-3 h-3" />}
+                          {copiedServerUrl ? (
+                            <Check className="w-3 h-3 text-[var(--kora-secondary)]" />
+                          ) : (
+                            <Copy className="w-3 h-3" />
+                          )}
                           <span>{copiedServerUrl ? 'Kopyalandı' : 'Kopyala'}</span>
                         </button>
                       </div>
@@ -1968,10 +2412,10 @@ export function SettingsModal({
                   )}
                 </div>
 
-                <div className="p-4 rounded-2xl bg-[#0E1014] border border-white/10 space-y-1.5">
+                <div className="p-4 rounded-2xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)] space-y-1.5">
                   <div className="text-xs font-semibold text-white">Kora Stüdyo Sürümü</div>
                   <p className="text-xs text-zinc-400 leading-relaxed">
-                    Sınırsız boyutlu dosya/video aktarımı, canlı ses odaları, anketler, forumlar ve GIF kütüphanesiyle topluluk çalışma alanı.
+                    25 MB’a kadar doğrudan dosya/video aktarımı, canlı ses odaları, anketler, forumlar ve GIF kütüphanesiyle topluluk çalışma alanı.
                   </p>
                 </div>
               </div>
@@ -1979,14 +2423,14 @@ export function SettingsModal({
 
             {tab === 'access' && isAdmin && (
               <div className="space-y-4">
-                <div className="p-4 rounded-2xl bg-[#2EC486]/10 border border-[#2EC486]/30 flex items-start gap-3">
-                  <Lock className="w-5 h-5 text-[#2EC486] shrink-0 mt-0.5" />
+                <div className="p-4 rounded-2xl bg-[var(--kora-secondary-soft)] border border-[var(--kora-secondary)]/30 flex items-start gap-3">
+                  <Lock className="w-5 h-5 text-[var(--kora-secondary)] shrink-0 mt-0.5" />
                   <div className="space-y-1">
                     <div className="text-xs font-bold text-white">
                       Özel Arkadaş Modu Aktif (Dışarıya Kapalı)
                     </div>
                     <p className="text-[11px] text-zinc-300 leading-relaxed">
-                      Bu siteye yalnızca yönetici hesabınız (<strong>{user.email}</strong>), aşağıya eklediğiniz arkadaş e-postaları ve tek kullanımlık davet koduna sahip kişiler girebilir. İzin vermediğiniz hiç kimse mesajları göremez veya hesap açıp içeri giremez.
+                      Bu siteye yalnızca yönetici hesabınız (<strong>{user.email}</strong>), aşağıya eklediğiniz arkadaş e-postaları ve tek kullanımlık davet koduna sahip kişiler girebilir.
                     </p>
                   </div>
                 </div>
@@ -1996,7 +2440,7 @@ export function SettingsModal({
                     role="status"
                     className={`px-3.5 py-2.5 rounded-xl border text-xs ${
                       accessMsg.type === 'ok'
-                        ? 'bg-[#2EC486]/12 border-[#2EC486]/30 text-emerald-200'
+                        ? 'bg-[var(--kora-secondary-soft)] border-[var(--kora-secondary)]/30 text-white'
                         : 'bg-rose-500/12 border-rose-500/30 text-rose-200'
                     }`}
                   >
@@ -2007,10 +2451,10 @@ export function SettingsModal({
                 {/* Add friend by email */}
                 <form
                   onSubmit={handleAddFriendEmail}
-                  className="p-4 rounded-2xl bg-[#0E1014] border border-white/10 space-y-3"
+                  className="p-4 rounded-2xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)] space-y-3"
                 >
                   <div className="flex items-center gap-2">
-                    <UserPlus className="w-4 h-4 text-[#E8A33D]" />
+                    <UserPlus className="w-4 h-4 text-[var(--kora-accent)]" />
                     <h4 className="text-xs font-semibold text-white">
                       Arkadaş E-postası Ekle (Doğrudan Giriş İzni)
                     </h4>
@@ -2023,7 +2467,7 @@ export function SettingsModal({
                       onChange={(e) => setFriendEmailInput(e.target.value)}
                       placeholder="arkadas@gmail.com"
                       required
-                      className="sm:col-span-6 px-3 py-2 rounded-xl bg-[#15171C] border border-white/10 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E8A33D]"
+                      className="sm:col-span-6 px-3 py-2 rounded-xl bg-[var(--kora-surface)] border border-[var(--kora-hairline)] text-xs text-white placeholder:text-zinc-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kora-accent)]"
                     />
                     <input
                       type="text"
@@ -2031,12 +2475,12 @@ export function SettingsModal({
                       onChange={(e) => setFriendNoteInput(e.target.value)}
                       placeholder="İsim / Not (isteğe bağlı)"
                       maxLength={80}
-                      className="sm:col-span-4 px-3 py-2 rounded-xl bg-[#15171C] border border-white/10 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E8A33D]"
+                      className="sm:col-span-4 px-3 py-2 rounded-xl bg-[var(--kora-surface)] border border-[var(--kora-hairline)] text-xs text-white placeholder:text-zinc-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kora-accent)]"
                     />
                     <button
                       type="submit"
                       disabled={accessBusy}
-                      className="sm:col-span-2 px-3 py-2 rounded-xl bg-[#E8A33D] hover:bg-[#F2B452] disabled:opacity-60 text-[#0C0D10] text-xs font-bold flex items-center justify-center gap-1 whitespace-nowrap transition-colors"
+                      className="sm:col-span-2 px-3 py-2 rounded-xl bg-[var(--kora-accent)] hover:bg-[var(--kora-accent-hover)] disabled:opacity-60 text-[var(--kora-accent-fg)] text-xs font-bold flex items-center justify-center gap-1 whitespace-nowrap transition-colors cursor-pointer"
                     >
                       <Plus className="w-3.5 h-3.5" />
                       <span>Ekle</span>
@@ -2056,7 +2500,7 @@ export function SettingsModal({
                         {allowedFriends.map((entry) => (
                           <div
                             key={entry.email}
-                            className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#15171C] border border-white/[0.07]"
+                            className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[var(--kora-surface)] border border-[var(--kora-hairline)]"
                           >
                             <div className="min-w-0 flex-1">
                               <div className="text-xs font-medium text-white truncate">
@@ -2073,7 +2517,7 @@ export function SettingsModal({
                               disabled={accessBusy}
                               title="Erişimi kaldır"
                               aria-label={`${entry.email} erişimini kaldır`}
-                              className="p-1.5 rounded-lg text-zinc-400 hover:text-rose-300 hover:bg-rose-500/15 transition-colors shrink-0"
+                              className="p-1.5 rounded-lg text-zinc-400 hover:text-rose-300 hover:bg-rose-500/15 transition-colors shrink-0 cursor-pointer"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -2087,10 +2531,10 @@ export function SettingsModal({
                 {/* Generate single-use invite codes */}
                 <form
                   onSubmit={handleCreateInviteCode}
-                  className="p-4 rounded-2xl bg-[#0E1014] border border-white/10 space-y-3"
+                  className="p-4 rounded-2xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)] space-y-3"
                 >
                   <div className="flex items-center gap-2">
-                    <KeyRound className="w-4 h-4 text-[#2EC486]" />
+                    <KeyRound className="w-4 h-4 text-[var(--kora-secondary)]" />
                     <h4 className="text-xs font-semibold text-white">
                       Tek Kullanımlık Özel Davet Kodu Oluştur
                     </h4>
@@ -2103,12 +2547,12 @@ export function SettingsModal({
                       onChange={(e) => setInviteLabelInput(e.target.value)}
                       placeholder="Kimin için? Örn: Mehmet"
                       maxLength={60}
-                      className="flex-1 px-3 py-2 rounded-xl bg-[#15171C] border border-white/10 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2EC486]"
+                      className="flex-1 px-3 py-2 rounded-xl bg-[var(--kora-surface)] border border-[var(--kora-hairline)] text-xs text-white placeholder:text-zinc-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kora-secondary)]"
                     />
                     <button
                       type="submit"
                       disabled={accessBusy}
-                      className="px-4 py-2 rounded-xl bg-[#2EC486] hover:bg-[#38D493] disabled:opacity-60 text-[#08120E] text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors shrink-0"
+                      className="px-4 py-2 rounded-xl bg-[var(--kora-secondary)] hover:opacity-90 disabled:opacity-60 text-[#04141c] text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap transition-opacity shrink-0 cursor-pointer"
                     >
                       <Plus className="w-3.5 h-3.5" />
                       <span>Davet Kodu Üret</span>
@@ -2128,17 +2572,17 @@ export function SettingsModal({
                         {accessInvites.map((inv) => (
                           <div
                             key={inv.code}
-                            className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#15171C] border border-white/[0.07]"
+                            className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[var(--kora-surface)] border border-[var(--kora-hairline)]"
                           >
                             <div className="min-w-0 flex-1">
                               <div className="flex items-center gap-2">
-                                <code className="text-xs font-mono font-bold text-[#F5C56B]">
+                                <code className="text-xs font-mono-nums font-bold text-[var(--kora-accent)]">
                                   {inv.code}
                                 </code>
                                 <span
                                   className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
                                     inv.status === 'active'
-                                      ? 'bg-[#2EC486]/15 text-[#7CE5B5]'
+                                      ? 'bg-[var(--kora-secondary-soft)] text-[var(--kora-secondary)]'
                                       : inv.status === 'used'
                                         ? 'bg-zinc-700/60 text-zinc-300'
                                         : 'bg-rose-500/15 text-rose-300'
@@ -2164,10 +2608,10 @@ export function SettingsModal({
                                   <button
                                     type="button"
                                     onClick={() => void handleCopyInviteCode(inv.code)}
-                                    className="px-2 py-1 rounded-lg bg-[#20232B] hover:bg-[#292D37] text-[11px] text-zinc-200 inline-flex items-center gap-1"
+                                    className="px-2 py-1 rounded-lg bg-[var(--kora-elevated)] hover:bg-white/[0.1] text-[11px] text-zinc-200 inline-flex items-center gap-1 cursor-pointer"
                                   >
                                     {copiedInviteCode === inv.code ? (
-                                      <Check className="w-3 h-3 text-[#2EC486]" />
+                                      <Check className="w-3 h-3 text-[var(--kora-secondary)]" />
                                     ) : (
                                       <Copy className="w-3 h-3" />
                                     )}
@@ -2177,7 +2621,7 @@ export function SettingsModal({
                                     type="button"
                                     onClick={() => void revokeAccessInviteCode(inv.code)}
                                     disabled={accessBusy}
-                                    className="px-2 py-1 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-[11px] text-rose-300"
+                                    className="px-2 py-1 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-[11px] text-rose-300 cursor-pointer"
                                   >
                                     İptal
                                   </button>
@@ -2189,7 +2633,7 @@ export function SettingsModal({
                                 disabled={accessBusy}
                                 title="Kodu sil"
                                 aria-label={`${inv.code} kodunu sil`}
-                                className="p-1.5 rounded-lg text-zinc-500 hover:text-rose-300 hover:bg-rose-500/15"
+                                className="p-1.5 rounded-lg text-zinc-500 hover:text-rose-300 hover:bg-rose-500/15 cursor-pointer"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
@@ -2205,24 +2649,24 @@ export function SettingsModal({
 
             {tab === 'account' && (
               <div className="space-y-4">
-                <div className="p-4 rounded-2xl bg-[#0E1014] border border-white/10 space-y-3">
+                <div className="p-4 rounded-2xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)] space-y-3">
                   <div className="flex items-center justify-between gap-3">
                     <div>
-                      <div className="text-[11px] text-zinc-400">Kullanıcı Adı</div>
+                      <div className="text-[11px] text-zinc-400">{t(lang, 'authUsernameLabel')}</div>
                       <div className="text-sm font-semibold text-white">@{user.username}</div>
                     </div>
-                    <span className="px-2.5 py-1 rounded-lg bg-[#1A1C23] border border-white/10 text-[11px] text-zinc-300">
-                      Kora Hesabı
+                    <span className="px-2.5 py-1 rounded-lg bg-[var(--kora-elevated)] border border-[var(--kora-hairline)] text-[11px] text-zinc-300">
+                      {t(lang, 'profileMemberSince')}: {formatMemberSinceDate(user.createdAt, locale)}
                     </span>
                   </div>
 
                   {user.email ? (
                     <div className="pt-3 border-t border-white/[0.07] flex items-center justify-between gap-3">
                       <div className="min-w-0">
-                        <div className="text-[11px] text-zinc-400">E-posta Adresi</div>
+                        <div className="text-[11px] text-zinc-400">{t(lang, 'authEmailLabel')}</div>
                         <div className="text-xs text-zinc-200 truncate">{user.email}</div>
                       </div>
-                      <span className="inline-flex items-center gap-1 text-[11px] font-medium shrink-0 text-[#2EC486]">
+                      <span className="inline-flex items-center gap-1 text-[11px] font-medium shrink-0 text-[var(--kora-secondary)]">
                         <ShieldCheck className="w-3.5 h-3.5" />
                         <span>{user.emailVerified ? 'Doğrulandı' : 'Aktif Hesap'}</span>
                       </span>
@@ -2259,6 +2703,42 @@ export function SettingsModal({
             )}
           </div>
         </div>
+
+        {/* Discord-Style Sticky Floating Unsaved Changes Bar */}
+        <AnimatePresence>
+          {tab === 'profile' && isProfileDirty && (
+            <motion.div
+              data-testid="settings-unsaved-changes-bar"
+              initial={{ opacity: 0, y: 24 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 20 }}
+              transition={{ duration: 0.16 }}
+              className="absolute bottom-4 left-4 right-4 sm:left-10 sm:right-10 z-20 max-w-4xl mx-auto px-4 py-3 rounded-2xl kora-floating-dock backdrop-blur-2xl flex flex-wrap items-center justify-between gap-3"
+            >
+              <span className="text-xs font-semibold text-white">
+                {t(lang, 'unsavedChangesMsg')}
+              </span>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={resetProfileDraft}
+                  className="px-3 py-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] text-xs font-semibold text-zinc-200 flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>{t(lang, 'resetChangesBtn')}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={saving || uploadingAvatar || uploadingBanner}
+                  onClick={() => void submitProfileSave()}
+                  className="px-4 py-1.5 rounded-xl bg-[var(--kora-secondary)] hover:opacity-90 disabled:opacity-50 text-[#04141c] text-xs font-bold whitespace-nowrap cursor-pointer"
+                >
+                  {saving ? t(lang, 'savingBtn') : t(lang, 'saveChangesBtn')}
+                </button>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
     </motion.div>
   );

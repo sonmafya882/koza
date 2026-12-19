@@ -3,13 +3,14 @@ import {
   AudioLines,
   BarChart3,
   Check,
+  ChevronDown,
+  ChevronRight,
   Compass,
   Film,
   Gamepad2,
-  Globe,
   Hash,
+  ImagePlus,
   KeyRound,
-  Lock,
   Megaphone,
   MessagesSquare,
   MessageSquareText,
@@ -28,17 +29,16 @@ import type {
   Channel,
   ChannelType,
   ServerSummary,
-  ServerVisibility,
   UserProfile,
 } from '../types/chat';
 import {
-  isPublicCommunityThresholdMet,
+  SERVER_BANNER_PRESETS,
+  pickDefaultBannerForServer,
+} from '../utils/bannerAssets';
+import {
   makeServerInitials,
-  PUBLIC_DIRECTORY_MIN_MEMBERS,
   sanitizeChannelNameSlug,
-  sanitizeServerMemberLimit,
   sanitizeVoiceLimit,
-  SERVER_MEMBER_LIMIT_PRESETS,
   SERVER_TEMPLATES,
   type ServerTemplatePreset,
   type StarterChannelDraft,
@@ -57,19 +57,10 @@ import { Avatar } from './Avatar';
 
 function renderTemplateIcon(id: ServerTemplatePreset['id']) {
   if (id === 'tournament') return <Trophy className="w-4 h-4 text-amber-400" />;
-  if (id === 'gaming') return <Gamepad2 className="w-4 h-4 text-[#2EC486]" />;
-  if (id === 'studio') return <Palette className="w-4 h-4 text-[#38BDF8]" />;
+  if (id === 'gaming') return <Gamepad2 className="w-4 h-4 text-[var(--kora-secondary)]" />;
+  if (id === 'studio') return <Palette className="w-4 h-4 text-[var(--kora-accent)]" />;
   if (id === 'friends') return <Users className="w-4 h-4 text-rose-400" />;
-  return <Compass className="w-4 h-4 text-[#E8A33D]" />;
-}
-
-function renderChannelGlyph(type: ChannelType) {
-  if (type === 'voice') return <AudioLines className="w-3.5 h-3.5 text-[#2EC486] shrink-0" />;
-  if (type === 'announcement') return <Megaphone className="w-3.5 h-3.5 text-[#E8A33D] shrink-0" />;
-  if (type === 'poll') return <BarChart3 className="w-3.5 h-3.5 text-[#2EC486] shrink-0" />;
-  if (type === 'forum') return <MessagesSquare className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />;
-  if (type === 'media') return <Film className="w-3.5 h-3.5 text-[#E8A33D] shrink-0" />;
-  return <Hash className="w-3.5 h-3.5 text-zinc-400 shrink-0" />;
+  return <Compass className="w-4 h-4 text-[var(--kora-accent)]" />;
 }
 
 interface ServerModalProps {
@@ -79,6 +70,7 @@ interface ServerModalProps {
   initialInviteCode?: string;
   onClose: () => void;
   onServerAdded: (server: ServerSummary) => void;
+  onOpenExplore?: () => void;
 }
 
 export function ServerModal({
@@ -88,17 +80,18 @@ export function ServerModal({
   initialInviteCode = '',
   onClose,
   onServerAdded,
+  onOpenExplore,
 }: ServerModalProps) {
   const [tab, setTab] = useState<'create' | 'join'>(initialTab);
   const [templateId, setTemplateId] = useState<ServerTemplatePreset['id']>('community');
   const [name, setName] = useState('');
+  const [description, setDescription] = useState('');
+  const [bannerUrl, setBannerUrl] = useState<string>(() => SERVER_BANNER_PRESETS[0].url);
+  const [bannerColor, setBannerColor] = useState<string>(() => SERVER_BANNER_PRESETS[0].accentColor);
   const [starterChannels, setStarterChannels] = useState<StarterChannelDraft[]>(
     () => SERVER_TEMPLATES[0].channels.map((c) => ({ ...c })),
   );
-  const [visibility, setVisibility] = useState<ServerVisibility>('private');
-  const [memberLimit, setMemberLimit] = useState<number | null>(
-    SERVER_TEMPLATES[0].defaultMemberLimit,
-  );
+  const [roomsExpanded, setRoomsExpanded] = useState(false);
   const [inviteCode, setInviteCode] = useState(initialInviteCode);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -108,12 +101,16 @@ export function ServerModal({
       setTab(initialInviteCode ? 'join' : initialTab);
       setInviteCode(initialInviteCode || '');
       setTemplateId('community');
+      setName('');
+      setDescription('');
+      const initialBanner = pickDefaultBannerForServer(currentUser.id);
+      setBannerUrl(initialBanner.url);
+      setBannerColor(initialBanner.accentColor);
       setStarterChannels(SERVER_TEMPLATES[0].channels.map((c) => ({ ...c })));
-      setVisibility('private');
-      setMemberLimit(SERVER_TEMPLATES[0].defaultMemberLimit);
+      setRoomsExpanded(false);
       setError(null);
     }
-  }, [open, initialTab, initialInviteCode]);
+  }, [open, initialTab, initialInviteCode, currentUser.id]);
 
   if (!open) return null;
 
@@ -123,12 +120,18 @@ export function ServerModal({
   const handleSelectTemplate = (tpl: ServerTemplatePreset) => {
     setTemplateId(tpl.id);
     setStarterChannels(tpl.channels.map((c) => ({ ...c })));
-    setMemberLimit(tpl.defaultMemberLimit);
-    if (
-      visibility === 'public' &&
-      !isPublicCommunityThresholdMet(tpl.defaultMemberLimit)
-    ) {
-      setMemberLimit(PUBLIC_DIRECTORY_MIN_MEMBERS);
+  };
+
+  const handleBannerUpload = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setError(null);
+    try {
+      const dataUrl = await uploadProfileImageDataUrl(file, 'banner');
+      setBannerUrl(dataUrl);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Kapak görseli yüklenemedi.');
     }
   };
 
@@ -169,13 +172,6 @@ export function ServerModal({
     setStarterChannels((prev) => prev.filter((_, i) => i !== idx));
   };
 
-  const handleSelectVisibility = (nextVisibility: ServerVisibility) => {
-    setVisibility(nextVisibility);
-    if (nextVisibility === 'public' && !isPublicCommunityThresholdMet(memberLimit)) {
-      setMemberLimit(PUBLIC_DIRECTORY_MIN_MEMBERS);
-    }
-  };
-
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -201,8 +197,12 @@ export function ServerModal({
           name.trim(),
           activeTemplate.defaultColor,
           {
-            visibility,
-            memberLimit,
+            bannerUrl,
+            bannerColor,
+            description: description.trim(),
+            featured: true,
+            visibility: 'public',
+            memberLimit: activeTemplate.defaultMemberLimit,
             channels: cleanedChannels,
           },
         );
@@ -229,7 +229,6 @@ export function ServerModal({
 
   const previewName = name.trim() || `${currentUser.displayName.split(' ')[0]} Sunucusu`;
   const previewInitials = makeServerInitials(previewName);
-  const publicThresholdOk = isPublicCommunityThresholdMet(memberLimit);
 
   return (
     <div
@@ -242,16 +241,14 @@ export function ServerModal({
       <motion.div
         initial={{ opacity: 0, scale: 0.96, y: 10 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
-        transition={{ duration: 0.2 }}
-        className={`w-full ${
-          tab === 'create' ? 'max-w-4xl' : 'max-w-md'
-        } max-h-[92vh] rounded-2xl bg-[#15171C] border border-white/10 shadow-2xl flex flex-col overflow-hidden`}
+        transition={{ duration: 0.18 }}
+        className="w-full max-w-xl max-h-[92vh] rounded-2xl bg-[var(--kora-surface)] border border-[var(--kora-hairline)] shadow-2xl flex flex-col overflow-hidden"
       >
-        {/* Top Header */}
-        <div className="px-6 py-4 bg-[#101216] border-b border-white/[0.08] flex items-center justify-between gap-4 shrink-0">
+        {/* Header */}
+        <div className="px-5 sm:px-6 py-4 bg-[var(--kora-header)] border-b border-[var(--kora-hairline)] flex items-center justify-between gap-4 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-[#E8A33D]/15 border border-[#E8A33D]/35 flex items-center justify-center shrink-0">
-              <Sparkles className="w-4 h-4 text-[#E8A33D]" />
+            <div className="w-9 h-9 rounded-xl bg-[var(--kora-accent-soft)] border border-[var(--kora-accent-ring)] flex items-center justify-center shrink-0">
+              <Sparkles className="w-4 h-4 text-[var(--kora-accent)]" />
             </div>
             <div className="min-w-0">
               <h2 className="font-display text-base sm:text-lg font-bold text-white truncate">
@@ -259,8 +256,8 @@ export function ServerModal({
               </h2>
               <p className="text-xs text-zinc-400 truncate">
                 {tab === 'create'
-                  ? 'Şablonunu seç, başlangıç odalarını ve ses limitlerini düzenle; simge ve rengi ayarlardan kişiselleştir.'
-                  : 'Arkadaşınızdan aldığınız davet koduyla mevcut bir topluluğa bağlanın.'}
+                  ? 'Adını ve kapağını seç — sunucun anında hazır olsun.'
+                  : 'Davet koduyla katıl veya Öne Çıkarılanlar vitrinine göz at.'}
               </p>
             </div>
           </div>
@@ -276,17 +273,17 @@ export function ServerModal({
         </div>
 
         {/* Mode Switcher */}
-        <div className="px-6 pt-4 shrink-0">
-          <div className="flex gap-1 p-1 rounded-xl bg-[#0C0D10] border border-white/[0.08] max-w-sm">
+        <div className="px-5 sm:px-6 pt-4 flex flex-wrap items-center justify-between gap-2 shrink-0">
+          <div className="flex gap-1 p-1 rounded-xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)]">
             <button
               type="button"
               onClick={() => {
                 setTab('create');
                 setError(null);
               }}
-              className={`flex-1 py-2 px-3 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
+              className={`py-1.5 px-3.5 text-xs font-semibold rounded-lg whitespace-nowrap transition-all cursor-pointer ${
                 tab === 'create'
-                  ? 'bg-[#E8A33D] text-[#0C0D10]'
+                  ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-fg)]'
                   : 'text-zinc-400 hover:text-white'
               }`}
             >
@@ -298,108 +295,110 @@ export function ServerModal({
                 setTab('join');
                 setError(null);
               }}
-              className={`flex-1 py-2 px-3 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
+              className={`py-1.5 px-3.5 text-xs font-semibold rounded-lg whitespace-nowrap transition-all cursor-pointer ${
                 tab === 'join'
-                  ? 'bg-[#2EC486] text-[#08120E]'
+                  ? 'bg-[var(--kora-secondary)] text-[#041410]'
                   : 'text-zinc-400 hover:text-white'
               }`}
             >
               Davet Koduyla Katıl
             </button>
           </div>
+
+          {onOpenExplore && (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenExplore();
+              }}
+              className="px-3 py-1.5 rounded-xl bg-[var(--kora-secondary-soft)] hover:opacity-90 border border-[var(--kora-secondary)]/35 text-xs font-semibold text-white inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+            >
+              <Compass className="w-3.5 h-3.5 text-[var(--kora-secondary)]" />
+              <span>Öne Çıkarılanlar</span>
+            </button>
+          )}
         </div>
 
-        <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-6 space-y-5">
+        <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-4">
           {tab === 'create' ? (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-              {/* Left Live Preview Column */}
-              <div className="lg:col-span-5 space-y-4">
+            <>
+              {/* Live Cover & Identity Preview */}
+              <div
+                className="relative h-28 rounded-2xl overflow-hidden border border-[var(--kora-hairline)]"
+                style={{ backgroundColor: bannerColor }}
+              >
+                <img
+                  src={bannerUrl}
+                  alt={previewName}
+                  className="w-full h-full object-cover"
+                />
                 <div
-                  className="rounded-2xl border border-white/10 bg-[#0E1014] overflow-hidden"
-                  style={{
-                    backgroundImage: `radial-gradient(circle at top right, ${activeTemplate.defaultColor}24, transparent 60%)`,
-                  }}
-                >
-                  <div className="p-4 border-b border-white/[0.07] flex items-center gap-3.5">
+                  aria-hidden="true"
+                  className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/35 to-transparent"
+                />
+                <div className="absolute inset-x-4 bottom-3 flex items-end justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
                     <div
-                      className="w-13 h-13 rounded-2xl overflow-hidden flex items-center justify-center font-display font-bold text-lg shrink-0 border border-white/15 shadow-lg"
+                      className="w-11 h-11 rounded-xl flex items-center justify-center font-display font-bold text-base shrink-0 border border-white/20 shadow-lg"
                       style={{ backgroundColor: activeTemplate.defaultColor }}
                     >
-                      <span className="text-[#0C0D10]">{previewInitials}</span>
+                      <span className="text-[#090B10]">{previewInitials}</span>
                     </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-                        Canlı Önizleme
-                      </div>
-                      <div className="font-display text-base font-bold text-white truncate">
+                    <div className="min-w-0">
+                      <div className="font-display text-sm sm:text-base font-bold text-white truncate">
                         {previewName}
                       </div>
-                      <div className="flex flex-wrap items-center gap-1.5 mt-1">
-                        <span className="text-[11px] text-zinc-300">{activeTemplate.title}</span>
-                        <span className="text-zinc-600">·</span>
-                        <span
-                          className={`inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded ${
-                            visibility === 'public'
-                              ? 'bg-[#2EC486]/15 text-[#7CE5B5] border border-[#2EC486]/35'
-                              : 'bg-white/[0.06] text-zinc-300 border border-white/10'
-                          }`}
-                        >
-                          {visibility === 'public' ? (
-                            <Globe className="w-2.5 h-2.5" />
-                          ) : (
-                            <Lock className="w-2.5 h-2.5" />
-                          )}
-                          <span>
-                            {visibility === 'public'
-                              ? `Açık (${memberLimit ?? 'Sınırsız'})`
-                              : 'Özel · Davet Kodu'}
-                          </span>
-                        </span>
+                      <div className="text-[11px] text-zinc-300 truncate">
+                        {activeTemplate.title} · {starterChannels.length} başlangıç odası
                       </div>
                     </div>
                   </div>
-
-                  {/* Starter channels live summary */}
-                  <div className="p-4 space-y-2">
-                    <div className="flex items-center justify-between text-[11px] font-semibold text-zinc-400">
-                      <span>Başlangıç Odaları ({starterChannels.length})</span>
-                      <span className="text-zinc-500 font-normal">Sağdan düzenleyebilirsiniz</span>
-                    </div>
-                    <div className="space-y-1 max-h-60 overflow-y-auto pr-1">
-                      {starterChannels.map((ch, idx) => (
-                        <div
-                          key={`${ch.name}-${idx}`}
-                          className="px-2.5 py-1.5 rounded-lg bg-[#15181F] border border-white/[0.05] flex items-center justify-between gap-2 text-xs text-zinc-200"
-                        >
-                          <div className="flex items-center gap-2 min-w-0">
-                            {renderChannelGlyph(ch.type)}
-                            <span className="truncate">{ch.name || `oda-${idx + 1}`}</span>
-                          </div>
-                          {ch.type === 'voice' && (
-                            <span className="text-[10px] font-mono-nums text-[#7CE5B5] shrink-0">
-                              {ch.voiceLimit ? `${ch.voiceLimit} kişi` : 'Sınırsız'}
-                            </span>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Settings delegation info */}
-                <div className="p-3.5 rounded-2xl bg-[#0E1014] border border-white/[0.08] space-y-1.5">
-                  <div className="text-xs font-semibold text-zinc-200">
-                    Simge, Renk ve Davet Linki
-                  </div>
-                  <p className="text-[11px] text-zinc-400 leading-relaxed">
-                    Sunucunuz oluşturulduktan sonra özel sunucu simgesi, tema rengi ve kalıcı davet kodunuzu{' '}
-                    <strong className="text-[#F8D082]">Sunucu Ayarları</strong> panelinden düzenleyebilirsiniz.
-                  </p>
+                  <label className="px-2.5 py-1.5 rounded-xl bg-black/60 hover:bg-black/80 border border-white/15 text-[11px] font-semibold text-white inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer">
+                    <ImagePlus className="w-3.5 h-3.5 text-[var(--kora-accent)]" />
+                    <span>Kapak Yükle</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={handleBannerUpload}
+                      className="hidden"
+                    />
+                  </label>
                 </div>
               </div>
 
-              {/* Right Configuration Column */}
-              <div className="lg:col-span-7 space-y-4">
+              {/* Cover Banner Presets */}
+              <div className="grid grid-cols-4 gap-2">
+                {SERVER_BANNER_PRESETS.map((preset) => {
+                  const selected = bannerUrl === preset.url;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => {
+                        setBannerUrl(preset.url);
+                        setBannerColor(preset.accentColor);
+                      }}
+                      title={preset.label}
+                      className={`relative h-11 rounded-xl overflow-hidden border transition-all cursor-pointer ${
+                        selected
+                          ? 'border-[var(--kora-accent)] ring-2 ring-[var(--kora-accent-glow)]'
+                          : 'border-[var(--kora-hairline)] opacity-80 hover:opacity-100'
+                      }`}
+                    >
+                      <img src={preset.url} alt={preset.label} className="w-full h-full object-cover" />
+                      {selected && (
+                        <span className="absolute right-1 bottom-1 w-4 h-4 rounded-full bg-[var(--kora-accent)] text-[var(--kora-accent-fg)] flex items-center justify-center">
+                          <Check className="w-2.5 h-2.5" />
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Server Name & Optional Description */}
+              <div className="grid grid-cols-1 gap-3">
                 <div>
                   <label htmlFor="srv-name" className="block text-xs font-semibold text-zinc-300 mb-1.5">
                     Sunucu Adı
@@ -410,198 +409,128 @@ export function ServerModal({
                     maxLength={50}
                     value={name}
                     onChange={(e) => setName(e.target.value)}
-                    placeholder="Örn: Kora Turnuva Arenası"
+                    placeholder="Örn: Kora Oyun Kulübü"
                     autoFocus
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#0C0D10] border border-white/10 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E8A33D]"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)] text-sm text-white placeholder:text-zinc-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kora-accent)]"
                   />
                 </div>
-
-                {/* Starter Templates */}
                 <div>
-                  <span className="block text-xs font-semibold text-zinc-300 mb-2">
-                    Başlangıç Şablonu Seçin
-                  </span>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {SERVER_TEMPLATES.map((tpl) => {
-                      const selected = tpl.id === templateId;
-                      return (
-                        <button
-                          key={tpl.id}
-                          type="button"
-                          onClick={() => handleSelectTemplate(tpl)}
-                          className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
-                            selected
-                              ? 'bg-[#1D2029] border-[#E8A33D] shadow-sm'
-                              : 'bg-[#0E1014] border-white/[0.08] hover:border-white/20'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-2 mb-1">
-                            <span className="flex items-center gap-2 text-xs font-bold text-white">
-                              {renderTemplateIcon(tpl.id)}
-                              <span>{tpl.title}</span>
-                            </span>
-                            {selected && <Check className="w-3.5 h-3.5 text-[#E8A33D] shrink-0" />}
-                          </div>
-                          <p className="text-[11px] text-zinc-400 leading-relaxed">
-                            {tpl.subtitle}
-                          </p>
-                        </button>
-                      );
-                    })}
-                  </div>
+                  <label htmlFor="srv-desc" className="block text-xs font-semibold text-zinc-300 mb-1.5">
+                    Kısa Açıklama (İsteğe bağlı)
+                  </label>
+                  <input
+                    id="srv-desc"
+                    type="text"
+                    maxLength={140}
+                    value={description}
+                    onChange={(e) => setDescription(e.target.value)}
+                    placeholder="Öne Çıkarılanlar vitrininde görünecek kısa tanım..."
+                    className="w-full px-3.5 py-2 rounded-xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)] text-xs text-white placeholder:text-zinc-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kora-accent)]"
+                  />
                 </div>
+              </div>
 
-                {/* Privacy & 250+ Member Capacity */}
-                <div className="p-3.5 rounded-2xl bg-[#0E1014] border border-white/[0.08] space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-zinc-200">
-                      Erişim &amp; Görünürlük
-                    </span>
-                    <span className="text-[10px] text-zinc-400">
-                      250+ üye hedefi açık toplulukları destekler
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      data-testid="server-visibility-private"
-                      onClick={() => handleSelectVisibility('private')}
-                      className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
-                        visibility === 'private'
-                          ? 'bg-[#E8A33D]/14 border-[#E8A33D] text-white'
-                          : 'bg-[#15171C] border-white/10 text-zinc-300 hover:border-white/20'
-                      }`}
-                    >
-                      <div className="flex items-center gap-1.5 text-xs font-bold">
-                        <Lock className="w-3.5 h-3.5 text-[#E8A33D]" />
-                        <span>Özel Sunucu (Varsayılan)</span>
-                      </div>
-                      <p className="text-[10px] text-zinc-400 mt-1">
-                        Dışarıdan doğrudan görünmez; yalnızca davet kodu olanlar katılır.
-                      </p>
-                    </button>
-
-                    <button
-                      type="button"
-                      data-testid="server-visibility-public"
-                      onClick={() => handleSelectVisibility('public')}
-                      className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
-                        visibility === 'public'
-                          ? 'bg-[#2EC486]/14 border-[#2EC486] text-white'
-                          : 'bg-[#15171C] border-white/10 text-zinc-300 hover:border-white/20'
-                      }`}
-                    >
-                      <div className="flex items-center gap-1.5 text-xs font-bold">
-                        <Globe className="w-3.5 h-3.5 text-[#2EC486]" />
-                        <span>Açık Topluluk (250+)</span>
-                      </div>
-                      <p className="text-[10px] text-zinc-400 mt-1">
-                        250 kişi üstü büyük sunucu ve turnuvalar için açık topluluk modu.
-                      </p>
-                    </button>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between text-[11px] text-zinc-300">
-                      <span>Üye Kapasitesi Hedefi</span>
-                      <span className="font-mono-nums text-[#F8D082] font-semibold">
-                        {memberLimit ? `${memberLimit} kişi` : 'Sınırsız'}
-                      </span>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {SERVER_MEMBER_LIMIT_PRESETS.map((preset) => {
-                        const active = memberLimit === preset;
-                        return (
-                          <button
-                            key={preset}
-                            type="button"
-                            onClick={() => setMemberLimit(preset)}
-                            className={`px-2.5 py-1 rounded-lg text-[11px] font-mono-nums font-semibold transition-colors cursor-pointer ${
-                              active
-                                ? 'bg-[#E8A33D] text-[#0C0D10]'
-                                : 'bg-[#15171C] border border-white/10 text-zinc-300 hover:border-white/20'
-                            }`}
-                          >
-                            {preset}
-                          </button>
-                        );
-                      })}
+              {/* Starter Template Selector */}
+              <div>
+                <span className="block text-xs font-semibold text-zinc-300 mb-2">
+                  Hazır Düzen
+                </span>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  {SERVER_TEMPLATES.map((tpl) => {
+                    const selected = tpl.id === templateId;
+                    return (
                       <button
+                        key={tpl.id}
                         type="button"
-                        onClick={() => setMemberLimit(null)}
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
-                          memberLimit === null
-                            ? 'bg-[#2EC486] text-[#08120E]'
-                            : 'bg-[#15171C] border border-white/10 text-zinc-300 hover:border-white/20'
+                        onClick={() => handleSelectTemplate(tpl)}
+                        className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                          selected
+                            ? 'bg-[var(--kora-elevated)] border-[var(--kora-accent)] text-white'
+                            : 'bg-[var(--kora-canvas)] border-[var(--kora-hairline)] text-zinc-300 hover:border-white/20'
                         }`}
                       >
-                        Sınırsız
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span className="flex items-center gap-1.5 text-xs font-bold truncate">
+                            {renderTemplateIcon(tpl.id)}
+                            <span className="truncate">{tpl.title}</span>
+                          </span>
+                          {selected && <Check className="w-3.5 h-3.5 text-[var(--kora-accent)] shrink-0" />}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Collapsible Optional Starter Rooms Editor */}
+              <div className="rounded-xl border border-[var(--kora-hairline)] bg-[var(--kora-canvas)]/70 overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setRoomsExpanded((v) => !v)}
+                  aria-expanded={roomsExpanded}
+                  className="w-full px-3.5 py-2.5 flex items-center justify-between text-xs font-semibold text-zinc-300 hover:text-white cursor-pointer"
+                >
+                  <span className="flex items-center gap-2">
+                    {roomsExpanded ? (
+                      <ChevronDown className="w-4 h-4 text-[var(--kora-accent)]" />
+                    ) : (
+                      <ChevronRight className="w-4 h-4 text-zinc-400" />
+                    )}
+                    <span>Başlangıç Odalarını Özelleştir ({starterChannels.length})</span>
+                  </span>
+                  <span className="text-[11px] font-normal text-zinc-400">
+                    {roomsExpanded ? 'Gizle' : 'İsteğe bağlı'}
+                  </span>
+                </button>
+
+                {roomsExpanded && (
+                  <div className="px-3.5 pb-3.5 pt-1 border-t border-[var(--kora-hairline)] space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] text-zinc-400">
+                        Odaları veya ses kişi limitlerini düzenleyebilirsin.
+                      </span>
+                      <button
+                        type="button"
+                        data-testid="add-starter-room-btn"
+                        onClick={handleAddRoom}
+                        disabled={starterChannels.length >= 12}
+                        className="px-2.5 py-1 rounded-lg bg-[var(--kora-elevated)] hover:bg-white/[0.1] disabled:opacity-45 border border-[var(--kora-hairline)] text-[11px] font-semibold text-[var(--kora-accent)] flex items-center gap-1 cursor-pointer"
+                      >
+                        <Plus className="w-3 h-3" />
+                        <span>Oda Ekle</span>
                       </button>
                     </div>
-                    {visibility === 'public' && !publicThresholdOk && (
-                      <p className="text-[11px] text-amber-300">
-                        Açık topluluk görünürlüğü için kapasite en az {PUBLIC_DIRECTORY_MIN_MEMBERS} kişi olmalıdır.
-                      </p>
-                    )}
-                  </div>
-                </div>
-
-                {/* Editable Starter Rooms */}
-                <div className="p-3.5 rounded-2xl bg-[#0E1014] border border-white/[0.08] space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <div className="text-xs font-semibold text-zinc-200">
-                        Başlangıç Odalarını Düzenle
-                      </div>
-                      <div className="text-[11px] text-zinc-400">
-                        Oda adlarını, türlerini ve sesli katılım limitlerini (kişi sayısı) ayarlayın.
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      data-testid="add-starter-room-btn"
-                      onClick={handleAddRoom}
-                      disabled={starterChannels.length >= 12}
-                      className="px-2.5 py-1 rounded-lg bg-[#1D2029] hover:bg-[#272C38] disabled:opacity-45 border border-white/10 text-[11px] font-semibold text-[#F8D082] flex items-center gap-1 shrink-0 cursor-pointer"
-                    >
-                      <Plus className="w-3 h-3" />
-                      <span>Oda Ekle</span>
-                    </button>
-                  </div>
-
-                  <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
-                    {starterChannels.map((ch, idx) => (
-                      <div
-                        key={idx}
-                        className="p-2 rounded-xl bg-[#15171C] border border-white/[0.07] flex flex-wrap items-center gap-2"
-                      >
-                        <input
-                          type="text"
-                          value={ch.name}
-                          maxLength={36}
-                          onChange={(e) => handleChangeRoom(idx, { name: e.target.value })}
-                          aria-label={`Oda ${idx + 1} adı`}
-                          placeholder="oda-adi"
-                          className="flex-1 min-w-[110px] px-2.5 py-1.5 rounded-lg bg-[#0C0D10] border border-white/10 text-xs text-white focus:outline-none focus-visible:ring-1 focus-visible:ring-[#E8A33D]"
-                        />
-                        <select
-                          value={ch.type}
-                          aria-label={`Oda ${idx + 1} türü`}
-                          onChange={(e) =>
-                            handleChangeRoom(idx, { type: e.target.value as ChannelType })
-                          }
-                          className="px-2 py-1.5 rounded-lg bg-[#0C0D10] border border-white/10 text-xs text-zinc-200 focus:outline-none"
+                    <div className="space-y-1.5 max-h-44 overflow-y-auto pr-1">
+                      {starterChannels.map((ch, idx) => (
+                        <div
+                          key={idx}
+                          className="p-2 rounded-xl bg-[var(--kora-surface)] border border-[var(--kora-hairline)] flex flex-wrap items-center gap-2"
                         >
-                          <option value="text">Metin</option>
-                          <option value="voice">Sesli</option>
-                          <option value="announcement">Duyuru</option>
-                          <option value="poll">Anket</option>
-                          <option value="forum">Forum</option>
-                          <option value="media">Medya</option>
-                        </select>
-                        {ch.type === 'voice' && (
-                          <div className="flex items-center gap-1">
-                            <span className="text-[10px] text-zinc-400">Limit:</span>
+                          <input
+                            type="text"
+                            value={ch.name}
+                            maxLength={36}
+                            onChange={(e) => handleChangeRoom(idx, { name: e.target.value })}
+                            aria-label={`Oda ${idx + 1} adı`}
+                            placeholder="oda-adi"
+                            className="flex-1 min-w-[110px] px-2.5 py-1.5 rounded-lg bg-[var(--kora-canvas)] border border-[var(--kora-hairline)] text-xs text-white focus:outline-none"
+                          />
+                          <select
+                            value={ch.type}
+                            aria-label={`Oda ${idx + 1} türü`}
+                            onChange={(e) =>
+                              handleChangeRoom(idx, { type: e.target.value as ChannelType })
+                            }
+                            className="px-2 py-1.5 rounded-lg bg-[var(--kora-canvas)] border border-[var(--kora-hairline)] text-xs text-zinc-200 focus:outline-none"
+                          >
+                            <option value="text">Metin</option>
+                            <option value="voice">Sesli</option>
+                            <option value="announcement">Duyuru</option>
+                            <option value="poll">Anket</option>
+                            <option value="forum">Forum</option>
+                            <option value="media">Medya</option>
+                          </select>
+                          {ch.type === 'voice' && (
                             <input
                               type="number"
                               min={VOICE_LIMIT_MIN}
@@ -614,30 +543,35 @@ export function ServerModal({
                                   voiceLimit: e.target.value ? Number(e.target.value) : null,
                                 })
                               }
-                              className="w-16 px-2 py-1.5 rounded-lg bg-[#0C0D10] border border-white/10 text-xs font-mono-nums text-[#7CE5B5] placeholder:text-zinc-500 focus:outline-none"
+                              className="w-16 px-2 py-1.5 rounded-lg bg-[var(--kora-canvas)] border border-[var(--kora-hairline)] text-xs font-mono-nums text-[var(--kora-secondary)] placeholder:text-zinc-500 focus:outline-none"
                             />
-                          </div>
-                        )}
-                        <button
-                          type="button"
-                          disabled={starterChannels.length <= 1}
-                          onClick={() => handleRemoveRoom(idx)}
-                          aria-label={`${ch.name} odasını kaldır`}
-                          className="p-1.5 rounded-lg text-zinc-400 hover:text-rose-300 hover:bg-rose-500/15 disabled:opacity-30 cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    ))}
+                          )}
+                          <button
+                            type="button"
+                            disabled={starterChannels.length <= 1}
+                            onClick={() => handleRemoveRoom(idx)}
+                            aria-label={`${ch.name} odasını kaldır`}
+                            className="p-1.5 rounded-lg text-zinc-400 hover:text-rose-300 hover:bg-rose-500/15 disabled:opacity-30 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
                   </div>
-                </div>
+                )}
               </div>
-            </div>
+
+              <p className="text-[11px] text-zinc-400 leading-relaxed">
+                Oluşturduğun sunucu otomatik olarak <strong className="text-zinc-200">Öne Çıkarılanlar</strong>{' '}
+                vitriniyle paylaşılır; istemezsen daha sonra <strong className="text-zinc-200">Sunucu Ayarları</strong> içinden kapatabilirsin.
+              </p>
+            </>
           ) : (
             <div className="space-y-4">
-              <div className="p-4 rounded-2xl bg-[#0E1014] border border-white/[0.08] space-y-3">
+              <div className="p-4 rounded-2xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)] space-y-3">
                 <label htmlFor="srv-invite" className="flex items-center gap-2 text-xs font-semibold text-zinc-300">
-                  <KeyRound className="w-4 h-4 text-[#2EC486]" />
+                  <KeyRound className="w-4 h-4 text-[var(--kora-secondary)]" />
                   <span>Davet Kodu veya Bağlantı</span>
                 </label>
                 <input
@@ -647,10 +581,10 @@ export function ServerModal({
                   onChange={(e) => setInviteCode(e.target.value)}
                   placeholder="Örn: KORA2026"
                   autoFocus
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#15171C] border border-white/10 text-sm font-mono-nums uppercase text-white placeholder:text-zinc-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2EC486]"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--kora-surface)] border border-[var(--kora-hairline)] text-sm font-mono-nums uppercase text-white placeholder:text-zinc-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kora-secondary)]"
                 />
                 <p className="text-[11px] text-zinc-400">
-                  Davet bağlantısını doğrudan buraya yapıştırabilir veya 8 haneli kodu yazabilirsiniz.
+                  Davet bağlantısını yapıştırabilir veya kodu yazarak doğrudan sunucuya katılabilirsin.
                 </p>
               </div>
             </div>
@@ -662,11 +596,11 @@ export function ServerModal({
             </div>
           )}
 
-          <div className="flex items-center justify-end gap-2 pt-2 border-t border-white/[0.07]">
+          <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--kora-hairline)]">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 rounded-xl bg-white/[0.06] hover:bg-white/10 text-xs font-semibold text-zinc-300 transition-all active:scale-95 cursor-pointer"
+              className="px-4 py-2 rounded-xl bg-white/[0.06] hover:bg-white/10 text-xs font-semibold text-zinc-300 transition-all cursor-pointer"
             >
               Vazgeç
             </button>
@@ -674,10 +608,10 @@ export function ServerModal({
               type="submit"
               disabled={loading}
               data-testid="server-submit-btn"
-              className={`px-5 py-2 rounded-xl disabled:opacity-50 text-xs font-bold transition-all active:scale-95 cursor-pointer ${
+              className={`px-5 py-2 rounded-xl disabled:opacity-50 text-xs font-bold transition-all cursor-pointer ${
                 tab === 'create'
-                  ? 'bg-[#E8A33D] hover:bg-[#F2B452] text-[#0C0D10]'
-                  : 'bg-[#2EC486] hover:bg-[#38D493] text-[#08120E]'
+                  ? 'bg-[var(--kora-accent)] hover:bg-[var(--kora-accent-hover)] text-[var(--kora-accent-fg)]'
+                  : 'bg-[var(--kora-secondary)] hover:opacity-90 text-[#041410]'
               }`}
             >
               {loading

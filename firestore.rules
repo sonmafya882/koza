@@ -274,6 +274,10 @@ service cloud.firestore {
           'iconText',
           'iconColor',
           'avatarUrl',
+          'bannerUrl',
+          'bannerColor',
+          'description',
+          'featured',
           'inviteCode',
           'ownerId',
           'visibility',
@@ -290,6 +294,10 @@ service cloud.firestore {
         && data.iconText.size() <= 4
         && isValidHexColor(data.iconColor)
         && (data.avatarUrl == null || (data.avatarUrl is string && data.avatarUrl.size() <= 150000))
+        && (!('bannerUrl' in data) || data.bannerUrl == null || (data.bannerUrl is string && data.bannerUrl.size() <= 200000))
+        && (!('bannerColor' in data) || isValidHexColor(data.bannerColor))
+        && (!('description' in data) || (data.description is string && data.description.size() <= 240))
+        && (!('featured' in data) || data.featured is bool)
         && isValidId(data.inviteCode)
         && data.inviteCode.size() >= 4
         && data.inviteCode.size() <= 32
@@ -297,6 +305,83 @@ service cloud.firestore {
         && (!('visibility' in data) || (data.visibility is string && data.visibility.size() >= 6 && data.visibility.size() <= 7 && data.visibility in ['private', 'public']))
         && (!('memberLimit' in data) || data.memberLimit == null || (data.memberLimit is number && data.memberLimit >= 2 && data.memberLimit <= 5000))
         && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFeaturedServerDoc(data, serverId) {
+      return data.keys().hasAll([
+          'serverId',
+          'name',
+          'description',
+          'iconText',
+          'iconColor',
+          'avatarUrl',
+          'bannerUrl',
+          'bannerColor',
+          'inviteCode',
+          'ownerId',
+          'memberCount',
+          'channelsSummary',
+          'rolesSummary',
+          'featured',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'serverId',
+          'name',
+          'description',
+          'iconText',
+          'iconColor',
+          'avatarUrl',
+          'bannerUrl',
+          'bannerColor',
+          'inviteCode',
+          'ownerId',
+          'memberCount',
+          'channelsSummary',
+          'rolesSummary',
+          'featured',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.serverId == serverId
+        && data.name is string
+        && data.name.size() >= 2
+        && data.name.size() <= 50
+        && data.description is string
+        && data.description.size() <= 240
+        && data.iconText is string
+        && data.iconText.size() >= 1
+        && data.iconText.size() <= 4
+        && isValidHexColor(data.iconColor)
+        && (data.avatarUrl == null || (data.avatarUrl is string && data.avatarUrl.size() <= 150000))
+        && (data.bannerUrl == null || (data.bannerUrl is string && data.bannerUrl.size() <= 200000))
+        && isValidHexColor(data.bannerColor)
+        && isValidId(data.inviteCode)
+        && data.inviteCode.size() >= 4
+        && data.inviteCode.size() <= 32
+        && isValidId(data.ownerId)
+        && data.memberCount is number
+        && data.memberCount >= 1
+        && data.memberCount <= 100000
+        && data.channelsSummary is list
+        && data.channelsSummary.size() <= 20
+        && data.rolesSummary is list
+        && data.rolesSummary.size() <= 15
+        && data.featured is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidShowcasePackageDoc(data, userId) {
+      return data.keys().hasAll(['userId', 'packageId', 'active', 'unlockedAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'packageId', 'active', 'unlockedAt', 'updatedAt'])
+        && isValidId(data.userId)
+        && data.userId == userId
+        && data.packageId == 'kora_kesif_paketi'
+        && data.active is bool
+        && data.unlockedAt is timestamp
         && data.updatedAt is timestamp;
     }
 
@@ -1099,7 +1184,7 @@ service cloud.firestore {
         && incoming().inviteCode == existing().inviteCode
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'iconText', 'iconColor', 'avatarUrl', 'visibility', 'memberLimit', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'iconText', 'iconColor', 'avatarUrl', 'bannerUrl', 'bannerColor', 'description', 'featured', 'visibility', 'memberLimit', 'updatedAt']);
 
       allow delete: if isValidId(serverId)
         && isApprovedUser()
@@ -1801,6 +1886,90 @@ service cloud.firestore {
         );
 
       allow delete: if isValidId(code) && isAdmin();
+    }
+
+    // 15. Featured Servers Discovery Hub (No PII)
+    match /featured_servers/{serverId} {
+      allow get: if isValidId(serverId)
+        && isApprovedUser()
+        && (resource == null || existing().featured == true || existing().ownerId == request.auth.uid || isServerMember(serverId));
+      allow list: if isApprovedUser() && resource.data.featured == true;
+
+      allow create: if isValidId(serverId)
+        && isApprovedUser()
+        && isValidFeaturedServerDoc(incoming(), serverId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (
+            incoming().ownerId == request.auth.uid
+            && existsAfter(/databases/$(database)/documents/servers/$(serverId))
+            && getAfter(/databases/$(database)/documents/servers/$(serverId)).data.ownerId == request.auth.uid
+          )
+          || (
+            serverId == 'srv_kora_topluluk'
+            && incoming().ownerId == 'system'
+            && incoming().inviteCode == 'KORA2026'
+          )
+          || isServerOwnerOrAdmin(serverId)
+          || hasServerPermission(serverId, 'manageServer')
+        );
+
+      allow update: if isValidId(serverId)
+        && isApprovedUser()
+        && isValidFeaturedServerDoc(incoming(), serverId)
+        && (
+          isServerOwnerOrAdmin(serverId)
+          || hasServerPermission(serverId, 'manageServer')
+          || hasServerPermission(serverId, 'manageChannels')
+          || hasServerPermission(serverId, 'manageRoles')
+        )
+        && incoming().serverId == existing().serverId
+        && incoming().ownerId == existing().ownerId
+        && incoming().inviteCode == existing().inviteCode
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name',
+          'description',
+          'iconText',
+          'iconColor',
+          'avatarUrl',
+          'bannerUrl',
+          'bannerColor',
+          'memberCount',
+          'channelsSummary',
+          'rolesSummary',
+          'featured',
+          'updatedAt'
+        ]);
+
+      allow delete: if isValidId(serverId)
+        && isApprovedUser()
+        && serverId != 'srv_kora_topluluk'
+        && (isServerOwnerOrAdmin(serverId) || existing().ownerId == request.auth.uid);
+    }
+
+    // 16. Showcase Package Entitlement (Owner-Only)
+    match /showcase_packages/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidShowcasePackageDoc(incoming(), userId)
+        && incoming().unlockedAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidShowcasePackageDoc(incoming(), userId)
+        && incoming().userId == existing().userId
+        && incoming().unlockedAt == existing().unlockedAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['packageId', 'active', 'updatedAt']);
+
+      allow delete: if false;
     }
   }
 }

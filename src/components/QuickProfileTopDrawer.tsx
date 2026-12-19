@@ -52,6 +52,7 @@ export function QuickProfileTopDrawer({
   const [bannerUrl, setBannerUrl] = useState<string | null>(user.bannerUrl ?? null);
   const [avatarUrl, setAvatarUrl] = useState<string | null>(user.avatarUrl);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const [uploadingBanner, setUploadingBanner] = useState(false);
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
@@ -101,6 +102,25 @@ export function QuickProfileTopDrawer({
     }
   };
 
+  const handleBannerFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingBanner(true);
+    setMsg(null);
+    try {
+      const dataUrl = await uploadProfileImageDataUrl(file, 'banner');
+      setBannerUrl(dataUrl);
+    } catch (err) {
+      setMsg({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Kapak görseli yüklenemedi.',
+      });
+    } finally {
+      setUploadingBanner(false);
+      e.target.value = '';
+    }
+  };
+
   const handleSave = async (e: FormEvent) => {
     e.preventDefault();
     if (displayName.trim().length < 2) {
@@ -144,13 +164,13 @@ export function QuickProfileTopDrawer({
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="Hızlı Profil Ayarları"
+          aria-label={t(language, 'floatingQuickProfile')}
           data-testid="quick-profile-top-drawer"
           className="fixed inset-0 z-50 flex flex-col items-center pointer-events-auto"
         >
           <motion.button
             type="button"
-            aria-label="Hızlı profil çekmecesini kapat"
+            aria-label={t(language, 'closeBtn')}
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
@@ -207,31 +227,49 @@ export function QuickProfileTopDrawer({
             {/* Body */}
             <form onSubmit={handleSave} className="overflow-y-auto p-5 space-y-4">
               {/* Compact Hero Strip */}
-              <div className="rounded-2xl overflow-hidden border border-white/10 bg-[#0E1014]">
+              <div className="rounded-2xl overflow-hidden border border-[var(--kora-hairline)] bg-[var(--kora-canvas)]">
                 <div
-                  className="h-20 relative border-b border-white/[0.06]"
+                  className="h-24 relative border-b border-white/[0.06]"
                   style={{
                     backgroundColor: bannerColor,
-                    backgroundImage: resolvedBannerSrc ? `url(${resolvedBannerSrc})` : undefined,
+                    backgroundImage: resolvedBannerSrc
+                      ? `url(${resolvedBannerSrc})`
+                      : `linear-gradient(135deg, ${accentColor}26 0%, transparent 72%)`,
                     backgroundSize: 'cover',
                     backgroundPosition: 'center',
                   }}
                 >
-                  {bannerUrl && (
-                    <button
-                      type="button"
-                      onClick={() => setBannerUrl(null)}
-                      className="absolute right-2.5 bottom-2 px-2 py-1 rounded-lg bg-black/75 text-[11px] text-zinc-200 hover:text-white"
-                    >
-                      Kapak Görselini Kaldır
-                    </button>
-                  )}
+                  <div className="absolute right-2.5 bottom-2 flex items-center gap-1.5">
+                    {bannerUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setBannerUrl(null)}
+                        className="px-2 py-1 rounded-lg bg-black/75 hover:bg-black/90 text-[11px] text-zinc-200 hover:text-white cursor-pointer"
+                      >
+                        {t(language, 'profileBannerRemove')}
+                      </button>
+                    )}
+                    <label className="px-2.5 py-1 rounded-lg bg-black/75 hover:bg-black/90 text-[11px] font-medium text-white cursor-pointer inline-flex items-center gap-1.5 transition-colors">
+                      <Upload className="w-3 h-3 text-[var(--kora-accent)]" />
+                      <span>
+                        {uploadingBanner
+                          ? '...'
+                          : t(language, 'profileBannerUpload')}
+                      </span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={handleBannerFile}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
                 </div>
 
                 <div className="relative z-10 px-4 pb-4 -mt-8 flex flex-wrap items-end justify-between gap-3">
                   <div className="flex items-end gap-3 min-w-0">
                     <div
-                      className="rounded-2xl p-1 bg-[#0E1014] shrink-0"
+                      className="rounded-2xl p-1 bg-[var(--kora-canvas)] shrink-0"
                       style={{ boxShadow: `0 0 0 2px ${accentColor}` }}
                     >
                       <Avatar
@@ -250,7 +288,7 @@ export function QuickProfileTopDrawer({
                         </span>
                         {profileTitle.trim() && (
                           <span
-                            className="px-2 py-0.5 rounded-md bg-[#161922] border border-white/10 text-[10px] font-semibold"
+                            className="px-2 py-0.5 rounded-md bg-[var(--kora-elevated)] border border-[var(--kora-hairline)] text-[10px] font-semibold"
                             style={{ color: accentColor }}
                           >
                             {profileTitle.trim()}
@@ -267,9 +305,11 @@ export function QuickProfileTopDrawer({
                   </div>
 
                   <div className="flex items-center gap-2 flex-wrap">
-                    <label className="px-2.5 py-1.5 rounded-xl bg-[#1D2028] hover:bg-[#272B36] border border-white/10 text-xs font-medium text-white cursor-pointer inline-flex items-center gap-1.5 transition-all active:scale-95 whitespace-nowrap">
-                      <Upload className="w-3.5 h-3.5 text-[#E8A33D]" />
-                      <span>{uploadingAvatar ? 'Yükleniyor...' : 'Fotoğraf Yükle'}</span>
+                    <label className="px-2.5 py-1.5 rounded-xl bg-[var(--kora-elevated)] hover:bg-white/[0.1] border border-[var(--kora-hairline)] text-xs font-medium text-white cursor-pointer inline-flex items-center gap-1.5 transition-all active:scale-95 whitespace-nowrap">
+                      <Upload className="w-3.5 h-3.5 text-[var(--kora-accent)]" />
+                      <span>
+                        {uploadingAvatar ? '...' : t(language, 'profileAvatarChange')}
+                      </span>
                       <input
                         type="file"
                         accept="image/*"
@@ -281,10 +321,10 @@ export function QuickProfileTopDrawer({
                       <button
                         type="button"
                         onClick={() => setAvatarUrl(null)}
-                        className="px-2.5 py-1.5 rounded-xl bg-white/[0.06] hover:bg-white/10 text-xs text-zinc-300 hover:text-white inline-flex items-center gap-1 transition-colors"
+                        className="px-2.5 py-1.5 rounded-xl bg-white/[0.06] hover:bg-white/10 text-xs text-zinc-300 hover:text-white inline-flex items-center gap-1 transition-colors cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5 text-rose-300" />
-                        <span>Kaldır</span>
+                        <span>{t(language, 'profileAvatarRemove')}</span>
                       </button>
                     )}
                   </div>
@@ -307,7 +347,7 @@ export function QuickProfileTopDrawer({
                         className={`px-2.5 py-2 rounded-xl border text-xs font-medium flex items-center gap-2 whitespace-nowrap transition-colors cursor-pointer ${
                           presenceStatus === statusVal
                             ? 'border-[var(--kora-accent)] bg-[var(--kora-accent-soft)] text-white'
-                            : 'border-white/10 bg-[var(--kora-canvas)] text-zinc-400 hover:text-zinc-200'
+                            : 'border-[var(--kora-hairline)] bg-[var(--kora-canvas)] text-zinc-400 hover:text-zinc-200'
                         }`}
                       >
                         <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${PRESENCE_DOTS[statusVal]}`} />
@@ -320,7 +360,7 @@ export function QuickProfileTopDrawer({
                 <div className="space-y-3">
                   <div>
                     <span className="text-xs font-medium text-zinc-300 mb-2 flex items-center gap-1.5">
-                      <Palette className="w-3.5 h-3.5 text-[#E8A33D]" />
+                      <Palette className="w-3.5 h-3.5 text-[var(--kora-accent)]" />
                       <span>Düz Kapak Rengi</span>
                     </span>
                     <div className="flex items-center gap-1.5 flex-wrap">
@@ -335,7 +375,7 @@ export function QuickProfileTopDrawer({
                           title={b.label}
                           aria-label={`Kapak rengi: ${b.label}`}
                           style={{ backgroundColor: b.color }}
-                          className={`w-7 h-7 rounded-lg border border-white/15 transition-transform active:scale-90 ${
+                          className={`w-7 h-7 rounded-lg border border-white/15 transition-transform active:scale-90 cursor-pointer ${
                             bannerColor === b.color && !bannerUrl
                               ? 'ring-2 ring-white scale-110'
                               : 'opacity-85 hover:opacity-100'
@@ -368,7 +408,7 @@ export function QuickProfileTopDrawer({
                           title={c.label}
                           aria-label={`Vurgu rengi: ${c.label}`}
                           style={{ backgroundColor: c.color }}
-                          className={`w-7 h-7 rounded-lg transition-transform active:scale-90 ${
+                          className={`w-7 h-7 rounded-lg transition-transform active:scale-90 cursor-pointer ${
                             accentColor === c.color
                               ? 'ring-2 ring-white scale-110'
                               : 'opacity-80 hover:opacity-100'
@@ -394,7 +434,7 @@ export function QuickProfileTopDrawer({
                     htmlFor="quick-prof-name"
                     className="block text-xs font-medium text-zinc-300 mb-1.5"
                   >
-                    Görünen Ad
+                    {t(language, 'authDisplayNameLabel')}
                   </label>
                   <input
                     id="quick-prof-name"
@@ -402,7 +442,7 @@ export function QuickProfileTopDrawer({
                     maxLength={40}
                     value={displayName}
                     onChange={(e) => setDisplayName(e.target.value)}
-                    className="w-full px-3.5 py-2 rounded-xl bg-[#0C0D10] border border-white/10 text-sm text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E8A33D]"
+                    className="w-full px-3.5 py-2 rounded-xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)] text-sm text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kora-accent)]"
                   />
                 </div>
                 <div>
@@ -419,7 +459,7 @@ export function QuickProfileTopDrawer({
                     value={profileTitle}
                     onChange={(e) => setProfileTitle(e.target.value)}
                     placeholder="Örn: Ses Tasarımcısı, Oyuncu..."
-                    className="w-full px-3.5 py-2 rounded-xl bg-[#0C0D10] border border-white/10 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E8A33D]"
+                    className="w-full px-3.5 py-2 rounded-xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)] text-sm text-white placeholder:text-zinc-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kora-accent)]"
                   />
                 </div>
               </div>
@@ -435,9 +475,9 @@ export function QuickProfileTopDrawer({
                         key={em || 'none'}
                         type="button"
                         onClick={() => setStatusEmoji(em)}
-                        className={`px-1.5 py-0.5 rounded-md text-xs transition-colors ${
+                        className={`px-1.5 py-0.5 rounded-md text-xs transition-colors cursor-pointer ${
                           statusEmoji === em
-                            ? 'bg-[#E8A33D]/20 text-white ring-1 ring-[#E8A33D]/60'
+                            ? 'bg-[var(--kora-accent-soft)] text-white ring-1 ring-[var(--kora-accent-ring)]'
                             : 'text-zinc-400 hover:bg-white/10'
                         }`}
                       >
@@ -453,7 +493,7 @@ export function QuickProfileTopDrawer({
                   value={customStatus}
                   onChange={(e) => setCustomStatus(e.target.value)}
                   placeholder="Örn: Oyunda, Müzik dinliyor..."
-                  className="w-full px-3.5 py-2 rounded-xl bg-[#0C0D10] border border-white/10 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E8A33D]"
+                  className="w-full px-3.5 py-2 rounded-xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)] text-sm text-white placeholder:text-zinc-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kora-accent)]"
                 />
               </div>
 
@@ -462,7 +502,7 @@ export function QuickProfileTopDrawer({
                   htmlFor="quick-prof-bio"
                   className="block text-xs font-medium text-zinc-300 mb-1.5"
                 >
-                  Hakkında
+                  {t(language, 'profileAboutHeading')}
                 </label>
                 <textarea
                   id="quick-prof-bio"
@@ -471,7 +511,7 @@ export function QuickProfileTopDrawer({
                   value={bio}
                   onChange={(e) => setBio(e.target.value)}
                   placeholder="Kendinizden kısaca bahsedin..."
-                  className="w-full px-3.5 py-2 rounded-xl bg-[#0C0D10] border border-white/10 text-sm text-white placeholder:text-zinc-500 resize-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E8A33D]"
+                  className="w-full px-3.5 py-2 rounded-xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)] text-sm text-white placeholder:text-zinc-500 resize-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kora-accent)]"
                 />
               </div>
 
@@ -479,7 +519,7 @@ export function QuickProfileTopDrawer({
                 <div
                   className={`px-3 py-2 rounded-xl border text-xs ${
                     msg.type === 'ok'
-                      ? 'bg-[#2EC486]/15 border-[#2EC486]/35 text-[#7CE5B5]'
+                      ? 'bg-[var(--kora-secondary-soft)] border-[var(--kora-secondary)]/35 text-white'
                       : 'bg-rose-500/15 border-rose-500/30 text-rose-200'
                   }`}
                 >
@@ -487,7 +527,7 @@ export function QuickProfileTopDrawer({
                 </div>
               )}
 
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-white/[0.07]">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--kora-hairline)]">
                 <div className="flex items-center gap-2 flex-wrap">
                   <motion.button
                     type="button"
@@ -514,7 +554,7 @@ export function QuickProfileTopDrawer({
                   </motion.button>
                   <motion.button
                     type="submit"
-                    disabled={saving || uploadingAvatar}
+                    disabled={saving || uploadingAvatar || uploadingBanner}
                     whileHover={{ scale: 1.02 }}
                     whileTap={{ scale: 0.96 }}
                     className="px-4 py-2 rounded-xl bg-[var(--kora-accent)] hover:bg-[var(--kora-accent-hover)] disabled:opacity-50 text-xs font-bold text-[var(--kora-accent-fg)] whitespace-nowrap cursor-pointer"

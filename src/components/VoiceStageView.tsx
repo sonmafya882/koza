@@ -23,16 +23,10 @@ import {
   X,
 } from 'lucide-react';
 import type { ActiveVoiceChannelInfo, VoiceConnectionState, VoiceTransportMode } from '../hooks/useVoiceChat';
-import type { StreamSource, UserProfile, VoiceParticipant } from '../types/chat';
-import { formatStreamDuration } from '../utils/chatLogic';
+import type { NoiseSuppressionLevel, StreamSource, UserProfile, VoiceParticipant } from '../types/chat';
+import { formatStreamDuration, formatVoiceHeaderRoomMeta } from '../utils/chatLogic';
+import { getNoiseSuppressionProfile } from '../utils/voiceDsp';
 import { Avatar } from './Avatar';
-
-export interface VoiceFloatingReaction {
-  id: string;
-  userId: string;
-  emoji: string;
-  createdAt: number;
-}
 
 interface ActiveStreamEntry {
   userId: string;
@@ -57,9 +51,8 @@ interface VoiceStageViewProps {
   pttKey: string;
   pttActive: boolean;
   connectionState: VoiceConnectionState;
-  transportMode: VoiceTransportMode;
+  transportMode?: VoiceTransportMode;
   audioPlaybackBlocked: boolean;
-  reactions: VoiceFloatingReaction[];
   isStreaming?: boolean;
   streamSource?: StreamSource | null;
   streamStartedAt?: number | null;
@@ -72,8 +65,10 @@ interface VoiceStageViewProps {
   canBanMembers?: boolean;
   canModerateUser?: (targetUserId: string) => boolean;
   selfMonitor?: boolean;
+  noiseSuppressionLevel?: NoiseSuppressionLevel;
   localMicLevel?: number;
   onToggleSelfMonitor?: () => void;
+  onCycleNoiseSuppression?: () => void;
   onKickParticipant?: (userId: string) => Promise<void> | void;
   onToggleParticipantMute?: (userId: string, nextServerMuted: boolean) => Promise<void> | void;
   onBanParticipant?: (userId: string) => void;
@@ -88,12 +83,9 @@ interface VoiceStageViewProps {
   onLeave: () => void;
   onBackToChat: () => void;
   onOpenVoiceSettings: () => void;
-  onSendReaction: (emoji: string) => void;
   onOpenProfile: (userId: string) => void;
   directoryUsers: UserProfile[];
 }
-
-const STAGE_REACTIONS = ['👏', '🔥', '❤️', '😂', '🎉'];
 
 const PTT_KEY_LABEL: Record<string, string> = {
   Space: 'Boşluk',
@@ -114,9 +106,7 @@ export function VoiceStageView({
   pttKey,
   pttActive,
   connectionState,
-  transportMode,
   audioPlaybackBlocked,
-  reactions,
   isStreaming = false,
   streamSource = null,
   streamStartedAt = null,
@@ -129,8 +119,10 @@ export function VoiceStageView({
   canBanMembers = false,
   canModerateUser,
   selfMonitor = false,
+  noiseSuppressionLevel = 'strong',
   localMicLevel = 0,
   onToggleSelfMonitor,
+  onCycleNoiseSuppression,
   onKickParticipant,
   onToggleParticipantMute,
   onBanParticipant,
@@ -145,7 +137,6 @@ export function VoiceStageView({
   onLeave,
   onBackToChat,
   onOpenVoiceSettings,
-  onSendReaction,
   onOpenProfile,
   directoryUsers,
 }: VoiceStageViewProps) {
@@ -283,59 +274,69 @@ export function VoiceStageView({
     connectionState === 'reconnecting'
       ? 'Yeniden bağlanıyor...'
       : connectionState === 'connecting'
-        ? 'Bağlantı kuruluyor...'
-        : transportMode === 'relay'
-          ? 'Bağlı · Ses Aktarımı'
-          : 'Bağlı · Doğrudan P2P';
+        ? 'Bağlanıyor...'
+        : 'Ses Bağlı';
 
   const supportsPip =
     typeof document !== 'undefined' &&
     Boolean((document as Document & { pictureInPictureEnabled?: boolean }).pictureInPictureEnabled);
 
+  const roomCountText = formatVoiceHeaderRoomMeta(participants.length, channel.voiceLimit);
+
+  const noiseProfile = getNoiseSuppressionProfile(noiseSuppressionLevel, false);
+
   return (
     <div
       data-testid="voice-stage-view"
-      className="flex-1 flex flex-col min-h-0 bg-gradient-to-b from-[#11161C] via-[#0E1116] to-[#0B0D11]"
+      className="flex-1 flex flex-col min-h-0 bg-[var(--kora-canvas)]"
     >
-      {/* Top Studio Stage Header */}
-      <div className="px-4 sm:px-6 py-3.5 border-b border-white/[0.08] bg-[#12151B]/90 flex flex-wrap items-center justify-between gap-3 shrink-0">
+      {/* Clean Discord-style Voice Room Top Header */}
+      <div className="px-3 sm:px-6 py-3 sm:py-3.5 border-b border-[var(--kora-hairline)] bg-[var(--kora-header)]/95 flex flex-wrap items-center justify-between gap-2 sm:gap-3 shrink-0">
         <div className="flex items-center gap-3 min-w-0">
-          <div className="w-9 h-9 rounded-xl bg-[#2EC486]/15 border border-[#2EC486]/35 flex items-center justify-center shrink-0">
-            <AudioLines className="w-4 h-4 text-[#2EC486]" />
+          <div className="w-9 h-9 rounded-xl bg-[var(--kora-secondary-soft)] border border-[var(--kora-secondary)]/35 flex items-center justify-center shrink-0">
+            <AudioLines className="w-4 h-4 text-[var(--kora-secondary)]" />
           </div>
           <div className="min-w-0">
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 min-w-0">
               <h2 className="font-display text-sm sm:text-base font-bold text-white truncate">
                 {channel.name}
               </h2>
-              <span className="text-zinc-500 text-xs" aria-hidden="true">
+              <span className="text-zinc-600 text-xs shrink-0" aria-hidden="true">
                 ·
               </span>
               <span className="text-xs text-zinc-400 truncate">{channel.serverName}</span>
               {activeStreams.length > 0 && (
-                <span className="px-2 py-0.5 rounded bg-[#2EC486]/20 border border-[#2EC486]/40 text-[#7CE5B5] text-[10px] font-semibold inline-flex items-center gap-1 shrink-0">
+                <span className="px-2 py-0.5 rounded bg-[var(--kora-secondary-soft)] border border-[var(--kora-secondary)]/35 text-[var(--kora-secondary)] text-[10px] font-semibold inline-flex items-center gap-1 shrink-0">
                   <Monitor className="w-3 h-3" />
-                  <span>Ekran Paylaşımı</span>
+                  <span>Canlı Yayın</span>
                 </span>
               )}
             </div>
-            <div className="flex items-center gap-2 text-[11px] text-[#7CE5B5] mt-0.5">
-              <span>{statusText}</span>
+            <div className="flex items-center gap-2 text-[11px] mt-0.5">
+              <span className="inline-flex items-center gap-1.5 text-[var(--kora-secondary)] font-medium">
+                <span
+                  aria-hidden="true"
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    connectionState === 'connected'
+                      ? 'bg-[var(--kora-secondary)]'
+                      : 'bg-[var(--kora-accent)] animate-pulse'
+                  }`}
+                />
+                <span>{statusText}</span>
+              </span>
               <span className="text-zinc-600" aria-hidden="true">
                 ·
               </span>
               <span className="inline-flex items-center gap-1 text-zinc-300 font-mono-nums">
-                <Users className="w-3 h-3 text-[#2EC486]" />
-                {channel.voiceLimit
-                  ? `${participants.length} / ${channel.voiceLimit} katılımcı`
-                  : `${participants.length} katılımcı`}
+                <Users className="w-3 h-3 text-[var(--kora-secondary)]" />
+                <span>{roomCountText}</span>
               </span>
               {inputMode === 'ptt' && (
                 <>
                   <span className="text-zinc-600" aria-hidden="true">
                     ·
                   </span>
-                  <span className={pttActive ? 'text-[#2EC486] font-semibold' : 'text-amber-300'}>
+                  <span className={pttActive ? 'text-[var(--kora-secondary)] font-semibold' : 'text-[var(--kora-accent)]'}>
                     Bas-Konuş: {PTT_KEY_LABEL[pttKey] || pttKey}
                   </span>
                 </>
@@ -349,7 +350,7 @@ export function VoiceStageView({
             <button
               type="button"
               onClick={onUnlockAudio}
-              className="px-3 py-1.5 rounded-xl bg-[#E8A33D] hover:bg-[#F2B452] text-[#0C0D10] text-xs font-bold flex items-center gap-1.5 whitespace-nowrap"
+              className="px-3 py-1.5 rounded-xl bg-[var(--kora-accent)] hover:bg-[var(--kora-accent-hover)] text-[var(--kora-accent-fg)] text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
             >
               <Volume2 className="w-3.5 h-3.5" />
               <span>Sesi Etkinleştir</span>
@@ -358,17 +359,17 @@ export function VoiceStageView({
           <button
             type="button"
             onClick={onOpenVoiceSettings}
-            className="px-3 py-1.5 rounded-xl bg-[#1A1D24] hover:bg-[#232732] border border-white/10 text-xs font-medium text-zinc-200 flex items-center gap-1.5 whitespace-nowrap transition-colors"
+            className="px-3 py-1.5 rounded-xl bg-[var(--kora-elevated)] hover:bg-white/[0.08] border border-[var(--kora-hairline)] text-xs font-medium text-zinc-200 flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer"
           >
-            <Settings className="w-3.5 h-3.5 text-[#E8A33D]" />
+            <Settings className="w-3.5 h-3.5 text-[var(--kora-accent)]" />
             <span>Ses Ayarları</span>
           </button>
           <button
             type="button"
             onClick={onBackToChat}
-            className="px-3 py-1.5 rounded-xl bg-[#1A1D24] hover:bg-[#232732] border border-white/10 text-xs font-semibold text-white flex items-center gap-1.5 whitespace-nowrap transition-colors"
+            className="px-3 py-1.5 rounded-xl bg-[var(--kora-elevated)] hover:bg-white/[0.08] border border-[var(--kora-hairline)] text-xs font-semibold text-white flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer"
           >
-            <ArrowLeft className="w-3.5 h-3.5 text-[#2EC486]" />
+            <ArrowLeft className="w-3.5 h-3.5 text-[var(--kora-secondary)]" />
             <span>Sohbete Dön</span>
           </button>
         </div>
@@ -379,7 +380,7 @@ export function VoiceStageView({
         {voiceNotice && (
           <div
             role="status"
-            className="max-w-5xl mx-auto px-4 py-2.5 rounded-xl bg-[#E8A33D]/15 border border-[#E8A33D]/35 text-xs text-[#F8D082] flex items-center justify-between gap-3"
+            className="max-w-5xl mx-auto px-4 py-2.5 rounded-xl bg-[var(--kora-accent-soft)] border border-[var(--kora-accent-ring)] text-xs text-white flex items-center justify-between gap-3"
           >
             <span>{voiceNotice}</span>
             {onDismissVoiceNotice && (
@@ -387,13 +388,14 @@ export function VoiceStageView({
                 type="button"
                 onClick={onDismissVoiceNotice}
                 aria-label="Ses bildirimini kapat"
-                className="p-1 rounded-lg hover:bg-white/10 text-zinc-300 hover:text-white shrink-0"
+                className="p-1 rounded-lg hover:bg-white/10 text-zinc-300 hover:text-white shrink-0 cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
             )}
           </div>
         )}
+
         {streamError && (
           <div
             role="alert"
@@ -418,7 +420,7 @@ export function VoiceStageView({
                 type="button"
                 onClick={onDismissStreamError}
                 aria-label="Ekran paylaşımı hatasını kapat"
-                className="p-1 rounded-lg hover:bg-white/10 text-rose-200 shrink-0"
+                className="p-1 rounded-lg hover:bg-white/10 text-rose-200 shrink-0 cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -431,12 +433,11 @@ export function VoiceStageView({
           <div
             ref={theaterContainerRef}
             data-testid="live-stream-theater"
-            className="max-w-5xl mx-auto rounded-2xl overflow-hidden border border-[#2EC486]/35 bg-[#0A0C10] shadow-2xl"
+            className="max-w-5xl mx-auto rounded-2xl overflow-hidden border border-[var(--kora-secondary)]/40 bg-[var(--kora-rail)] shadow-2xl"
           >
-            {/* Viewer Top Bar */}
-            <div className="px-4 py-2.5 bg-[#12151C] border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-3">
+            <div className="px-4 py-2.5 bg-[var(--kora-header)] border-b border-[var(--kora-hairline)] flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2.5 min-w-0">
-                <span className="px-2 py-0.5 rounded bg-[#2EC486]/20 border border-[#2EC486]/40 text-[#7CE5B5] text-[10px] font-semibold inline-flex items-center gap-1 shrink-0">
+                <span className="px-2 py-0.5 rounded bg-[var(--kora-secondary-soft)] border border-[var(--kora-secondary)]/35 text-[var(--kora-secondary)] text-[10px] font-semibold inline-flex items-center gap-1 shrink-0">
                   {focusedStream.streamSource === 'camera' ? (
                     <Camera className="w-3 h-3" />
                   ) : (
@@ -454,25 +455,19 @@ export function VoiceStageView({
                     {focusedStream.displayName} {focusedStream.isMe ? '(Sen)' : ''}
                   </span>
                 </div>
-                <span className="text-xs text-zinc-400 truncate">
-                  {focusedStream.streamSource === 'camera'
-                    ? 'kamerasını paylaşıyor'
-                    : 'ekranını paylaşıyor'}
-                </span>
               </div>
 
               <div className="flex items-center gap-3 text-[11px] text-zinc-300 shrink-0">
                 {focusedStream.startedAt && (
-                  <span className="font-mono-nums text-[#7CE5B5] font-semibold">
+                  <span className="font-mono-nums text-[var(--kora-secondary)] font-semibold">
                     {formatStreamDuration(focusedStream.startedAt, nowMs)}
                   </span>
                 )}
               </div>
             </div>
 
-            {/* Multiple Screen Shares Switcher */}
             {activeStreams.length > 1 && (
-              <div className="px-3 py-2 bg-[#0E1117] border-b border-white/[0.06] flex items-center gap-2 overflow-x-auto">
+              <div className="px-3 py-2 bg-[var(--kora-surface)] border-b border-[var(--kora-hairline)] flex items-center gap-2 overflow-x-auto">
                 <span className="text-[11px] text-zinc-400 shrink-0">Paylaşılan Ekranlar:</span>
                 {activeStreams.map((entry) => {
                   const active = entry.userId === focusedStream.userId;
@@ -483,8 +478,8 @@ export function VoiceStageView({
                       onClick={() => setFocusedBroadcasterId(entry.userId)}
                       className={`px-2.5 py-1 rounded-lg text-xs font-medium flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer ${
                         active
-                          ? 'bg-[#2EC486] text-[#07140E] font-semibold'
-                          : 'bg-[#191D26] text-zinc-300 hover:bg-[#232834]'
+                          ? 'bg-[var(--kora-secondary)] text-[#041410] font-semibold'
+                          : 'bg-[var(--kora-elevated)] text-zinc-300 hover:bg-white/[0.08]'
                       }`}
                     >
                       <Avatar name={entry.displayName} avatarUrl={entry.avatarUrl} size="xs" />
@@ -497,8 +492,7 @@ export function VoiceStageView({
               </div>
             )}
 
-            {/* 16:9 Screen Video Area */}
-            <div className="relative aspect-video w-full bg-[#06070A] flex items-center justify-center">
+            <div className="relative aspect-video w-full bg-black flex items-center justify-center">
               {focusedStream.mediaStream ? (
                 <video
                   ref={videoRef}
@@ -509,21 +503,20 @@ export function VoiceStageView({
                 />
               ) : (
                 <div className="flex flex-col items-center justify-center text-center px-6 py-10 space-y-2.5">
-                  <div className="w-12 h-12 rounded-2xl bg-[#2EC486]/15 border border-[#2EC486]/35 flex items-center justify-center">
-                    <Monitor className="w-6 h-6 text-[#2EC486]" />
+                  <div className="w-12 h-12 rounded-2xl bg-[var(--kora-secondary-soft)] border border-[var(--kora-secondary)]/35 flex items-center justify-center">
+                    <Monitor className="w-6 h-6 text-[var(--kora-secondary)]" />
                   </div>
                   <div className="text-sm font-semibold text-white">
                     {focusedStream.displayName} ekranını paylaşıyor
                   </div>
                   <p className="text-xs text-zinc-400 max-w-sm">
-                    Görüntü akışı bağlanıyor... Sesli oda bağlantısı tamamlandığında ekran burada görünecek.
+                    Görüntü akışı bağlanıyor...
                   </p>
                 </div>
               )}
             </div>
 
-            {/* Bottom Control Strip */}
-            <div className="px-4 py-2.5 bg-[#12151C] border-t border-white/[0.08] flex flex-wrap items-center justify-between gap-3">
+            <div className="px-4 py-2.5 bg-[var(--kora-header)] border-t border-[var(--kora-hairline)] flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-3">
                 {!focusedStream.isMe && (
                   <div className="flex items-center gap-2">
@@ -531,12 +524,12 @@ export function VoiceStageView({
                       type="button"
                       onClick={() => setStreamMuted((v) => !v)}
                       aria-label={streamMuted ? 'Ekran sesini aç' : 'Ekran sesini kapat'}
-                      className="p-1.5 rounded-lg bg-[#1C2029] hover:bg-[#252A36] text-zinc-200 transition-colors cursor-pointer"
+                      className="p-1.5 rounded-lg bg-[var(--kora-elevated)] hover:bg-white/[0.1] text-zinc-200 transition-colors cursor-pointer"
                     >
                       {streamMuted || deafened ? (
                         <VolumeX className="w-4 h-4 text-rose-400" />
                       ) : (
-                        <Volume2 className="w-4 h-4 text-[#2EC486]" />
+                        <Volume2 className="w-4 h-4 text-[var(--kora-secondary)]" />
                       )}
                     </button>
                     <input
@@ -550,7 +543,7 @@ export function VoiceStageView({
                         if (val > 0 && streamMuted) setStreamMuted(false);
                       }}
                       aria-label="Ekran paylaşımı ses seviyesi"
-                      className="w-24 accent-[#2EC486] cursor-pointer"
+                      className="w-24 accent-[var(--kora-secondary)] cursor-pointer"
                     />
                   </div>
                 )}
@@ -579,7 +572,7 @@ export function VoiceStageView({
                     onClick={() => void handleTogglePip()}
                     aria-label="Küçük Pencerede İzle (PiP)"
                     title="Küçük Pencerede İzle"
-                    className="p-1.5 rounded-lg bg-[#1C2029] hover:bg-[#252A36] border border-white/10 text-zinc-200 transition-colors cursor-pointer"
+                    className="p-1.5 rounded-lg bg-[var(--kora-elevated)] hover:bg-white/[0.1] border border-[var(--kora-hairline)] text-zinc-200 transition-colors cursor-pointer"
                   >
                     <PictureInPicture2 className="w-4 h-4" />
                   </button>
@@ -590,7 +583,7 @@ export function VoiceStageView({
                   onClick={() => void handleToggleFullscreen()}
                   aria-label="Tam ekran"
                   title="Tam ekran"
-                  className="p-1.5 rounded-lg bg-[#1C2029] hover:bg-[#252A36] border border-white/10 text-zinc-200 transition-colors cursor-pointer"
+                  className="p-1.5 rounded-lg bg-[var(--kora-elevated)] hover:bg-white/[0.1] border border-[var(--kora-hairline)] text-zinc-200 transition-colors cursor-pointer"
                 >
                   <Maximize2 className="w-4 h-4" />
                 </button>
@@ -599,55 +592,48 @@ export function VoiceStageView({
           </div>
         )}
 
-        {/* Participant Stage Grid */}
+        {/* Discord-inspired Clean Participant Grid */}
         <div className="max-w-5xl mx-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {participants.map((p) => {
             const isSpeaking = p.speaking && !p.muted && !p.deafened;
             const isMe = p.userId === currentUserId;
             const profile = directoryUsers.find((u) => u.id === p.userId);
-            const bannerColor = profile?.bannerColor || '#1A212C';
+            const bannerColor = profile?.bannerColor || '#171C28';
             const accentColor = profile?.accentColor || '#2EC486';
-            const latestReaction = [...reactions]
-              .reverse()
-              .find((r) => r.userId === p.userId);
 
             return (
               <div
                 key={p.userId}
-                className={`relative rounded-2xl overflow-hidden border transition-all duration-150 bg-[#14171D] ${
+                className={`relative rounded-2xl overflow-hidden border transition-all duration-150 bg-[var(--kora-surface)] ${
                   isSpeaking
-                    ? 'border-[#2EC486] ring-2 ring-[#2EC486]/35 shadow-lg shadow-[#2EC486]/10'
+                    ? 'border-[var(--kora-secondary)] ring-2 ring-[var(--kora-secondary)]/40 shadow-xl'
                     : p.isStreaming
-                      ? 'border-[#2EC486]/45'
-                      : 'border-white/[0.08] hover:border-white/15'
+                      ? 'border-[var(--kora-secondary)]/45'
+                      : 'border-[var(--kora-hairline)] hover:border-white/20'
                 }`}
               >
-                {/* Top subtle gradient banner */}
+                {/* Participant Banner Header */}
                 <div
-                  className="h-16 relative"
+                  className="h-20 relative"
                   style={{
                     backgroundColor: bannerColor,
                     backgroundImage: profile?.bannerUrl
                       ? `url(${profile.bannerUrl})`
-                      : `linear-gradient(135deg, ${bannerColor} 0%, ${accentColor}2A 100%)`,
+                      : `linear-gradient(135deg, ${bannerColor} 0%, ${accentColor}30 100%)`,
                     backgroundSize: 'cover',
                     backgroundPosition: 'center',
                   }}
                 >
-                  {latestReaction && (
-                    <div
-                      key={latestReaction.id}
-                      className="absolute right-3 top-2.5 px-2.5 py-1 rounded-xl bg-black/75 border border-white/15 text-lg animate-bounce"
-                    >
-                      {latestReaction.emoji}
-                    </div>
-                  )}
+                  <div
+                    aria-hidden="true"
+                    className="absolute inset-0 bg-gradient-to-t from-[var(--kora-surface)]/90 via-black/20 to-transparent"
+                  />
                   <div className="absolute left-3 top-2.5 flex items-center gap-1.5">
                     {p.isStreaming && (
                       <button
                         type="button"
                         onClick={() => setFocusedBroadcasterId(p.userId)}
-                        className="px-2 py-0.5 rounded-lg bg-[#2EC486] text-[#07140E] text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                        className="px-2 py-0.5 rounded-lg bg-[var(--kora-secondary)] text-[#041410] text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer shadow"
                       >
                         {p.streamSource === 'camera' ? (
                           <Camera className="w-3 h-3" />
@@ -658,7 +644,7 @@ export function VoiceStageView({
                       </button>
                     )}
                     {isSpeaking && (
-                      <span className="px-2 py-0.5 rounded-lg bg-[#2EC486] text-[#07140E] text-[10px] font-bold inline-flex items-center gap-1">
+                      <span className="px-2 py-0.5 rounded-lg bg-[var(--kora-secondary)] text-[#041410] text-[10px] font-bold inline-flex items-center gap-1 shadow">
                         <Radio className="w-3 h-3" />
                         <span>Konuşuyor</span>
                       </span>
@@ -666,12 +652,13 @@ export function VoiceStageView({
                   </div>
                 </div>
 
-                <div className="px-4 pb-4 -mt-8 flex flex-col items-center text-center relative">
+                {/* Avatar & Identity */}
+                <div className="px-4 pb-4 -mt-9 flex flex-col items-center text-center relative">
                   <button
                     type="button"
                     onClick={() => onOpenProfile(p.userId)}
-                    className={`rounded-2xl p-1 bg-[#14171D] transition-transform hover:scale-105 ${
-                      isSpeaking ? 'ring-2 ring-[#2EC486]' : ''
+                    className={`rounded-2xl p-1 bg-[var(--kora-surface)] transition-transform hover:scale-105 cursor-pointer ${
+                      isSpeaking ? 'ring-2 ring-[var(--kora-secondary)]' : ''
                     }`}
                   >
                     <Avatar name={p.displayName} avatarUrl={p.avatarUrl} size="xl" />
@@ -681,7 +668,7 @@ export function VoiceStageView({
                     <button
                       type="button"
                       onClick={() => onOpenProfile(p.userId)}
-                      className="font-display text-sm font-bold text-white hover:text-[#F8D082] truncate max-w-full"
+                      className="font-display text-sm font-bold text-white hover:text-[var(--kora-accent)] truncate max-w-full cursor-pointer"
                     >
                       {p.displayName} {isMe ? '(Sen)' : ''}
                     </button>
@@ -690,27 +677,27 @@ export function VoiceStageView({
                     </div>
                   </div>
 
-                  {/* Audio status footer */}
-                  <div className="mt-3 pt-2.5 border-t border-white/[0.06] w-full flex flex-col items-center gap-2 text-xs">
+                  {/* Audio status indicator */}
+                  <div className="mt-3 pt-2.5 border-t border-[var(--kora-hairline)] w-full flex flex-col items-center gap-2 text-xs">
                     {p.serverMuted ? (
-                      <span className="inline-flex items-center gap-1 text-rose-300 font-semibold">
+                      <span className="inline-flex items-center gap-1.5 text-rose-300 font-semibold">
                         <MicOff className="w-3.5 h-3.5" />
                         <span>Yetkili Susturması</span>
                       </span>
                     ) : p.deafened ? (
-                      <span className="inline-flex items-center gap-1 text-rose-300 font-medium">
+                      <span className="inline-flex items-center gap-1.5 text-rose-300 font-medium">
                         <HeadphoneOff className="w-3.5 h-3.5" />
                         <span>Kulaklık Kapalı</span>
                       </span>
                     ) : p.muted ? (
-                      <span className="inline-flex items-center gap-1 text-rose-300 font-medium">
+                      <span className="inline-flex items-center gap-1.5 text-rose-300 font-medium">
                         <MicOff className="w-3.5 h-3.5" />
                         <span>Mikrofon Kapalı</span>
                       </span>
                     ) : (
                       <span
-                        className={`inline-flex items-center gap-1 font-medium ${
-                          isSpeaking ? 'text-[#2EC486]' : 'text-zinc-400'
+                        className={`inline-flex items-center gap-1.5 font-medium ${
+                          isSpeaking ? 'text-[var(--kora-secondary)]' : 'text-zinc-400'
                         }`}
                       >
                         <Mic className="w-3.5 h-3.5" />
@@ -726,7 +713,7 @@ export function VoiceStageView({
                             onClick={() => void onToggleParticipantMute(p.userId, !p.serverMuted)}
                             className={`px-2 py-1 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${
                               p.serverMuted
-                                ? 'bg-[#2EC486]/15 hover:bg-[#2EC486]/25 border-[#2EC486]/35 text-[#7CE5B5]'
+                                ? 'bg-[var(--kora-secondary-soft)] border-[var(--kora-secondary)]/35 text-[var(--kora-secondary)]'
                                 : 'bg-white/[0.05] hover:bg-white/10 border-white/10 text-zinc-200'
                             }`}
                           >
@@ -768,142 +755,147 @@ export function VoiceStageView({
         </div>
       </div>
 
-      {/* Bottom Studio Control Deck */}
-      <div className="px-4 sm:px-6 py-3.5 border-t border-white/[0.08] bg-[#101318] flex flex-wrap items-center justify-between gap-3 shrink-0">
-        {/* Live Voice Reactions */}
-        <div className="flex items-center gap-1.5">
-          <span className="hidden md:inline text-[11px] text-zinc-400 mr-1">Tepki:</span>
-          {STAGE_REACTIONS.map((emoji) => (
-            <button
-              key={emoji}
-              type="button"
-              onClick={() => onSendReaction(emoji)}
-              aria-label={`Ses odasında tepki gönder: ${emoji}`}
-              className="w-9 h-9 rounded-xl bg-[#181B22] hover:bg-[#232833] border border-white/[0.07] text-base flex items-center justify-center transition-transform hover:scale-110"
-            >
-              {emoji}
-            </button>
-          ))}
-        </div>
-
-        {/* Core Audio & Screen Share Controls */}
-        <div className="flex flex-wrap items-center gap-2">
-          {listenOnly && (
-            <button
-              type="button"
-              onClick={onRetryMicrophone}
-              className="px-3.5 py-2 rounded-xl bg-[#2EC486] hover:bg-[#38D493] text-[#08120E] text-xs font-bold flex items-center gap-1.5 whitespace-nowrap"
-            >
-              <Mic className="w-4 h-4" />
-              <span>Mikrofon İzni Ver</span>
-            </button>
-          )}
-
-          {(onOpenGoLive || onStopStream) && (
-            <button
-              type="button"
-              data-testid="stage-go-live-btn"
-              onClick={() => (isStreaming ? onStopStream?.() : onOpenGoLive?.())}
-              className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 whitespace-nowrap transition-colors cursor-pointer ${
-                isStreaming
-                  ? 'bg-rose-500 hover:bg-rose-400 text-white'
-                  : 'bg-[#2EC486]/15 hover:bg-[#2EC486]/25 border border-[#2EC486]/40 text-[#7CE5B5]'
-              }`}
-            >
-              {isStreaming ? (
-                <MonitorOff className="w-4 h-4" />
-              ) : (
-                <MonitorUp className="w-4 h-4 text-[#2EC486]" />
-              )}
-              <span>{isStreaming ? 'Paylaşımı Durdur' : 'Ekran Paylaş'}</span>
-            </button>
-          )}
-
-          {onToggleSelfMonitor && (
-            <button
-              type="button"
-              data-testid="stage-self-monitor-btn"
-              onClick={onToggleSelfMonitor}
-              aria-pressed={selfMonitor}
-              title="Kendi sesini canlı olarak kulaklıktan duy (geri bildirim kontrolü)"
-              className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 whitespace-nowrap transition-colors cursor-pointer ${
-                selfMonitor
-                  ? 'bg-[#E8A33D]/20 text-[#F5C56B] border border-[#E8A33D]/45'
-                  : 'bg-[#1C2029] text-zinc-200 hover:bg-[#252A36] border border-white/10'
-              }`}
-            >
-              <Volume2 className={`w-4 h-4 ${selfMonitor ? 'text-[#E8A33D]' : 'text-zinc-400'}`} />
-              <span>{selfMonitor ? 'Sesimi Duy: Açık' : 'Sesimi Duy'}</span>
-            </button>
-          )}
-
+      {/* Centered Clean Discord-Style Control Dock (Mobile Safe-Area Optimized, No Reaction Bar) */}
+      <div className="px-3 sm:px-6 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] border-t border-[var(--kora-hairline)] bg-[var(--kora-header)] flex flex-wrap items-center justify-center gap-2 sm:gap-2.5 shrink-0">
+        {listenOnly && (
           <button
             type="button"
-            onClick={onToggleMute}
-            aria-pressed={muted}
-            title={
-              serverMuted
-                ? 'Yetkili tarafından seste susturuldunuz'
-                : muted
-                  ? 'Mikrofonu Aç'
-                  : 'Mikrofonu Kapat'
-            }
-            className={`px-4 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 whitespace-nowrap transition-colors ${
-              serverMuted
-                ? 'bg-rose-500/25 text-rose-200 border border-rose-500/40 cursor-not-allowed'
-                : muted
-                  ? 'bg-rose-500/20 text-rose-200 hover:bg-rose-500/30 border border-rose-500/30'
-                  : 'bg-[#1C2029] text-white hover:bg-[#252A36] border border-white/10'
+            onClick={onRetryMicrophone}
+            className="px-3 sm:px-3.5 py-2.5 sm:py-2 rounded-xl bg-[var(--kora-secondary)] hover:opacity-90 text-[#041410] text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+          >
+            <Mic className="w-4 h-4" />
+            <span>Mikrofon İzni Ver</span>
+          </button>
+        )}
+
+        {(onOpenGoLive || onStopStream) && (
+          <button
+            type="button"
+            data-testid="stage-go-live-btn"
+            onClick={() => (isStreaming ? onStopStream?.() : onOpenGoLive?.())}
+            className={`px-3 sm:px-4 py-2.5 sm:py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 sm:gap-2 whitespace-nowrap transition-colors cursor-pointer ${
+              isStreaming
+                ? 'bg-rose-500 hover:bg-rose-400 text-white'
+                : 'bg-[var(--kora-secondary-soft)] hover:opacity-90 border border-[var(--kora-secondary)]/40 text-white'
             }`}
           >
-            {muted || serverMuted ? (
-              <MicOff className="w-4 h-4" />
+            {isStreaming ? (
+              <MonitorOff className="w-4 h-4" />
             ) : (
-              <Mic className="w-4 h-4 text-[#2EC486]" />
+              <MonitorUp className="w-4 h-4 text-[var(--kora-secondary)]" />
             )}
-            <span>
-              {serverMuted ? 'Yetkili Susturdu' : muted ? 'Mikrofon Kapalı' : 'Mikrofon Açık'}
-            </span>
-            {!muted && !serverMuted && !deafened && (
-              <span
-                aria-hidden="true"
-                className="w-10 h-1.5 rounded-full bg-white/10 overflow-hidden inline-block"
-              >
-                <span
-                  className="block h-full bg-[#2EC486] transition-all duration-75"
-                  style={{ width: `${Math.min(100, Math.max(8, localMicLevel))}%` }}
-                />
-              </span>
-            )}
+            <span className="hidden sm:inline">{isStreaming ? 'Paylaşımı Durdur' : 'Ekran Paylaş'}</span>
+            <span className="sm:hidden">{isStreaming ? 'Durdur' : 'Ekran'}</span>
           </button>
+        )}
 
+        {onCycleNoiseSuppression && (
           <button
             type="button"
-            onClick={onToggleDeafen}
-            aria-pressed={deafened}
-            className={`px-4 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 whitespace-nowrap transition-colors ${
-              deafened
+            data-testid="stage-noise-filter-btn"
+            onClick={onCycleNoiseSuppression}
+            title={`Arka plan gürültü filtresi: ${noiseProfile.label} (değiştirmek için dokun)`}
+            className={`px-3 sm:px-3.5 py-2.5 sm:py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 sm:gap-2 whitespace-nowrap transition-colors cursor-pointer border ${
+              noiseSuppressionLevel === 'off'
+                ? 'bg-[var(--kora-elevated)] text-zinc-400 border-[var(--kora-hairline)] hover:text-white'
+                : 'bg-[var(--kora-secondary-soft)] text-[var(--kora-secondary)] border-[var(--kora-secondary)]/35 hover:opacity-90'
+            }`}
+          >
+            <AudioLines className="w-4 h-4" />
+            <span>Gürültü: {noiseProfile.shortLabel}</span>
+          </button>
+        )}
+
+        {onToggleSelfMonitor && (
+          <button
+            type="button"
+            data-testid="stage-self-monitor-btn"
+            onClick={onToggleSelfMonitor}
+            aria-pressed={selfMonitor}
+            title="Kendi sesini canlı olarak kulaklıktan duy (geri bildirim kontrolü)"
+            className={`px-3 sm:px-3.5 py-2.5 sm:py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 sm:gap-2 whitespace-nowrap transition-colors cursor-pointer ${
+              selfMonitor
+                ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-fg)]'
+                : 'bg-[var(--kora-elevated)] text-zinc-200 hover:bg-white/[0.08] border border-[var(--kora-hairline)]'
+            }`}
+          >
+            <Volume2 className={`w-4 h-4 ${selfMonitor ? '' : 'text-zinc-400'}`} />
+            <span className="hidden sm:inline">{selfMonitor ? 'Sesimi Duy: Açık' : 'Sesimi Duy'}</span>
+            <span className="sm:hidden">{selfMonitor ? 'Monitör: Açık' : 'Monitör'}</span>
+          </button>
+        )}
+
+        <button
+          type="button"
+          onClick={onToggleMute}
+          aria-pressed={muted}
+          title={
+            serverMuted
+              ? 'Yetkili tarafından seste susturuldunuz'
+              : muted
+                ? 'Mikrofonu Aç'
+                : 'Mikrofonu Kapat'
+          }
+          className={`px-3 sm:px-4 py-2.5 sm:py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 sm:gap-2 whitespace-nowrap transition-colors cursor-pointer ${
+            serverMuted
+              ? 'bg-rose-500/25 text-rose-200 border border-rose-500/40 cursor-not-allowed'
+              : muted
                 ? 'bg-rose-500/20 text-rose-200 hover:bg-rose-500/30 border border-rose-500/30'
-                : 'bg-[#1C2029] text-white hover:bg-[#252A36] border border-white/10'
-            }`}
-          >
-            {deafened ? (
-              <HeadphoneOff className="w-4 h-4" />
-            ) : (
-              <Headphones className="w-4 h-4 text-[#E8A33D]" />
-            )}
-            <span>{deafened ? 'Kulaklık Kapalı' : 'Kulaklık Açık'}</span>
-          </button>
+                : 'bg-[var(--kora-elevated)] text-white hover:bg-white/[0.08] border border-[var(--kora-hairline)]'
+          }`}
+        >
+          {muted || serverMuted ? (
+            <MicOff className="w-4 h-4" />
+          ) : (
+            <Mic className="w-4 h-4 text-[var(--kora-secondary)]" />
+          )}
+          <span className="hidden sm:inline">
+            {serverMuted ? 'Yetkili Susturdu' : muted ? 'Mikrofon Kapalı' : 'Mikrofon Açık'}
+          </span>
+          <span className="sm:hidden">
+            {serverMuted ? 'Susturuldu' : muted ? 'Kapalı' : 'Mikrofon'}
+          </span>
+          {!muted && !serverMuted && !deafened && (
+            <span
+              aria-hidden="true"
+              className="w-10 h-1.5 rounded-full bg-white/10 overflow-hidden inline-block"
+            >
+              <span
+                className="block h-full bg-[var(--kora-secondary)] transition-all duration-75"
+                style={{ width: `${Math.min(100, Math.max(localMicLevel > 2 ? 10 : 0, localMicLevel))}%` }}
+              />
+            </span>
+          )}
+        </button>
 
-          <button
-            type="button"
-            onClick={onLeave}
-            className="px-4 py-2 rounded-xl bg-rose-500 hover:bg-rose-400 text-white text-xs font-bold flex items-center gap-2 whitespace-nowrap transition-colors"
-          >
-            <PhoneOff className="w-4 h-4" />
-            <span>Odadan Ayrıl</span>
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={onToggleDeafen}
+          aria-pressed={deafened}
+          className={`px-3 sm:px-4 py-2.5 sm:py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 sm:gap-2 whitespace-nowrap transition-colors cursor-pointer ${
+            deafened
+              ? 'bg-rose-500/20 text-rose-200 hover:bg-rose-500/30 border border-rose-500/30'
+              : 'bg-[var(--kora-elevated)] text-white hover:bg-white/[0.08] border border-[var(--kora-hairline)]'
+          }`}
+        >
+          {deafened ? (
+            <HeadphoneOff className="w-4 h-4" />
+          ) : (
+            <Headphones className="w-4 h-4 text-[var(--kora-accent)]" />
+          )}
+          <span className="hidden sm:inline">{deafened ? 'Kulaklık Kapalı' : 'Kulaklık Açık'}</span>
+          <span className="sm:hidden">{deafened ? 'Sağır' : 'Kulaklık'}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={onLeave}
+          className="px-3 sm:px-4 py-2.5 sm:py-2 rounded-xl bg-rose-500 hover:bg-rose-400 text-white text-xs font-bold flex items-center gap-1.5 sm:gap-2 whitespace-nowrap transition-colors cursor-pointer"
+        >
+          <PhoneOff className="w-4 h-4" />
+          <span className="hidden sm:inline">Odadan Ayrıl</span>
+          <span className="sm:hidden">Ayrıl</span>
+        </button>
       </div>
     </div>
   );

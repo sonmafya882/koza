@@ -18,13 +18,13 @@ function MemberSharedFileRow({
 }) {
   const resolvedUrl = useResolvedFileUrl(att.url);
   return (
-    <div className="flex items-center gap-1.5 pr-1.5 rounded-xl bg-[#111520] border border-white/[0.06] overflow-hidden">
+    <div className="flex items-center gap-1.5 pr-1.5 rounded-xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)] overflow-hidden">
       <button
         type="button"
         onClick={() => onOpenAttachment?.(att, authorName, createdAt)}
-        className="flex items-center gap-2.5 p-2 flex-1 min-w-0 text-left hover:bg-[#171D2B] transition-colors"
+        className="flex items-center gap-2.5 p-2 flex-1 min-w-0 text-left hover:bg-[var(--kora-elevated)] transition-colors cursor-pointer"
       >
-        <FileIcon className="w-4 h-4 text-[#F0AA43] shrink-0" />
+        <FileIcon className="w-4 h-4 text-[var(--kora-accent)] shrink-0" />
         <div className="min-w-0 flex-1">
           <div className="text-xs text-zinc-200 truncate">{att.fileName}</div>
           <div className="text-[10px] font-mono-nums text-zinc-400">
@@ -132,7 +132,7 @@ export function MemberSidebar({
         <button
           type="button"
           onClick={() => onOpenProfile?.(dmThread.peer)}
-          className="w-full text-left rounded-2xl overflow-hidden bg-[#111520] border border-white/[0.07] hover:border-white/15 transition-colors"
+          className="w-full text-left rounded-2xl overflow-hidden bg-[var(--kora-canvas)] border border-[var(--kora-hairline)] hover:border-white/20 transition-colors cursor-pointer"
         >
           <div
             className="h-16 border-b border-white/[0.06]"
@@ -145,8 +145,8 @@ export function MemberSidebar({
           />
           <div className="px-3.5 pb-3.5 -mt-6 space-y-2.5">
             <div
-              className="inline-block rounded-2xl p-0.5 bg-[#111520]"
-              style={{ boxShadow: `0 0 0 2px ${dmThread.peer.accentColor || '#F0AA43'}` }}
+              className="inline-block rounded-2xl p-0.5 bg-[var(--kora-canvas)]"
+              style={{ boxShadow: `0 0 0 2px ${dmThread.peer.accentColor || 'var(--kora-accent)'}` }}
             >
               <Avatar
                 name={dmThread.peer.displayName}
@@ -165,7 +165,7 @@ export function MemberSidebar({
                 {dmThread.peer.profileTitle && (
                   <span
                     className="text-[11px] font-semibold"
-                    style={{ color: dmThread.peer.accentColor || '#F0AA43' }}
+                    style={{ color: dmThread.peer.accentColor || 'var(--kora-accent)' }}
                   >
                     · {dmThread.peer.profileTitle}
                   </span>
@@ -173,7 +173,7 @@ export function MemberSidebar({
               </div>
               <p className="text-xs text-zinc-400">@{dmThread.peer.username}</p>
               {dmThread.peer.customStatus && (
-                <div className="mt-1.5 px-2.5 py-1.5 rounded-lg bg-[#0B0E14] border border-white/[0.06] text-xs text-zinc-200 flex items-center gap-1.5">
+                <div className="mt-1.5 px-2.5 py-1.5 rounded-lg bg-[var(--kora-elevated)] border border-[var(--kora-hairline)] text-xs text-zinc-200 flex items-center gap-1.5">
                   {dmThread.peer.statusEmoji && <span>{dmThread.peer.statusEmoji}</span>}
                   <span className="truncate">{dmThread.peer.customStatus}</span>
                 </div>
@@ -320,7 +320,7 @@ export function MemberSidebar({
                       onClick={() => onStartDm(member.id)}
                       aria-label={`${member.displayName} ile mesajlaş`}
                       title="Direkt mesaj gönder"
-                      className="p-1.5 rounded-lg text-zinc-400 hover:text-[#F5C56B] hover:bg-white/10 transition-all active:scale-90"
+                      className="p-1.5 rounded-lg text-zinc-400 hover:text-[var(--kora-accent)] hover:bg-white/10 transition-all active:scale-90 cursor-pointer"
                     >
                       <MessageSquare className="w-3.5 h-3.5" />
                     </button>
@@ -397,7 +397,7 @@ export function MemberSidebar({
                         onClick={() => onStartDm(member.id)}
                         aria-label={`${member.displayName} ile mesajlaş`}
                         title="Direkt mesaj gönder"
-                        className="p-1.5 rounded-lg text-zinc-400 hover:text-[#F5C56B] hover:bg-white/10 transition-all active:scale-90"
+                        className="p-1.5 rounded-lg text-zinc-400 hover:text-[var(--kora-accent)] hover:bg-white/10 transition-all active:scale-90 cursor-pointer"
                       >
                         <MessageSquare className="w-3.5 h-3.5" />
                       </button>

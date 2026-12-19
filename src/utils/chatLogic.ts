@@ -5,6 +5,9 @@ import type {
   Channel,
   ChannelType,
   ChatMessage,
+  FeaturedChannelSummary,
+  FeaturedRoleSummary,
+  FeaturedServerEntry,
   KoraColorPalette,
   PollOption,
   PresenceStatus,
@@ -12,7 +15,9 @@ import type {
   RememberedAccount,
   RolePermissions,
   ServerRole,
+  ServerSummary,
   ServerVisibility,
+  ShowcasePackageEntitlement,
   UserProfile,
   VoiceParticipant,
   VoiceSettings,
@@ -653,8 +658,9 @@ export const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
   outputVolume: 100,
   echoCancellation: true,
   noiseSuppression: true,
-  autoGainControl: true,
-  vadSensitivity: 0.022,
+  noiseSuppressionLevel: 'strong',
+  autoGainControl: false,
+  vadSensitivity: 0.026,
   inputMode: 'vad',
   pttKey: 'Space',
   selfMonitor: false,
@@ -855,6 +861,12 @@ export function sanitizeVoiceSettings(raw: unknown): VoiceSettings {
       typeof obj.noiseSuppression === 'boolean'
         ? obj.noiseSuppression
         : DEFAULT_VOICE_SETTINGS.noiseSuppression,
+    noiseSuppressionLevel:
+      obj.noiseSuppressionLevel === 'off' ||
+      obj.noiseSuppressionLevel === 'balanced' ||
+      obj.noiseSuppressionLevel === 'strong'
+        ? obj.noiseSuppressionLevel
+        : DEFAULT_VOICE_SETTINGS.noiseSuppressionLevel,
     autoGainControl:
       typeof obj.autoGainControl === 'boolean'
         ? obj.autoGainControl
@@ -2291,3 +2303,191 @@ export function buildFallbackUserProfile(params: {
     createdAt: Date.now(),
   };
 }
+
+export interface ProfileDraftState {
+  displayName: string;
+  bio: string;
+  avatarUrl: string | null;
+  bannerColor: string;
+  bannerUrl: string | null;
+  customStatus: string;
+  statusEmoji: string;
+  profileTitle: string;
+  presenceStatus: PresenceStatus;
+  accentColor: string;
+}
+
+export function hasProfileDraftChanges(
+  saved: Pick<
+    UserProfile,
+    | 'displayName'
+    | 'bio'
+    | 'avatarUrl'
+    | 'bannerColor'
+    | 'bannerUrl'
+    | 'customStatus'
+    | 'statusEmoji'
+    | 'profileTitle'
+    | 'presenceStatus'
+    | 'accentColor'
+  >,
+  draft: ProfileDraftState,
+): boolean {
+  return (
+    draft.displayName.trim() !== (saved.displayName || '').trim() ||
+    draft.bio.trim() !== (saved.bio || '').trim() ||
+    (draft.avatarUrl ?? null) !== (saved.avatarUrl ?? null) ||
+    draft.bannerColor.toUpperCase() !== (saved.bannerColor || '#171A21').toUpperCase() ||
+    (draft.bannerUrl ?? null) !== (saved.bannerUrl ?? null) ||
+    draft.customStatus.trim() !== (saved.customStatus || '').trim() ||
+    draft.statusEmoji.trim() !== (saved.statusEmoji || '').trim() ||
+    draft.profileTitle.trim() !== (saved.profileTitle || '').trim() ||
+    draft.presenceStatus !== (saved.presenceStatus || 'online') ||
+    draft.accentColor.toUpperCase() !== (saved.accentColor || '#E8A33D').toUpperCase()
+  );
+}
+
+export function formatMemberSinceDate(
+  createdAt: number | null | undefined,
+  locale = 'tr-TR',
+): string {
+  if (typeof createdAt !== 'number' || !Number.isFinite(createdAt) || createdAt <= 0) {
+    return '—';
+  }
+  try {
+    return new Intl.DateTimeFormat(locale, {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+    }).format(new Date(createdAt));
+  } catch {
+    return new Date(createdAt).toLocaleDateString();
+  }
+}
+
+export const KORA_SHOWCASE_PACKAGE_ID = 'kora_kesif_paketi';
+export const DEFAULT_SERVER_BANNER_COLOR = '#171C28';
+export const SERVER_BANNER_SWATCHES = [
+  '#171C28',
+  '#1A2438',
+  '#162A2C',
+  '#2A1D35',
+  '#2E1E19',
+  '#1D293B',
+] as const;
+
+export function buildShowcasePackageStorageKey(uid: string): string {
+  return `kora_showcase_package_v1_${String(uid || '').trim()}`;
+}
+
+export function isShowcasePackageUnlocked(
+  entitlement: ShowcasePackageEntitlement | null | undefined,
+): boolean {
+  return Boolean(
+    entitlement &&
+      entitlement.active === true &&
+      entitlement.packageId === KORA_SHOWCASE_PACKAGE_ID,
+  );
+}
+
+export function formatChannelTypeLabel(type: ChannelType): string {
+  switch (type) {
+    case 'voice':
+      return 'Sesli Oda';
+    case 'media':
+      return 'Medya';
+    case 'announcement':
+      return 'Duyuru';
+    case 'poll':
+      return 'Anket';
+    case 'forum':
+      return 'Forum';
+    default:
+      return 'Metin';
+  }
+}
+
+export function formatVoiceHeaderRoomMeta(
+  participantCount: number,
+  voiceLimit?: number | null,
+): string {
+  const safeCount = Math.max(0, Math.floor(participantCount));
+  const safeLimit = sanitizeVoiceLimit(voiceLimit);
+  return safeLimit ? `${safeCount} / ${safeLimit}` : `${safeCount}`;
+}
+
+export function buildFeaturedServerProjection(params: {
+  server: ServerSummary;
+  memberCount?: number;
+}): FeaturedServerEntry {
+  const { server } = params;
+  const safeMemberCount = Math.max(1, Math.floor(params.memberCount ?? 1));
+  const channelsSummary: FeaturedChannelSummary[] = (server.channels ?? [])
+    .slice(0, 20)
+    .map((ch) => ({
+      id: ch.id,
+      name: clampTextField(ch.name, 36, 'kanal'),
+      type: normalizeChannelType(ch.type),
+      topic: clampTextField(ch.topic, 120, ''),
+      voiceLimit: ch.type === 'voice' ? sanitizeVoiceLimit(ch.voiceLimit) : null,
+      readOnly: Boolean(ch.readOnly),
+    }));
+
+  const rolesSummary: FeaturedRoleSummary[] = sortServerRoles(server.roles ?? [])
+    .slice(0, 15)
+    .map((r) => ({
+      id: r.id,
+      name: clampTextField(r.name, 32, 'Rol'),
+      color: sanitizeHexColor(r.color, '#E8A33D'),
+    }));
+
+  return {
+    serverId: server.id,
+    name: clampTextField(server.name, 50, 'Sunucu'),
+    description: clampTextField(server.description, 240, ''),
+    iconText: clampTextField(server.iconText, 4, makeServerInitials(server.name)),
+    iconColor: sanitizeHexColor(server.iconColor, '#5B6BFF'),
+    avatarUrl:
+      typeof server.avatarUrl === 'string' &&
+      server.avatarUrl.trim().length > 0 &&
+      server.avatarUrl.length <= 150_000
+        ? server.avatarUrl
+        : null,
+    bannerUrl:
+      typeof server.bannerUrl === 'string' &&
+      server.bannerUrl.trim().length > 0 &&
+      server.bannerUrl.length <= 200_000
+        ? server.bannerUrl
+        : null,
+    bannerColor: sanitizeHexColor(server.bannerColor, DEFAULT_SERVER_BANNER_COLOR),
+    inviteCode: normalizeInviteCode(server.inviteCode),
+    ownerId: server.ownerId,
+    memberCount: safeMemberCount,
+    channelsSummary,
+    rolesSummary,
+    featured: server.featured !== false,
+    createdAt: typeof server.createdAt === 'number' ? server.createdAt : Date.now(),
+    updatedAt: Date.now(),
+  };
+}
+
+export function filterFeaturedServers(
+  entries: FeaturedServerEntry[],
+  searchQuery: string,
+  includeChannelNames = false,
+): FeaturedServerEntry[] {
+  const q = searchQuery.trim().toLowerCase();
+  return entries.filter((entry) => {
+    if (entry.featured === false) return false;
+    if (!q) return true;
+    if (entry.name.toLowerCase().includes(q)) return true;
+    if (entry.description.toLowerCase().includes(q)) return true;
+    if (includeChannelNames) {
+      if (entry.channelsSummary.some((c) => c.name.toLowerCase().includes(q))) return true;
+      if (entry.rolesSummary.some((r) => r.name.toLowerCase().includes(q))) return true;
+    }
+    return false;
+  });
+}
+
+

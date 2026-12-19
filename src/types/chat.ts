@@ -194,6 +194,8 @@ export interface VoiceParticipant {
   joinedAt: number;
 }
 
+export type NoiseSuppressionLevel = 'off' | 'balanced' | 'strong';
+
 export interface VoiceSettings {
   inputDeviceId: string;
   outputDeviceId: string;
@@ -201,6 +203,7 @@ export interface VoiceSettings {
   outputVolume: number; // 0..100
   echoCancellation: boolean;
   noiseSuppression: boolean;
+  noiseSuppressionLevel: NoiseSuppressionLevel;
   autoGainControl: boolean;
   vadSensitivity: number; // 0.005..0.08
   inputMode: 'vad' | 'ptt';
@@ -290,6 +293,10 @@ export interface ServerSummary {
   iconText: string;
   iconColor: string;
   avatarUrl: string | null;
+  bannerUrl?: string | null;
+  bannerColor?: string;
+  description?: string;
+  featured?: boolean;
   inviteCode: string;
   ownerId: string;
   visibility?: ServerVisibility;
@@ -297,6 +304,48 @@ export interface ServerSummary {
   channels: Channel[];
   roles?: ServerRole[];
   createdAt: number;
+}
+
+export interface FeaturedChannelSummary {
+  id: string;
+  name: string;
+  type: ChannelType;
+  topic: string;
+  voiceLimit: number | null;
+  readOnly?: boolean;
+}
+
+export interface FeaturedRoleSummary {
+  id: string;
+  name: string;
+  color: string;
+}
+
+export interface FeaturedServerEntry {
+  serverId: string;
+  name: string;
+  description: string;
+  iconText: string;
+  iconColor: string;
+  avatarUrl: string | null;
+  bannerUrl: string | null;
+  bannerColor: string;
+  inviteCode: string;
+  ownerId: string;
+  memberCount: number;
+  channelsSummary: FeaturedChannelSummary[];
+  rolesSummary: FeaturedRoleSummary[];
+  featured: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ShowcasePackageEntitlement {
+  userId: string;
+  packageId: string;
+  active: boolean;
+  unlockedAt: number;
+  updatedAt: number;
 }
 
 export interface DmThread {

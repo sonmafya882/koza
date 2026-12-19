@@ -1,6 +1,8 @@
 import {
   AudioLines,
   BarChart3,
+  Command,
+  Compass,
   Film,
   Lock,
   Megaphone,
@@ -28,7 +30,7 @@ import { PWAInstallButton } from './PWAInstallButton';
 import type { SettingsTabId } from './SettingsModal';
 
 interface ChatHeaderProps {
-  activeMode: 'dm' | 'server';
+  activeMode: 'dm' | 'server' | 'explore';
   dmSubView?: 'friends' | 'thread';
   channel: Channel | null;
   dmThread: DmThread | null;
@@ -42,6 +44,7 @@ interface ChatHeaderProps {
   discordDockedDesktop?: boolean;
   canManageChannels?: boolean;
   onOpenChannelSettings?: () => void;
+  onOpenQuickSwitcher?: () => void;
   activeVoiceChannel?: ActiveVoiceChannelInfo | null;
   voiceStageOpen?: boolean;
   onOpenVoiceStage?: () => void;
@@ -84,6 +87,7 @@ export function ChatHeader({
   discordDockedDesktop = false,
   canManageChannels = false,
   onOpenChannelSettings,
+  onOpenQuickSwitcher,
   activeVoiceChannel,
   voiceStageOpen = false,
   onOpenVoiceStage,
@@ -104,6 +108,7 @@ export function ChatHeader({
 }: ChatHeaderProps) {
   const showSearchInput =
     !voiceStageOpen &&
+    activeMode !== 'explore' &&
     ((activeMode === 'server' &&
       (channel?.type === 'text' || channel?.type === 'media' || channel?.type === 'announcement')) ||
       (activeMode === 'dm' && dmSubView === 'thread' && Boolean(dmThread)));
@@ -127,7 +132,22 @@ export function ChatHeader({
           </button>
         )}
 
-        {activeMode === 'server' && channel ? (
+        {activeMode === 'explore' ? (
+          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+            <span className="w-7 h-7 rounded-lg bg-[var(--kora-secondary-soft)] border border-[var(--kora-secondary)]/30 flex items-center justify-center shrink-0">
+              <Compass className="w-4 h-4 text-[var(--kora-secondary)]" />
+            </span>
+            <h1 className="font-display text-sm sm:text-base font-bold text-white truncate">
+              Öne Çıkarılanlar
+            </h1>
+            <span className="hidden md:inline text-zinc-600 shrink-0" aria-hidden="true">
+              ·
+            </span>
+            <p className="hidden md:block text-xs text-zinc-400 truncate">
+              Toplulukları keşfet ve tek tıkla katıl
+            </p>
+          </div>
+        ) : activeMode === 'server' && channel ? (
           <div className="flex items-center gap-2.5 min-w-0 flex-1">
             <span className="w-7 h-7 rounded-lg bg-[var(--kora-elevated)] border border-[var(--kora-hairline)] flex items-center justify-center shrink-0">
               {renderChannelHeaderIcon(channel.type)}
@@ -204,6 +224,22 @@ export function ChatHeader({
           </button>
         )}
 
+        {/* Quick Switcher (Ctrl+K) */}
+        {onOpenQuickSwitcher && (
+          <button
+            type="button"
+            data-testid="header-quick-switcher-btn"
+            onClick={onOpenQuickSwitcher}
+            aria-label="Hızlı Geçiş (Ctrl+K)"
+            title="Hızlı Geçiş (Ctrl+K)"
+            className="px-2.5 py-1.5 rounded-xl bg-[var(--kora-canvas)] hover:bg-white/[0.07] border border-[var(--kora-hairline)] text-xs text-zinc-400 hover:text-white flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+          >
+            <Command className="w-3.5 h-3.5 text-[var(--kora-accent)]" />
+            <span className="hidden xl:inline font-medium">Hızlı Geçiş</span>
+            <kbd className="hidden xl:inline text-[10px] font-mono-nums text-zinc-500">Ctrl+K</kbd>
+          </button>
+        )}
+
         {/* Search input */}
         {showSearchInput && (
           <div className="hidden lg:flex items-center relative">
@@ -250,8 +286,9 @@ export function ChatHeader({
         {/* Install PWA / Android */}
         <PWAInstallButton />
 
-        {/* Toggle member sidebar (hidden in Kora Topluluk) */}
+        {/* Toggle member sidebar (hidden in Kora Topluluk & Explore mode) */}
         {!hideMemberToggle &&
+          activeMode !== 'explore' &&
           (activeMode === 'server' || dmSubView === 'thread') &&
           !voiceStageOpen && (
             <button

@@ -1123,3 +1123,156 @@ test('tournament template, voice capacity limits, server visibility 250+ thresho
   assert.equal(fallback.emailVerified, true);
   assert.equal(fallback.online, true);
 });
+
+test('hasProfileDraftChanges and formatMemberSinceDate behave accurately', async () => {
+  const { hasProfileDraftChanges, formatMemberSinceDate } = await import('./chatLogic');
+
+  const saved = {
+    displayName: 'Kora Üyesi',
+    bio: 'Merhaba!',
+    avatarUrl: null,
+    bannerColor: '#171A21',
+    bannerUrl: null,
+    customStatus: 'Oyunda',
+    statusEmoji: '🎮',
+    profileTitle: 'Tasarımcı',
+    presenceStatus: 'online' as const,
+    accentColor: '#E8A33D',
+  };
+
+  assert.equal(
+    hasProfileDraftChanges(saved, {
+      ...saved,
+      displayName: ' Kora Üyesi ',
+      bannerColor: '#171a21',
+      accentColor: '#e8a33d',
+    }),
+    false,
+  );
+
+  assert.equal(
+    hasProfileDraftChanges(saved, {
+      ...saved,
+      displayName: 'Yeni Ad',
+    }),
+    true,
+  );
+
+  assert.equal(
+    hasProfileDraftChanges(saved, {
+      ...saved,
+      presenceStatus: 'dnd',
+    }),
+    true,
+  );
+
+  assert.equal(formatMemberSinceDate(null), '—');
+  assert.equal(formatMemberSinceDate(0), '—');
+  const formatted = formatMemberSinceDate(Date.UTC(2025, 4, 15, 12, 0, 0), 'en-US');
+  assert.match(formatted, /2025/);
+});
+
+test('featured server projection, filtering, showcase package unlock, and clean voice room meta work accurately', async () => {
+  const {
+    buildFeaturedServerProjection,
+    buildShowcasePackageStorageKey,
+    DEFAULT_SERVER_BANNER_COLOR,
+    filterFeaturedServers,
+    formatChannelTypeLabel,
+    formatVoiceHeaderRoomMeta,
+    isShowcasePackageUnlocked,
+    KORA_SHOWCASE_PACKAGE_ID,
+  } = await import('./chatLogic');
+
+  assert.equal(buildShowcasePackageStorageKey('u_9'), 'kora_showcase_package_v1_u_9');
+  assert.equal(isShowcasePackageUnlocked(null), false);
+  assert.equal(
+    isShowcasePackageUnlocked({
+      userId: 'u_9',
+      packageId: KORA_SHOWCASE_PACKAGE_ID,
+      active: false,
+      unlockedAt: 1,
+      updatedAt: 1,
+    }),
+    false,
+  );
+  assert.equal(
+    isShowcasePackageUnlocked({
+      userId: 'u_9',
+      packageId: KORA_SHOWCASE_PACKAGE_ID,
+      active: true,
+      unlockedAt: 1,
+      updatedAt: 1,
+    }),
+    true,
+  );
+
+  assert.equal(formatChannelTypeLabel('voice'), 'Sesli Oda');
+  assert.equal(formatChannelTypeLabel('forum'), 'Forum');
+  assert.equal(formatVoiceHeaderRoomMeta(3, 5), '3 / 5');
+  assert.equal(formatVoiceHeaderRoomMeta(2, null), '2');
+
+  const proj = buildFeaturedServerProjection({
+    server: {
+      id: 'srv_demo',
+      name: '  Kora Turnuva  ',
+      iconText: 'KT',
+      iconColor: '#E8A33D',
+      avatarUrl: null,
+      bannerUrl: null,
+      description: 'Haftalık turnuva ve sesli sohbet topluluğu.',
+      inviteCode: 'kora99',
+      ownerId: 'u_1',
+      channels: [
+        {
+          id: 'ch_1',
+          serverId: 'srv_demo',
+          name: 'genel',
+          topic: 'Sohbet',
+          type: 'text',
+          position: 0,
+          createdAt: 10,
+        },
+        {
+          id: 'ch_2',
+          serverId: 'srv_demo',
+          name: 'arena-ses',
+          topic: 'Maç',
+          type: 'voice',
+          voiceLimit: 5,
+          position: 1,
+          createdAt: 11,
+        },
+      ],
+      roles: [
+        {
+          id: 'rol_1',
+          serverId: 'srv_demo',
+          name: 'Kaptan',
+          color: '#2EC486',
+          position: 50,
+          createdAt: 1,
+        },
+      ],
+      createdAt: 1000,
+    },
+    memberCount: 14,
+  });
+
+  assert.equal(proj.serverId, 'srv_demo');
+  assert.equal(proj.name, 'Kora Turnuva');
+  assert.equal(proj.bannerColor, DEFAULT_SERVER_BANNER_COLOR);
+  assert.equal(proj.featured, true);
+  assert.equal(proj.inviteCode, 'KORA99');
+  assert.equal(proj.memberCount, 14);
+  assert.equal(proj.channelsSummary.length, 2);
+  assert.equal(proj.channelsSummary[1].voiceLimit, 5);
+  assert.equal(proj.rolesSummary[0].name, 'Kaptan');
+
+  const hiddenProj = { ...proj, serverId: 'srv_hidden', featured: false };
+  assert.equal(filterFeaturedServers([proj, hiddenProj], '').length, 1);
+  assert.equal(filterFeaturedServers([proj, hiddenProj], 'arena-ses', false).length, 0);
+  assert.equal(filterFeaturedServers([proj, hiddenProj], 'arena-ses', true).length, 1);
+});
+
+

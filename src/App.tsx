@@ -27,6 +27,7 @@ import { AuthScreen, type BlockedAccessInfo } from './components/AuthScreen';
 import { ChannelSidebar } from './components/ChannelSidebar';
 import { ChannelSettingsModal } from './components/ChannelSettingsModal';
 import { ChatHeader } from './components/ChatHeader';
+import { FeaturedServersView } from './components/FeaturedServersView';
 import { FriendsModal } from './components/FriendsModal';
 import { FriendsView } from './components/FriendsView';
 import { ForumChannelView } from './components/ForumChannelView';
@@ -44,10 +45,12 @@ import { PollChannelView } from './components/PollChannelView';
 import { BanMemberModal } from './components/BanMemberModal';
 import { ProfileCardModal } from './components/ProfileCardModal';
 import { QuickProfileTopDrawer } from './components/QuickProfileTopDrawer';
+import { QuickSwitcherModal } from './components/QuickSwitcherModal';
 import { ServerRail } from './components/ServerRail';
 import { ServerSettingsModal, type ServerSettingsTab } from './components/ServerSettingsModal';
 import { SettingsModal, type SettingsTabId } from './components/SettingsModal';
-import { VoiceStageView, type VoiceFloatingReaction } from './components/VoiceStageView';
+import { VoiceStageView } from './components/VoiceStageView';
+import { nextNoiseSuppressionLevel } from './utils/voiceDsp';
 import { auth, firestoreDb, resilientGetDoc } from './firebase';
 import { t } from './i18n/translations';
 import { useVoiceChat } from './hooks/useVoiceChat';
@@ -58,6 +61,7 @@ import type {
   ChannelType,
   ChatMessage,
   DmThread,
+  FeaturedServerEntry,
   ForumPost,
   ForumReply,
   FriendRelation,
@@ -67,6 +71,7 @@ import type {
   ServerBan,
   ServerInviteCard,
   ServerSummary,
+  ShowcasePackageEntitlement,
   StagedUpload,
   StreamSource,
   UserProfile,
@@ -85,6 +90,7 @@ import {
   DEFAULT_PROTECTED_SERVER_ID,
   doesMessageMentionUser,
   EMPTY_ROLE_PERMISSIONS,
+  formatVoiceHeaderRoomMeta,
   groupVoiceParticipantsByChannel,
   isAdminEmail,
   isSeededOrDemoMemberRecord,
@@ -115,9 +121,11 @@ import {
 } from './utils/chatLogic';
 import {
   acceptFriendInFirestore,
+  activateShowcasePackageInFirestore,
   banServerMemberInFirestore,
   deleteMessageInFirestore,
   editMessageInFirestore,
+  ensureCommunityFeaturedEntryInFirestore,
   ensurePresetRolesInFirestore,
   ensureUserWorkspaceBootstrap,
   joinServerByInviteCode,
@@ -131,7 +139,6 @@ import {
   removeFriendInFirestore,
   sendFriendRequestInFirestore,
   sendMessageInFirestore,
-  sendVoiceReactionInFirestore,
   sendVoiceSignalInFirestore,
   setTypingInFirestore,
   setUserOnlineStatus,
@@ -141,6 +148,7 @@ import {
   subscribeChannelPolls,
   subscribeDmMessages,
   subscribeDmThreads,
+  subscribeFeaturedServers,
   subscribeForumPosts,
   subscribeForumReplies,
   subscribeFriendships,
@@ -149,9 +157,9 @@ import {
   subscribeServerBans,
   subscribeServerMembers,
   subscribeServerVoiceParticipants,
+  subscribeShowcasePackage,
   subscribeTypingStatus,
   subscribeUserServers,
-  subscribeVoiceReactions,
   toggleMessageReactionInFirestore,
   unbanServerMemberInFirestore,
   updateMyProfileInFirestore,
@@ -193,11 +201,14 @@ export default function App() {
   const [isUserIdle, setIsUserIdle] = useState(false);
   const [presenceClockMs, setPresenceClockMs] = useState(() => Date.now());
 
-  const [activeMode, setActiveMode] = useState<'dm' | 'server'>('server');
+  const [activeMode, setActiveMode] = useState<'dm' | 'server' | 'explore'>('server');
   const [dmSubView, setDmSubView] = useState<'friends' | 'thread'>('thread');
   const [activeServerId, setActiveServerId] = useState<string | null>(null);
   const [activeChannelId, setActiveChannelId] = useState<string | null>(null);
   const [activeDmThreadId, setActiveDmThreadId] = useState<string | null>(null);
+  const [featuredServers, setFeaturedServers] = useState<FeaturedServerEntry[]>([]);
+  const [showcasePackage, setShowcasePackage] = useState<ShowcasePackageEntitlement | null>(null);
+  const [quickSwitcherOpen, setQuickSwitcherOpen] = useState(false);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [showMemberSidebar, setShowMemberSidebar] = useState(true);
@@ -306,7 +317,6 @@ export default function App() {
   const [voiceErrorBanner, setVoiceErrorBanner] = useState<string | null>(null);
   const [voiceStageOpen, setVoiceStageOpen] = useState(false);
   const [goLiveModalOpen, setGoLiveModalOpen] = useState(false);
-  const [voiceReactions, setVoiceReactions] = useState<VoiceFloatingReaction[]>([]);
 
   const voiceSignalHandlerRef = useRef<
     ((payload: { fromUserId: string; channelId: string; signal: WebRtcSignalPayload }) => void) | null
@@ -330,7 +340,7 @@ export default function App() {
   const wasInActiveVoiceRef = useRef<string | null>(null);
 
   const activeTargetRef = useRef<{
-    mode: 'dm' | 'server';
+    mode: 'dm' | 'server' | 'explore';
     channelId: string | null;
     dmThreadId: string | null;
   }>({
@@ -836,6 +846,8 @@ export default function App() {
       setRawDmThreads([]);
       setMembersByServerMap({});
       setRawFriends([]);
+      setFeaturedServers([]);
+      setShowcasePackage(null);
       setVoiceParticipantsByChannel({});
       voiceParticipantsByServerRef.current.clear();
       return;
@@ -924,12 +936,24 @@ export default function App() {
       voiceSignalHandlerRef.current?.(payload);
     });
 
+    const unsubFeatured = subscribeFeaturedServers((list) => {
+      setFeaturedServers(list);
+    });
+
+    const unsubShowcasePkg = subscribeShowcasePackage(uid, (ent) => {
+      setShowcasePackage(ent);
+    });
+
+    void ensureCommunityFeaturedEntryInFirestore();
+
     return () => {
       unsubSelfProfile();
       unsubServers();
       unsubDms();
       unsubFriends();
       unsubSignals();
+      unsubFeatured();
+      unsubShowcasePkg();
     };
   }, [currentUser?.id]);
 
@@ -1045,6 +1069,7 @@ export default function App() {
   // Subscribe to active channel messages, polls, forum posts, and typing indicators
   useEffect(() => {
     if (!currentUser) return;
+    if (activeMode === 'explore') return;
     if (activeMode === 'server' && (!activeServerId || !activeChannelId)) return;
     if (activeMode === 'dm' && (dmSubView === 'friends' || !activeDmThreadId)) return;
 
@@ -1291,24 +1316,6 @@ export default function App() {
     ? { id: activeVoiceChannel.id, serverId: activeVoiceChannel.serverId }
     : null;
 
-  // Subscribe to floating reactions while in a voice channel
-  useEffect(() => {
-    if (!currentUser || !activeVoiceChannel) {
-      setVoiceReactions([]);
-      return;
-    }
-    return subscribeVoiceReactions(
-      activeVoiceChannel.serverId,
-      activeVoiceChannel.id,
-      (reaction) => {
-        setVoiceReactions((prev) => [...prev.slice(-15), reaction]);
-        window.setTimeout(() => {
-          setVoiceReactions((prev) => prev.filter((item) => item.id !== reaction.id));
-        }, 3600);
-      },
-    );
-  }, [currentUser?.id, activeVoiceChannel?.id, activeVoiceChannel?.serverId]);
-
   // Play join/leave sound cues when other participants join or leave active voice room
   useEffect(() => {
     if (!activeVoiceChannel || !currentUser) {
@@ -1503,7 +1510,10 @@ export default function App() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setQuickSwitcherOpen((prev) => !prev);
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') {
         e.preventDefault();
         updateLeftPanelOpen(!leftPanelOpen);
       } else if (e.key === 'Escape' && leftPanelOpen && window.innerWidth < 768) {
@@ -1785,6 +1795,40 @@ export default function App() {
 
     setVoiceStageOpen(true);
     return true;
+  };
+
+  const handleSelectExplore = () => {
+    setActiveMode('explore');
+    setVoiceStageOpen(false);
+    setReplyTo(null);
+    setTypingMap(new Map());
+    closeOnMobileViewport();
+  };
+
+  const handleJoinFeaturedServer = async (entry: FeaturedServerEntry) => {
+    if (!currentUser) return;
+    const existing = servers.find((s) => s.id === entry.serverId);
+    if (existing) {
+      handleSelectServer(existing.id);
+      return;
+    }
+    const joined = await joinServerByInviteCode(currentUser, entry.inviteCode);
+    setServers((prev) => (prev.some((s) => s.id === joined.id) ? prev : [...prev, joined]));
+    setActiveMode('server');
+    setVoiceStageOpen(false);
+    setActiveServerId(joined.id);
+    if (joined.channels.length > 0) {
+      const firstNonVoice = joined.channels.find((c) => c.type !== 'voice') ?? joined.channels[0];
+      setActiveChannelId(firstNonVoice.id);
+    } else {
+      setActiveChannelId(null);
+    }
+  };
+
+  const handleActivateShowcasePackage = async () => {
+    if (!currentUser) return;
+    const ent = await activateShowcasePackageInFirestore(currentUser.id);
+    setShowcasePackage(ent);
   };
 
   const handleSelectDmHome = () => {
@@ -2427,9 +2471,7 @@ export default function App() {
       ? 'Yeniden bağlanıyor...'
       : voiceConnectionState === 'connecting'
         ? 'Bağlanıyor...'
-        : voiceTransportMode === 'relay'
-          ? 'Bağlı · Aktarım'
-          : 'Bağlı';
+        : 'Ses Bağlı';
 
   const rootSurfaceClass =
     appPreferences.themeSurface === 'midnight'
@@ -2447,7 +2489,10 @@ export default function App() {
   );
 
   const isDiscordLayout = appPreferences.sidebarLayout === 'discord';
-  const hideMembersForCommunity = shouldHideServerMembers(activeMode, activeServer?.id);
+  const hideMembersForCommunity = shouldHideServerMembers(
+    activeMode === 'server' ? 'server' : 'dm',
+    activeServer?.id,
+  );
   const canManageActiveChannels = Boolean(
     activeServer &&
       (activeServerPermissions.administrator || activeServerPermissions.manageChannels),
@@ -2508,6 +2553,7 @@ export default function App() {
       void handleToggleVoiceServerMute(srvId, uid, nextMuted),
     width: channelSidebarWidth,
     onSelectDmHome: handleSelectDmHome,
+    onSelectExplore: handleSelectExplore,
     onSelectFriendsView: handleSelectFriendsView,
     onSelectServer: handleSelectServer,
     onOpenServerModal: () => setServerModalOpen(true),
@@ -2600,6 +2646,7 @@ export default function App() {
             activeMode={activeMode}
             activeServerId={activeServerId}
             onSelectDmHome={handleSelectDmHome}
+            onSelectExplore={handleSelectExplore}
             onSelectServer={handleSelectServer}
             onOpenServerModal={() => setServerModalOpen(true)}
             onOpenServerSettings={(srvId) => {
@@ -2697,6 +2744,7 @@ export default function App() {
                   })
               : undefined
           }
+          onOpenQuickSwitcher={() => setQuickSwitcherOpen(true)}
           activeVoiceChannel={activeVoiceChannel}
           voiceStageOpen={effectiveVoiceStageOpen}
           onOpenVoiceStage={() => setVoiceStageOpen(true)}
@@ -2721,23 +2769,24 @@ export default function App() {
             <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 flex-1">
               {activeVoiceChannel && (
                 <>
-                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#2EC486] min-w-0">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--kora-secondary)] min-w-0">
                     <AudioLines className="w-3.5 h-3.5 shrink-0" />
                     <span className="truncate">{activeVoiceChannel.name}</span>
                   </span>
                   <span className="hidden sm:inline text-zinc-600 shrink-0" aria-hidden="true">
                     ·
                   </span>
-                  <span className="text-[11px] font-medium text-[#7CE5B5] shrink-0 whitespace-nowrap">
+                  <span className="text-[11px] font-medium text-[var(--kora-secondary)] shrink-0 whitespace-nowrap">
                     {voiceStatusLabel}
                   </span>
                   <span className="hidden sm:inline text-zinc-600 shrink-0" aria-hidden="true">
                     ·
                   </span>
                   <span className="text-[11px] sm:text-xs text-zinc-400 font-mono-nums shrink-0 whitespace-nowrap">
-                    {voiceParticipantsByChannel[activeVoiceChannel.id]?.length ?? 1}
-                    {activeVoiceChannel.voiceLimit ? `/${activeVoiceChannel.voiceLimit}` : ''}
-                    <span className="hidden sm:inline"> katılımcı</span>
+                    {formatVoiceHeaderRoomMeta(
+                      voiceParticipantsByChannel[activeVoiceChannel.id]?.length ?? 1,
+                      activeVoiceChannel.voiceLimit,
+                    )}
                   </span>
                 </>
               )}
@@ -2756,7 +2805,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => void unlockAudioPlayback()}
-                  className="px-2.5 py-1 rounded-lg bg-[#E8A33D] hover:bg-[#F2B452] text-[#0C0D10] text-xs font-bold flex items-center gap-1 whitespace-nowrap transition-colors"
+                  className="px-2.5 py-1 rounded-lg bg-[var(--kora-accent)] hover:bg-[var(--kora-accent-hover)] text-[var(--kora-accent-fg)] text-xs font-bold flex items-center gap-1 whitespace-nowrap transition-colors cursor-pointer"
                 >
                   <Volume2 className="w-3.5 h-3.5 shrink-0" />
                   <span>Sesi Etkinleştir</span>
@@ -2767,7 +2816,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => void retryMicrophone()}
-                  className="px-2.5 py-1 rounded-lg bg-[#2EC486] hover:bg-[#38D493] text-[#08120E] text-xs font-bold flex items-center gap-1 whitespace-nowrap transition-colors"
+                  className="px-2.5 py-1 rounded-lg bg-[var(--kora-secondary)] hover:opacity-90 text-[#04141c] text-xs font-bold flex items-center gap-1 whitespace-nowrap transition-opacity cursor-pointer"
                 >
                   <Mic className="w-3.5 h-3.5 shrink-0" />
                   <span>Mikrofonu Bağla</span>
@@ -2786,8 +2835,8 @@ export default function App() {
                     title="Kendi sesini kulaklıktan canlı duy"
                     className={`px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer ${
                       voiceSettings.selfMonitor
-                        ? 'bg-[#E8A33D] text-[#0C0D10]'
-                        : 'bg-[#1E2129] text-zinc-200 hover:bg-[#282C36]'
+                        ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-fg)]'
+                        : 'bg-[var(--kora-elevated)] text-zinc-200 hover:bg-white/[0.1]'
                     }`}
                   >
                     <Volume2 className="w-3.5 h-3.5 shrink-0" />
@@ -2803,7 +2852,7 @@ export default function App() {
                     className={`px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer ${
                       isStreaming
                         ? 'bg-rose-500 text-white hover:bg-rose-400'
-                        : 'bg-[#2EC486]/15 text-[#7CE5B5] hover:bg-[#2EC486]/25 border border-[#2EC486]/35'
+                        : 'bg-[var(--kora-secondary-soft)] text-[var(--kora-secondary)] hover:opacity-90 border border-[var(--kora-secondary)]/35'
                     }`}
                   >
                     {isStreaming ? (
@@ -2827,12 +2876,12 @@ export default function App() {
                           : 'Mikrofonu kapat'
                     }
                     title={voiceServerMuted ? 'Yetkili tarafından seste susturuldunuz' : undefined}
-                    className={`px-2.5 py-1 rounded-lg text-xs font-medium flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+                    className={`px-2.5 py-1 rounded-lg text-xs font-medium flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer ${
                       voiceServerMuted
                         ? 'bg-rose-500/25 text-rose-200 cursor-not-allowed'
                         : voiceMuted
                           ? 'bg-rose-500/20 text-rose-200 hover:bg-rose-500/30'
-                          : 'bg-[#1E2129] text-zinc-200 hover:bg-[#282C36]'
+                          : 'bg-[var(--kora-elevated)] text-zinc-200 hover:bg-white/[0.1]'
                     }`}
                   >
                     {voiceMuted || voiceServerMuted ? (
@@ -2849,10 +2898,10 @@ export default function App() {
                     type="button"
                     onClick={toggleVoiceDeafen}
                     aria-label={voiceDeafened ? 'Kulaklığı aç' : 'Kulaklığı kapat'}
-                    className={`px-2.5 py-1 rounded-lg text-xs font-medium flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+                    className={`px-2.5 py-1 rounded-lg text-xs font-medium flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer ${
                       voiceDeafened
                         ? 'bg-rose-500/20 text-rose-200 hover:bg-rose-500/30'
-                        : 'bg-[#1E2129] text-zinc-200 hover:bg-[#282C36]'
+                        : 'bg-[var(--kora-elevated)] text-zinc-200 hover:bg-white/[0.1]'
                     }`}
                   >
                     {voiceDeafened ? (
@@ -2870,7 +2919,7 @@ export default function App() {
                     onClick={() => openSettingsModal('voice')}
                     aria-label="Ses ayarlarını aç"
                     title="Ses ayarları"
-                    className="p-1.5 rounded-lg bg-[#1E2129] hover:bg-[#282C36] text-zinc-300 hover:text-white transition-colors"
+                    className="p-1.5 rounded-lg bg-[var(--kora-elevated)] hover:bg-white/[0.1] text-zinc-300 hover:text-white transition-colors cursor-pointer"
                   >
                     <Settings className="w-3.5 h-3.5" />
                   </button>
@@ -2919,7 +2968,6 @@ export default function App() {
             connectionState={voiceConnectionState}
             transportMode={voiceTransportMode}
             audioPlaybackBlocked={audioPlaybackBlocked}
-            reactions={voiceReactions}
             isStreaming={isStreaming}
             streamSource={streamSource}
             streamStartedAt={streamStartedAt}
@@ -2932,9 +2980,17 @@ export default function App() {
             canMuteVoice={activeVoicePermissions.administrator || activeVoicePermissions.muteVoice}
             canBanMembers={activeVoicePermissions.administrator || activeVoicePermissions.banMembers}
             selfMonitor={voiceSettings.selfMonitor}
+            noiseSuppressionLevel={voiceSettings.noiseSuppressionLevel}
             localMicLevel={localMicLevel}
             onToggleSelfMonitor={() =>
               void updateVoiceSettings({ selfMonitor: !voiceSettings.selfMonitor })
+            }
+            onCycleNoiseSuppression={() =>
+              void updateVoiceSettings({
+                noiseSuppressionLevel: nextNoiseSuppressionLevel(
+                  voiceSettings.noiseSuppressionLevel,
+                ),
+              })
             }
             canModerateUser={(uid) =>
               canModerateMemberInServer(activeVoiceChannel.serverId, uid, 'kickVoice') ||
@@ -2963,16 +3019,18 @@ export default function App() {
             onLeave={handleLeaveVoiceChannelUi}
             onBackToChat={() => setVoiceStageOpen(false)}
             onOpenVoiceSettings={() => openSettingsModal('voice')}
-            onSendReaction={(emoji) =>
-              void sendVoiceReactionInFirestore(
-                activeVoiceChannel.serverId,
-                activeVoiceChannel.id,
-                currentUser.id,
-                emoji,
-              )
-            }
             onOpenProfile={handleOpenProfileById}
             directoryUsers={[currentUser, ...coMembersWithPresence]}
+          />
+        ) : activeMode === 'explore' ? (
+          <FeaturedServersView
+            featuredServers={featuredServers}
+            joinedServers={servers}
+            showcasePackage={showcasePackage}
+            onJoinFeaturedServer={handleJoinFeaturedServer}
+            onOpenJoinedServer={handleSelectServer}
+            onActivateShowcasePackage={handleActivateShowcasePackage}
+            onOpenCreateServer={() => setServerModalOpen(true)}
           />
         ) : activeMode === 'dm' && dmSubView === 'friends' ? (
           <FriendsView
@@ -3116,7 +3174,7 @@ export default function App() {
               onSendMessage={handleSendMessage}
               onSendGif={handleSendGif}
               enterToSend={appPreferences.enterToSend}
-              activeMode={activeMode}
+              activeMode={activeMode === 'server' ? 'server' : 'dm'}
               disabledReason={composerWriteCheck.allowed ? null : composerWriteCheck.reason}
               language={appPreferences.language}
               mentionMembers={
@@ -3148,7 +3206,7 @@ export default function App() {
         hasActiveConversation &&
         !effectiveVoiceStageOpen && (
           <MemberSidebar
-            activeMode={activeMode}
+            activeMode={activeMode === 'server' ? 'server' : 'dm'}
             members={serverMembers}
             serverRoles={activeServer?.roles ?? []}
             canManageRoles={canManageActiveServerRoles}
@@ -3200,7 +3258,7 @@ export default function App() {
               className="fixed inset-0 z-30 bg-black/60 lg:hidden"
             />
             <MemberSidebar
-              activeMode={activeMode}
+              activeMode={activeMode === 'server' ? 'server' : 'dm'}
               members={serverMembers}
               serverRoles={activeServer?.roles ?? []}
               canManageRoles={canManageActiveServerRoles}
@@ -3253,6 +3311,7 @@ export default function App() {
         open={serverModalOpen}
         currentUser={currentUser}
         initialInviteCode={pendingUrlInviteCode}
+        onOpenExplore={handleSelectExplore}
         onClose={() => {
           setServerModalOpen(false);
           setPendingUrlInviteCode('');
@@ -3450,6 +3509,7 @@ export default function App() {
         serverRoles={activeMode === 'server' ? (activeServer?.roles ?? []) : []}
         currentUserId={currentUser.id}
         friends={friends}
+        language={appPreferences.language}
         voiceParticipant={
           activeMode === 'server' && activeServerId && profileCardUser
             ? (Object.values(voiceParticipantsByChannel)
@@ -3516,6 +3576,35 @@ export default function App() {
         onClearError={dismissStreamError}
         onClose={() => setGoLiveModalOpen(false)}
         onStartBroadcast={handleStartBroadcast}
+      />
+
+      <QuickSwitcherModal
+        open={quickSwitcherOpen}
+        servers={servers}
+        dmThreads={dmThreads}
+        onClose={() => setQuickSwitcherOpen(false)}
+        onSelectExplore={handleSelectExplore}
+        onSelectFriends={handleSelectFriendsView}
+        onSelectServer={handleSelectServer}
+        onSelectChannel={(srvId, ch) => {
+          setActiveMode('server');
+          setVoiceStageOpen(false);
+          setActiveServerId(srvId);
+          setActiveChannelId(ch.id);
+          setActiveDmThreadId(null);
+        }}
+        onJoinVoiceChannel={(srvId, ch) => {
+          const srv = servers.find((s) => s.id === srvId);
+          setActiveMode('server');
+          setActiveServerId(srvId);
+          if (!checkVoiceRoomCapacity(ch)) return;
+          setVoiceErrorBanner(null);
+          playUiCue('voice_join');
+          void joinVoiceChannel(ch, srv?.name || 'Sunucu');
+          setVoiceStageOpen(true);
+        }}
+        onSelectDmThread={handleSelectDmThread}
+        onOpenSettings={(tab) => openSettingsModal(tab || 'profile')}
       />
 
       <OfflineIndicator />

@@ -1,15 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
-import { MessageCircle, PanelLeftClose, Plus } from 'lucide-react';
+import { Compass, MessageCircle, PanelLeftClose, Plus } from 'lucide-react';
 import { motion } from 'motion/react';
 import type { ServerSummary } from '../types/chat';
 import { KoraBrandMark } from './KoraBrandMark';
 
 interface ServerRailProps {
   servers: ServerSummary[];
-  activeMode: 'dm' | 'server';
+  activeMode: 'dm' | 'server' | 'explore';
   activeServerId: string | null;
   orientation?: 'horizontal' | 'vertical';
   onSelectDmHome: () => void;
+  onSelectExplore?: () => void;
   onSelectServer: (serverId: string) => void;
   onOpenServerModal: () => void;
   onOpenServerSettings?: (serverId: string) => void;
@@ -24,6 +25,7 @@ export function ServerRail({
   activeServerId,
   orientation = 'horizontal',
   onSelectDmHome,
+  onSelectExplore,
   onSelectServer,
   onOpenServerModal,
   onOpenServerSettings,
@@ -91,6 +93,35 @@ export function ServerRail({
             )}
           </motion.button>
         </div>
+
+        {/* Featured Servers / Öne Çıkarılanlar */}
+        {onSelectExplore && (
+          <div className="relative flex items-center justify-center w-full">
+            {activeMode === 'explore' && (
+              <span
+                aria-hidden="true"
+                className="absolute left-0 w-1 h-7 rounded-r-full bg-[var(--kora-secondary)]"
+              />
+            )}
+            <motion.button
+              type="button"
+              data-testid="rail-explore-btn"
+              whileHover={{ scale: 1.05 }}
+              whileTap={{ scale: 0.93 }}
+              onClick={onSelectExplore}
+              aria-label="Öne Çıkarılan Sunucular"
+              title="Öne Çıkarılanlar"
+              aria-pressed={activeMode === 'explore'}
+              className={`w-11 h-11 flex items-center justify-center transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kora-secondary)] cursor-pointer ${
+                activeMode === 'explore'
+                  ? 'rounded-2xl bg-[var(--kora-secondary)] text-[#041410] shadow-[0_8px_22px_-6px_var(--kora-accent-glow)]'
+                  : 'rounded-[18px] hover:rounded-2xl bg-[var(--kora-surface)] text-[var(--kora-secondary)] hover:bg-[var(--kora-secondary-soft)] border border-[var(--kora-hairline)]'
+              }`}
+            >
+              <Compass className="w-5 h-5" />
+            </motion.button>
+          </div>
+        )}
 
         <span className="w-7 h-px bg-[var(--kora-hairline)] shrink-0" aria-hidden="true" />
 
@@ -204,6 +235,26 @@ export function ServerRail({
         >
           <MessageCircle className="w-4 h-4" />
         </motion.button>
+
+        {onSelectExplore && (
+          <motion.button
+            type="button"
+            data-testid="rail-explore-btn-horizontal"
+            whileHover={{ scale: 1.06 }}
+            whileTap={{ scale: 0.92 }}
+            onClick={onSelectExplore}
+            aria-label="Öne Çıkarılan Sunucular"
+            title="Öne Çıkarılanlar"
+            aria-pressed={activeMode === 'explore'}
+            className={`relative w-9 h-9 rounded-xl shrink-0 flex items-center justify-center transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kora-secondary)] cursor-pointer ${
+              activeMode === 'explore'
+                ? 'bg-[var(--kora-secondary)] text-[#041410]'
+                : 'bg-[var(--kora-surface)] text-[var(--kora-secondary)] hover:bg-[var(--kora-secondary-soft)] border border-[var(--kora-hairline)]'
+            }`}
+          >
+            <Compass className="w-4 h-4" />
+          </motion.button>
+        )}
 
         <span className="w-px h-5 bg-[var(--kora-hairline)] shrink-0 mx-0.5" aria-hidden="true" />
 

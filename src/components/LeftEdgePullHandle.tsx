@@ -1,9 +1,9 @@
 import { useRef, type PointerEvent } from 'react';
-import { ChevronRight, MessageCircle } from 'lucide-react';
+import { ChevronRight, Compass, MessageCircle } from 'lucide-react';
 import type { ServerSummary } from '../types/chat';
 
 interface LeftEdgePullHandleProps {
-  activeMode: 'dm' | 'server';
+  activeMode: 'dm' | 'server' | 'explore';
   activeServer: ServerSummary | null;
   wsConnected: boolean;
   isDragging: boolean;
@@ -61,6 +61,8 @@ export function LeftEdgePullHandle({
       <div className="w-5 h-5 rounded-lg overflow-hidden bg-[var(--kora-elevated)] border border-white/10 flex items-center justify-center shrink-0">
         {activeMode === 'dm' ? (
           <MessageCircle className="w-3 h-3 text-[var(--kora-accent)]" />
+        ) : activeMode === 'explore' ? (
+          <Compass className="w-3 h-3 text-[var(--kora-secondary)]" />
         ) : activeServer?.avatarUrl ? (
           <img
             src={activeServer.avatarUrl}

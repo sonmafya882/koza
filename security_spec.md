@@ -11,6 +11,8 @@
 8. **Query Enforcer & Anti-Shadow-Update**: No blanket `allow list: if isSignedIn()` rules exist. All `create` rules enforce `keys().hasAll(...) && keys().hasOnly(...)` and all `update` rules run the full entity validator plus `affectedKeys().hasOnly(...)`.
 9. **Private Friends-Only Access Gate**: Every workspace read/write requires `isApprovedUser()`, meaning either `isAdmin()` (`email_verified == true && email.lower() == 'sonmafya882@gmail.com'`) or an existing `/allowed_emails/{emailLower}` record.
 10. **Atomic Single-Use Invite Redemption**: Non-admin users can only self-register in `/allowed_emails/{ownEmail}` via an atomic batch that simultaneously transitions an `'active'` `/access_invites/{code}` doc to `'used'` (`getAfter` + `existsAfter`).
+11. **Featured Discovery Hub Isolation**: `/featured_servers/{serverId}` lists only `featured == true` non-PII server showcase projections and grants writes exclusively to verified server owners or permissioned server/channel/role managers.
+12. **Owner-Only Showcase Entitlements**: `/showcase_packages/{userId}` restricts `get`, `create`, and `update` strictly to `isOwner(userId)` with `list` and `delete` denied.
 
 ## 2. The "Dirty Dozen" Adversarial Payloads (Must Return PERMISSION_DENIED)
 1. **Unauthenticated Access**: `GET /public_profiles/uid_alice` or `LIST /dm_threads` with `auth == null` -> `PERMISSION_DENIED`.

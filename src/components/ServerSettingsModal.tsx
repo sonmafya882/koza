@@ -4,10 +4,13 @@ import {
   Ban,
   BarChart3,
   Check,
+  Compass,
   Copy,
+  Eye,
+  EyeOff,
   Film,
-  Globe,
   Hash,
+  ImagePlus,
   Lock,
   Megaphone,
   MessagesSquare,
@@ -33,16 +36,17 @@ import type {
   ServerVisibility,
   UserProfile,
 } from '../types/chat';
+import { SERVER_BANNER_PRESETS } from '../utils/bannerAssets';
 import {
   canDeleteServer,
   DEFAULT_PROTECTED_SERVER_ID,
+  DEFAULT_SERVER_BANNER_COLOR,
   isAdminEmail,
-  isPublicCommunityThresholdMet,
   makeServerInitials,
   matchesServerDeleteConfirmation,
   normalizeServerVisibility,
-  PUBLIC_DIRECTORY_MIN_MEMBERS,
   sanitizeServerMemberLimit,
+  SERVER_BANNER_SWATCHES,
   SERVER_MEMBER_LIMIT_PRESETS,
 } from '../utils/chatLogic';
 import { deleteServerInFirestore, updateServerInFirestore } from '../utils/firebaseData';
@@ -69,6 +73,10 @@ interface ServerSettingsModalProps {
       iconText: string;
       iconColor: string;
       avatarUrl: string | null;
+      bannerUrl?: string | null;
+      bannerColor?: string;
+      description?: string;
+      featured?: boolean;
       visibility?: ServerVisibility;
       memberLimit?: number | null;
     },
@@ -95,11 +103,11 @@ const SERVER_COLOR_SWATCHES = [
 ];
 
 function renderChannelTypeIcon(type: ChannelType) {
-  if (type === 'voice') return <AudioLines className="w-4 h-4 text-[#2EC486]" />;
-  if (type === 'media') return <Film className="w-4 h-4 text-[#E8A33D]" />;
-  if (type === 'announcement') return <Megaphone className="w-4 h-4 text-[#E8A33D]" />;
-  if (type === 'poll') return <BarChart3 className="w-4 h-4 text-[#2EC486]" />;
-  if (type === 'forum') return <MessagesSquare className="w-4 h-4 text-[#38BDF8]" />;
+  if (type === 'voice') return <AudioLines className="w-4 h-4 text-[var(--kora-secondary)]" />;
+  if (type === 'media') return <Film className="w-4 h-4 text-[var(--kora-accent)]" />;
+  if (type === 'announcement') return <Megaphone className="w-4 h-4 text-[var(--kora-accent)]" />;
+  if (type === 'poll') return <BarChart3 className="w-4 h-4 text-[var(--kora-secondary)]" />;
+  if (type === 'forum') return <MessagesSquare className="w-4 h-4 text-[var(--kora-accent)]" />;
   return <MessageSquareText className="w-4 h-4 text-zinc-300" />;
 }
 
@@ -126,9 +134,13 @@ export function ServerSettingsModal({
 }: ServerSettingsModalProps) {
   const [activeTab, setActiveTab] = useState<ServerSettingsTab>(initialTab);
   const [name, setName] = useState('');
+  const [description, setDescription] = useState('');
   const [iconColor, setIconColor] = useState('#E8A33D');
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
-  const [visibility, setVisibility] = useState<ServerVisibility>('private');
+  const [bannerUrl, setBannerUrl] = useState<string | null>(null);
+  const [bannerColor, setBannerColor] = useState<string>(DEFAULT_SERVER_BANNER_COLOR);
+  const [featured, setFeatured] = useState(true);
+  const [visibility, setVisibility] = useState<ServerVisibility>('public');
   const [memberLimit, setMemberLimit] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -143,8 +155,12 @@ export function ServerSettingsModal({
     if (open && server) {
       setActiveTab(initialTab);
       setName(server.name);
+      setDescription(server.description || '');
       setIconColor(server.iconColor || '#E8A33D');
       setAvatarUrl(server.avatarUrl || null);
+      setBannerUrl(server.bannerUrl || null);
+      setBannerColor(server.bannerColor || DEFAULT_SERVER_BANNER_COLOR);
+      setFeatured(server.featured !== false);
       setVisibility(normalizeServerVisibility(server.visibility));
       setMemberLimit(sanitizeServerMemberLimit(server.memberLimit));
       setFeedback(null);
@@ -193,6 +209,22 @@ export function ServerSettingsModal({
     }
   };
 
+  const handleBannerFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !canManageServer) return;
+    setFeedback(null);
+    try {
+      const dataUrl = await uploadProfileImageDataUrl(file, 'banner');
+      setBannerUrl(dataUrl);
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Sunucu banner görseli yüklenemedi.',
+      });
+    }
+  };
+
   const handleSaveOverview = async (e: FormEvent) => {
     e.preventDefault();
     if (!canManageServer || saving) return;
@@ -201,8 +233,12 @@ export function ServerSettingsModal({
     try {
       const updated = await updateServerInFirestore(server.id, {
         name: name.trim(),
+        description: description.trim(),
         iconColor,
         avatarUrl,
+        bannerUrl,
+        bannerColor,
+        featured,
         visibility,
         memberLimit,
       });
@@ -455,23 +491,189 @@ export function ServerSettingsModal({
                       </div>
                     </div>
 
-                    {/* Server Name */}
-                    <div>
-                      <label
-                        htmlFor="srv-settings-name"
-                        className="block text-xs font-semibold text-zinc-300 mb-1.5"
+                    {/* Server Name & Short Description */}
+                    <div className="space-y-3">
+                      <div>
+                        <label
+                          htmlFor="srv-settings-name"
+                          className="block text-xs font-semibold text-zinc-300 mb-1.5"
+                        >
+                          Sunucu Adı
+                        </label>
+                        <input
+                          id="srv-settings-name"
+                          type="text"
+                          maxLength={50}
+                          disabled={!canManageServer}
+                          value={name}
+                          onChange={(e) => setName(e.target.value)}
+                          className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)] text-sm text-white placeholder:text-zinc-500 disabled:opacity-60 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kora-accent)]"
+                        />
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="srv-settings-desc"
+                          className="block text-xs font-semibold text-zinc-300 mb-1.5"
+                        >
+                          Sunucu Açıklaması
+                        </label>
+                        <textarea
+                          id="srv-settings-desc"
+                          rows={2}
+                          maxLength={240}
+                          disabled={!canManageServer}
+                          value={description}
+                          onChange={(e) => setDescription(e.target.value)}
+                          placeholder="Topluluğunu kısaca tanıt..."
+                          className="w-full px-3.5 py-2 rounded-xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)] text-xs text-white placeholder:text-zinc-500 disabled:opacity-60 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kora-accent)] resize-none"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Server Banner (Kapak Fotoğrafı) */}
+                    <div
+                      data-testid="server-banner-settings-card"
+                      className="p-4 rounded-2xl bg-[#0E1014] border border-white/10 space-y-3.5"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div className="text-xs font-semibold text-white">
+                            Sunucu Bannerı (Kapak Görseli)
+                          </div>
+                          <p className="text-[11px] text-zinc-400">
+                            Kanal listesi üstünde ve Öne Çıkarılanlar vitrininde görünür.
+                          </p>
+                        </div>
+                        {canManageServer && (
+                          <div className="flex items-center gap-2">
+                            <label className="px-3 py-1.5 rounded-xl bg-[#1E222C] hover:bg-[#272C38] border border-white/10 text-xs font-semibold text-zinc-200 flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap">
+                              <ImagePlus className="w-3.5 h-3.5 text-[var(--kora-accent)]" />
+                              <span>Kapak Yükle</span>
+                              <input
+                                type="file"
+                                accept="image/*"
+                                onChange={handleBannerFileChange}
+                                className="hidden"
+                              />
+                            </label>
+                            {bannerUrl && (
+                              <button
+                                type="button"
+                                onClick={() => setBannerUrl(null)}
+                                className="px-3 py-1.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-xs font-medium text-rose-300 flex items-center gap-1.5 transition-colors cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                <span>Kaldır</span>
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      <div
+                        className="relative h-28 rounded-xl overflow-hidden border border-white/10"
+                        style={{ backgroundColor: bannerColor }}
                       >
-                        Sunucu Adı
-                      </label>
-                      <input
-                        id="srv-settings-name"
-                        type="text"
-                        maxLength={50}
-                        disabled={!canManageServer}
-                        value={name}
-                        onChange={(e) => setName(e.target.value)}
-                        className="w-full px-3.5 py-2.5 rounded-xl bg-[#0C0D10] border border-white/10 text-sm text-white placeholder:text-zinc-500 disabled:opacity-60 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E8A33D]"
-                      />
+                        {bannerUrl ? (
+                          <img
+                            src={bannerUrl}
+                            alt={`${name || server.name} banner`}
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <div
+                            className="w-full h-full"
+                            style={{
+                              backgroundImage: `linear-gradient(135deg, ${bannerColor} 0%, ${iconColor}33 100%)`,
+                            }}
+                          />
+                        )}
+                        <div
+                          aria-hidden="true"
+                          className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/25 to-transparent"
+                        />
+                        <div className="absolute inset-x-3.5 bottom-2.5 flex items-center gap-2.5">
+                          <div
+                            className="w-8 h-8 rounded-lg flex items-center justify-center font-display font-bold text-xs text-white border border-white/20 shrink-0"
+                            style={{ backgroundColor: iconColor }}
+                          >
+                            {avatarUrl ? (
+                              <img
+                                src={avatarUrl}
+                                alt=""
+                                className="w-full h-full object-cover rounded-lg"
+                              />
+                            ) : (
+                              <span>{previewInitials}</span>
+                            )}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-xs font-bold text-white truncate">
+                              {name || server.name}
+                            </div>
+                            {description.trim() && (
+                              <div className="text-[10px] text-zinc-300 truncate">
+                                {description.trim()}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      {canManageServer && (
+                        <div className="space-y-2.5">
+                          <div className="grid grid-cols-4 gap-2">
+                            {SERVER_BANNER_PRESETS.map((preset) => {
+                              const selected = bannerUrl === preset.url;
+                              return (
+                                <button
+                                  key={preset.id}
+                                  type="button"
+                                  onClick={() => {
+                                    setBannerUrl(preset.url);
+                                    setBannerColor(preset.accentColor);
+                                  }}
+                                  title={preset.label}
+                                  className={`relative h-10 rounded-lg overflow-hidden border transition-all cursor-pointer ${
+                                    selected
+                                      ? 'border-[var(--kora-accent)] ring-2 ring-[var(--kora-accent-glow)]'
+                                      : 'border-white/10 opacity-80 hover:opacity-100'
+                                  }`}
+                                >
+                                  <img
+                                    src={preset.url}
+                                    alt={preset.label}
+                                    className="w-full h-full object-cover"
+                                  />
+                                  {selected && (
+                                    <span className="absolute right-1 bottom-1 w-3.5 h-3.5 rounded-full bg-[var(--kora-accent)] text-[var(--kora-accent-fg)] flex items-center justify-center">
+                                      <Check className="w-2.5 h-2.5" />
+                                    </span>
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-[11px] text-zinc-400 mr-1">Arka plan rengi:</span>
+                            {SERVER_BANNER_SWATCHES.map((c) => (
+                              <button
+                                key={c}
+                                type="button"
+                                onClick={() => setBannerColor(c)}
+                                aria-label={`Banner arka plan rengi ${c}`}
+                                style={{ backgroundColor: c }}
+                                className={`w-6 h-6 rounded-lg border transition-transform cursor-pointer ${
+                                  bannerColor === c
+                                    ? 'border-white scale-110'
+                                    : 'border-white/15 opacity-80 hover:opacity-100'
+                                }`}
+                              />
+                            ))}
+                          </div>
+                        </div>
+                      )}
                     </div>
 
                     {/* Color Swatches */}
@@ -490,7 +692,7 @@ export function ServerSettingsModal({
                             style={{ backgroundColor: c }}
                             className={`w-8 h-8 rounded-xl transition-transform ${
                               iconColor === c ? 'ring-2 ring-white scale-105' : 'opacity-75 hover:opacity-100'
-                            } disabled:cursor-not-allowed`}
+                            } disabled:cursor-not-allowed cursor-pointer`}
                           />
                         ))}
                         <input
@@ -504,75 +706,75 @@ export function ServerSettingsModal({
                       </div>
                     </div>
 
-                    {/* Server Visibility & 250+ Community Threshold */}
-                    <div className="p-4 rounded-2xl bg-[#0E1014] border border-white/10 space-y-3">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-semibold text-white">
-                          Erişim, Gizlilik ve Üye Limiti
-                        </span>
-                        <span
-                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold ${
-                            visibility === 'public'
-                              ? 'bg-[#2EC486]/15 text-[#7CE5B5] border border-[#2EC486]/35'
-                              : 'bg-white/[0.06] text-zinc-300 border border-white/10'
-                          }`}
-                        >
-                          {visibility === 'public' ? (
-                            <Globe className="w-3 h-3" />
-                          ) : (
-                            <Lock className="w-3 h-3" />
-                          )}
-                          <span>
-                            {visibility === 'public' ? 'Açık Topluluk (250+)' : 'Özel · Davet Koduyla'}
+                    {/* Öne Çıkarılanlar Showcase Toggle & Member Limit */}
+                    <div className="p-4 rounded-2xl bg-[#0E1014] border border-white/10 space-y-4">
+                      <div className="space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <Compass className="w-4 h-4 text-[var(--kora-secondary)] shrink-0" />
+                            <span className="text-xs font-semibold text-white">
+                              Öne Çıkarılanlar Vitrini
+                            </span>
+                          </div>
+                          <span
+                            className={`text-[11px] font-semibold ${
+                              featured ? 'text-[var(--kora-secondary)]' : 'text-zinc-400'
+                            }`}
+                          >
+                            {featured ? 'Yayında' : 'Vitrinden Gizli'}
                           </span>
-                        </span>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <button
+                            type="button"
+                            data-testid="featured-show-btn"
+                            disabled={!canManageServer}
+                            onClick={() => {
+                              setFeatured(true);
+                              setVisibility('public');
+                            }}
+                            className={`p-2.5 rounded-xl border text-left transition-colors disabled:opacity-60 cursor-pointer ${
+                              featured
+                                ? 'bg-[var(--kora-secondary-soft)] border-[var(--kora-secondary)] text-white'
+                                : 'bg-[#15171C] border-white/10 text-zinc-300'
+                            }`}
+                          >
+                            <div className="flex items-center gap-1.5 text-xs font-bold">
+                              <Eye className="w-3.5 h-3.5 text-[var(--kora-secondary)]" />
+                              <span>Öne Çıkarılanlarda Göster</span>
+                            </div>
+                            <p className="text-[10px] text-zinc-400 mt-1">
+                              Sunucun keşif vitrininde listelenir ve kullanıcılar Katıl ile girebilir.
+                            </p>
+                          </button>
+
+                          <button
+                            type="button"
+                            data-testid="featured-hide-btn"
+                            disabled={!canManageServer}
+                            onClick={() => {
+                              setFeatured(false);
+                              setVisibility('private');
+                            }}
+                            className={`p-2.5 rounded-xl border text-left transition-colors disabled:opacity-60 cursor-pointer ${
+                              !featured
+                                ? 'bg-rose-500/15 border-rose-500/45 text-white'
+                                : 'bg-[#15171C] border-white/10 text-zinc-300'
+                            }`}
+                          >
+                            <div className="flex items-center gap-1.5 text-xs font-bold">
+                              <EyeOff className="w-3.5 h-3.5 text-rose-400" />
+                              <span>Öne Çıkarılanlardan Kaldır</span>
+                            </div>
+                            <p className="text-[10px] text-zinc-400 mt-1">
+                              Vitrin listesinden gizlenir; yalnızca davet koduyla katılım açık kalır.
+                            </p>
+                          </button>
+                        </div>
                       </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        <button
-                          type="button"
-                          disabled={!canManageServer}
-                          onClick={() => setVisibility('private')}
-                          className={`p-2.5 rounded-xl border text-left transition-colors disabled:opacity-60 cursor-pointer ${
-                            visibility === 'private'
-                              ? 'bg-[#E8A33D]/14 border-[#E8A33D] text-white'
-                              : 'bg-[#15171C] border-white/10 text-zinc-300'
-                          }`}
-                        >
-                          <div className="flex items-center gap-1.5 text-xs font-bold">
-                            <Lock className="w-3.5 h-3.5 text-[#E8A33D]" />
-                            <span>Özel (Davet Koduyla)</span>
-                          </div>
-                          <p className="text-[10px] text-zinc-400 mt-1">
-                            Sadece davet bağlantısı veya kodu olan kullanıcılar girebilir.
-                          </p>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={!canManageServer}
-                          onClick={() => {
-                            setVisibility('public');
-                            if (!isPublicCommunityThresholdMet(memberLimit, members.length)) {
-                              setMemberLimit(PUBLIC_DIRECTORY_MIN_MEMBERS);
-                            }
-                          }}
-                          className={`p-2.5 rounded-xl border text-left transition-colors disabled:opacity-60 cursor-pointer ${
-                            visibility === 'public'
-                              ? 'bg-[#2EC486]/14 border-[#2EC486] text-white'
-                              : 'bg-[#15171C] border-white/10 text-zinc-300'
-                          }`}
-                        >
-                          <div className="flex items-center gap-1.5 text-xs font-bold">
-                            <Globe className="w-3.5 h-3.5 text-[#2EC486]" />
-                            <span>Normal / Açık (250+ Kişi)</span>
-                          </div>
-                          <p className="text-[10px] text-zinc-400 mt-1">
-                            250+ kişilik açık topluluk ve büyük turnuva modu.
-                          </p>
-                        </button>
-                      </div>
-
-                      <div className="space-y-1.5">
+                      <div className="space-y-1.5 pt-2 border-t border-white/[0.06]">
                         <div className="flex items-center justify-between text-[11px] text-zinc-300">
                           <span>Maksimum Üye Kapasitesi</span>
                           <span className="font-mono-nums text-[#F8D082] font-semibold">

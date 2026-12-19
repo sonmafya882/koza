@@ -35,6 +35,9 @@ import type {
   ChannelType,
   ChatMessage,
   DmThread,
+  FeaturedChannelSummary,
+  FeaturedRoleSummary,
+  FeaturedServerEntry,
   ForumPost,
   ForumReply,
   FriendRelation,
@@ -48,20 +51,25 @@ import type {
   ServerRole,
   ServerSummary,
   ServerVisibility,
+  ShowcasePackageEntitlement,
   UserProfile,
   VoiceParticipant,
   WebRtcSignalPayload,
 } from '../types/chat';
 import {
   buildDeterministicPairId,
+  buildFeaturedServerProjection,
+  buildShowcasePackageStorageKey,
   canDeleteServer,
   clampTextField,
+  DEFAULT_SERVER_BANNER_COLOR,
   DEFAULT_SERVER_ROLE_PRESETS,
   deriveUsernameFromEmail,
   generateAccessInviteCode,
   isAdminEmail,
   isSeededOrDemoMemberRecord,
   isValidEmailAddress,
+  KORA_SHOWCASE_PACKAGE_ID,
   makeServerInitials,
   normalizeAccessEmail,
   normalizeAccessInviteCode,
@@ -79,6 +87,7 @@ import {
   sortServerRoles,
   toggleReactionInList,
 } from './chatLogic';
+import { pickDefaultBannerForServer } from './bannerAssets';
 
 export const DEFAULT_SERVER_ID = 'srv_kora_topluluk';
 const DEFAULT_AVATAR_URL: string | null = null;
@@ -757,6 +766,10 @@ export function subscribeUserServers(
                 iconText: String(d.iconText || 'KS'),
                 iconColor: sanitizeHexColor(d.iconColor, '#5B6BFF'),
                 avatarUrl: typeof d.avatarUrl === 'string' ? d.avatarUrl : null,
+                bannerUrl: typeof d.bannerUrl === 'string' ? d.bannerUrl : null,
+                bannerColor: sanitizeHexColor(d.bannerColor, DEFAULT_SERVER_BANNER_COLOR),
+                description: typeof d.description === 'string' ? d.description : '',
+                featured: d.featured === undefined ? true : Boolean(d.featured),
                 inviteCode: String(d.inviteCode || ''),
                 ownerId: String(d.ownerId || ''),
                 visibility: normalizeServerVisibility(d.visibility),
@@ -1221,6 +1234,10 @@ export async function createServerInFirestore(
   iconColor = '#E8A33D',
   options?: {
     avatarUrl?: string | null;
+    bannerUrl?: string | null;
+    bannerColor?: string;
+    description?: string;
+    featured?: boolean;
     visibility?: ServerVisibility;
     memberLimit?: number | null;
     channels?: Array<{
@@ -1245,7 +1262,19 @@ export async function createServerInFirestore(
     options.avatarUrl.length <= 150_000
       ? options.avatarUrl
       : null;
-  const visibility = normalizeServerVisibility(options?.visibility);
+  const defaultPreset = pickDefaultBannerForServer(cleanName);
+  const safeBannerUrl =
+    options?.bannerUrl === null
+      ? null
+      : typeof options?.bannerUrl === 'string' &&
+          options.bannerUrl.trim().length > 0 &&
+          options.bannerUrl.length <= 200_000
+        ? options.bannerUrl
+        : defaultPreset.url;
+  const safeBannerColor = sanitizeHexColor(options?.bannerColor, defaultPreset.accentColor);
+  const safeDescription = clampTextField(options?.description, 240, '');
+  const featured = options?.featured === undefined ? true : Boolean(options.featured);
+  const visibility = normalizeServerVisibility(options?.visibility ?? 'public');
   const memberLimit = sanitizeServerMemberLimit(options?.memberLimit);
 
   const channelDefs =
@@ -1264,6 +1293,10 @@ export async function createServerInFirestore(
     iconText,
     iconColor: safeColor,
     avatarUrl: safeAvatarUrl,
+    bannerUrl: safeBannerUrl,
+    bannerColor: safeBannerColor,
+    description: safeDescription,
+    featured,
     inviteCode,
     ownerId: user.id,
     visibility,
@@ -1326,6 +1359,48 @@ export async function createServerInFirestore(
     };
   });
 
+  const createdServer: ServerSummary = {
+    id: serverId,
+    name: cleanName,
+    iconText,
+    iconColor: safeColor,
+    avatarUrl: safeAvatarUrl,
+    bannerUrl: safeBannerUrl,
+    bannerColor: safeBannerColor,
+    description: safeDescription,
+    featured,
+    inviteCode,
+    ownerId: user.id,
+    visibility,
+    memberLimit,
+    createdAt: now,
+    channels: createdChannels,
+  };
+
+  const featuredProjection = buildFeaturedServerProjection({
+    server: createdServer,
+    memberCount: 1,
+  });
+
+  batch.set(doc(firestoreDb, 'featured_servers', serverId), {
+    serverId: featuredProjection.serverId,
+    name: featuredProjection.name,
+    description: featuredProjection.description,
+    iconText: featuredProjection.iconText,
+    iconColor: featuredProjection.iconColor,
+    avatarUrl: featuredProjection.avatarUrl,
+    bannerUrl: featuredProjection.bannerUrl,
+    bannerColor: featuredProjection.bannerColor,
+    inviteCode: featuredProjection.inviteCode,
+    ownerId: featuredProjection.ownerId,
+    memberCount: featuredProjection.memberCount,
+    channelsSummary: featuredProjection.channelsSummary,
+    rolesSummary: featuredProjection.rolesSummary,
+    featured: featuredProjection.featured,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
   try {
     await batch.commit();
     await setDoc(doc(firestoreDb, 'user_servers', user.id, 'memberships', serverId), {
@@ -1338,19 +1413,109 @@ export async function createServerInFirestore(
     handleFirestoreError(err, OperationType.CREATE, `servers/${serverId}`);
   }
 
-  return {
-    id: serverId,
-    name: cleanName,
-    iconText,
-    iconColor: safeColor,
-    avatarUrl: safeAvatarUrl,
-    inviteCode,
-    ownerId: user.id,
-    visibility,
-    memberLimit,
-    createdAt: now,
-    channels: createdChannels,
-  };
+  return createdServer;
+}
+
+export async function syncFeaturedServerFromLiveServer(serverId: string): Promise<void> {
+  try {
+    const [srvSnap, chSnap, rolesSnap, membersSnap, featSnap] = await Promise.all([
+      getDoc(doc(firestoreDb, 'servers', serverId)),
+      getDocs(query(collection(firestoreDb, 'servers', serverId, 'channels'), orderBy('position', 'asc'), limit(25))),
+      getDocs(query(collection(firestoreDb, 'servers', serverId, 'roles'), limit(20))),
+      getDocs(query(collection(firestoreDb, 'servers', serverId, 'members'), limit(100))),
+      getDoc(doc(firestoreDb, 'featured_servers', serverId)).catch(() => null),
+    ]);
+    if (!srvSnap.exists()) return;
+    const sd = srvSnap.data() as Record<string, unknown>;
+    const channels: Channel[] = chSnap.docs.map((c) => {
+      const cd = c.data() as Record<string, unknown>;
+      const chType = normalizeChannelType(cd.type);
+      return {
+        id: String(cd.id || c.id),
+        serverId,
+        name: String(cd.name || 'kanal'),
+        topic: typeof cd.topic === 'string' ? cd.topic : '',
+        type: chType,
+        readOnly: Boolean(cd.readOnly),
+        voiceLimit: chType === 'voice' ? sanitizeVoiceLimit(cd.voiceLimit) : null,
+        position: typeof cd.position === 'number' ? cd.position : 0,
+        createdAt: toMillis(cd.createdAt),
+      };
+    });
+    const roles: ServerRole[] = rolesSnap.docs.map((r) => {
+      const rd = r.data() as Record<string, unknown>;
+      return {
+        id: String(rd.id || r.id),
+        serverId,
+        name: String(rd.name || 'Rol'),
+        color: sanitizeHexColor(rd.color, '#E8A33D'),
+        position: typeof rd.position === 'number' ? rd.position : 10,
+        hoist: Boolean(rd.hoist),
+        createdAt: toMillis(rd.createdAt),
+      };
+    });
+
+    const srvSummary: ServerSummary = {
+      id: serverId,
+      name: String(sd.name || 'Sunucu'),
+      iconText: String(sd.iconText || 'KS'),
+      iconColor: sanitizeHexColor(sd.iconColor, '#5B6BFF'),
+      avatarUrl: typeof sd.avatarUrl === 'string' ? sd.avatarUrl : null,
+      bannerUrl: typeof sd.bannerUrl === 'string' ? sd.bannerUrl : null,
+      bannerColor: sanitizeHexColor(sd.bannerColor, DEFAULT_SERVER_BANNER_COLOR),
+      description: typeof sd.description === 'string' ? sd.description : '',
+      featured: sd.featured === undefined ? true : Boolean(sd.featured),
+      inviteCode: String(sd.inviteCode || ''),
+      ownerId: String(sd.ownerId || ''),
+      channels,
+      roles,
+      createdAt: toMillis(sd.createdAt),
+    };
+
+    const projection = buildFeaturedServerProjection({
+      server: srvSummary,
+      memberCount: Math.max(1, membersSnap.size),
+    });
+
+    const featRef = doc(firestoreDb, 'featured_servers', serverId);
+    if (featSnap?.exists()) {
+      await updateDoc(featRef, {
+        name: projection.name,
+        description: projection.description,
+        iconText: projection.iconText,
+        iconColor: projection.iconColor,
+        avatarUrl: projection.avatarUrl,
+        bannerUrl: projection.bannerUrl,
+        bannerColor: projection.bannerColor,
+        memberCount: projection.memberCount,
+        channelsSummary: projection.channelsSummary,
+        rolesSummary: projection.rolesSummary,
+        featured: projection.featured,
+        updatedAt: serverTimestamp(),
+      });
+    } else if (projection.inviteCode && projection.ownerId) {
+      await setDoc(featRef, {
+        serverId: projection.serverId,
+        name: projection.name,
+        description: projection.description,
+        iconText: projection.iconText,
+        iconColor: projection.iconColor,
+        avatarUrl: projection.avatarUrl,
+        bannerUrl: projection.bannerUrl,
+        bannerColor: projection.bannerColor,
+        inviteCode: projection.inviteCode,
+        ownerId: projection.ownerId,
+        memberCount: projection.memberCount,
+        channelsSummary: projection.channelsSummary,
+        rolesSummary: projection.rolesSummary,
+        featured: projection.featured,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch {
+    // Non-blocking best-effort featured projection sync
+  }
 }
 
 export async function updateServerInFirestore(
@@ -1359,6 +1524,10 @@ export async function updateServerInFirestore(
     name: string;
     iconColor: string;
     avatarUrl: string | null;
+    bannerUrl?: string | null;
+    bannerColor?: string;
+    description?: string;
+    featured?: boolean;
     visibility?: ServerVisibility;
     memberLimit?: number | null;
   },
@@ -1367,6 +1536,10 @@ export async function updateServerInFirestore(
   iconText: string;
   iconColor: string;
   avatarUrl: string | null;
+  bannerUrl?: string | null;
+  bannerColor?: string;
+  description?: string;
+  featured?: boolean;
   visibility?: ServerVisibility;
   memberLimit?: number | null;
 }> {
@@ -1391,6 +1564,35 @@ export async function updateServerInFirestore(
     updatedAt: serverTimestamp(),
   };
 
+  let nextBannerUrl: string | null | undefined;
+  if (patch.bannerUrl !== undefined) {
+    nextBannerUrl =
+      typeof patch.bannerUrl === 'string' &&
+      patch.bannerUrl.trim().length > 0 &&
+      patch.bannerUrl.length <= 200_000
+        ? patch.bannerUrl
+        : null;
+    updatePayload.bannerUrl = nextBannerUrl;
+  }
+
+  let nextBannerColor: string | undefined;
+  if (patch.bannerColor !== undefined) {
+    nextBannerColor = sanitizeHexColor(patch.bannerColor, DEFAULT_SERVER_BANNER_COLOR);
+    updatePayload.bannerColor = nextBannerColor;
+  }
+
+  let nextDescription: string | undefined;
+  if (patch.description !== undefined) {
+    nextDescription = clampTextField(patch.description, 240, '');
+    updatePayload.description = nextDescription;
+  }
+
+  let nextFeatured: boolean | undefined;
+  if (patch.featured !== undefined) {
+    nextFeatured = Boolean(patch.featured);
+    updatePayload.featured = nextFeatured;
+  }
+
   let nextVisibility: ServerVisibility | undefined;
   if (patch.visibility !== undefined) {
     nextVisibility = normalizeServerVisibility(patch.visibility);
@@ -1406,6 +1608,7 @@ export async function updateServerInFirestore(
   const ref = doc(firestoreDb, 'servers', serverId);
   try {
     await updateDoc(ref, updatePayload);
+    void syncFeaturedServerFromLiveServer(serverId);
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, ref.path);
   }
@@ -1415,6 +1618,10 @@ export async function updateServerInFirestore(
     iconText,
     iconColor: safeColor,
     avatarUrl: safeAvatarUrl,
+    ...(nextBannerUrl !== undefined ? { bannerUrl: nextBannerUrl } : {}),
+    ...(nextBannerColor !== undefined ? { bannerColor: nextBannerColor } : {}),
+    ...(nextDescription !== undefined ? { description: nextDescription } : {}),
+    ...(nextFeatured !== undefined ? { featured: nextFeatured } : {}),
     ...(nextVisibility !== undefined ? { visibility: nextVisibility } : {}),
     ...(nextMemberLimit !== undefined ? { memberLimit: nextMemberLimit } : {}),
   };
@@ -1477,6 +1684,13 @@ export async function deleteServerInFirestore(
     if (inviteSnap?.exists()) {
       await deleteDoc(inviteRef).catch(() => {});
     }
+  }
+
+  const featuredSnap = await getDoc(doc(firestoreDb, 'featured_servers', server.id)).catch(
+    () => null,
+  );
+  if (featuredSnap?.exists()) {
+    await deleteDoc(doc(firestoreDb, 'featured_servers', server.id)).catch(() => {});
   }
 
   try {
@@ -1555,6 +1769,10 @@ export async function joinServerByInviteCode(
     iconText: String(sd.iconText || 'KS'),
     iconColor: sanitizeHexColor(sd.iconColor, '#5B6BFF'),
     avatarUrl: typeof sd.avatarUrl === 'string' ? sd.avatarUrl : null,
+    bannerUrl: typeof sd.bannerUrl === 'string' ? sd.bannerUrl : null,
+    bannerColor: sanitizeHexColor(sd.bannerColor, DEFAULT_SERVER_BANNER_COLOR),
+    description: typeof sd.description === 'string' ? sd.description : '',
+    featured: sd.featured === undefined ? true : Boolean(sd.featured),
     inviteCode: String(sd.inviteCode || code),
     ownerId: String(sd.ownerId || ''),
     visibility: normalizeServerVisibility(sd.visibility),
@@ -1597,6 +1815,7 @@ export async function createChannelInFirestore(
       position: Math.max(0, Math.min(500, position)),
       createdAt: serverTimestamp(),
     });
+    void syncFeaturedServerFromLiveServer(serverId);
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, `servers/${serverId}/channels/${channelId}`);
   }
@@ -1654,6 +1873,7 @@ export async function updateChannelInFirestore(
 
   try {
     await updateDoc(ref, payload);
+    void syncFeaturedServerFromLiveServer(serverId);
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, ref.path);
   }
@@ -1666,6 +1886,7 @@ export async function deleteChannelInFirestore(
   const ref = doc(firestoreDb, 'servers', serverId, 'channels', channelId);
   try {
     await deleteDoc(ref);
+    void syncFeaturedServerFromLiveServer(serverId);
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, ref.path);
   }
@@ -3375,4 +3596,228 @@ export async function deleteAccessInviteCode(rawCode: string): Promise<void> {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
+
+function mapFeaturedServerDoc(data: Record<string, unknown>, docId: string): FeaturedServerEntry {
+  const rawChannels = Array.isArray(data.channelsSummary) ? data.channelsSummary : [];
+  const channelsSummary: FeaturedChannelSummary[] = rawChannels
+    .slice(0, 20)
+    .map((item, idx) => {
+      const ch = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
+      const chType = normalizeChannelType(ch.type);
+      return {
+        id: String(ch.id || `ch_${idx}`),
+        name: String(ch.name || 'kanal'),
+        type: chType,
+        topic: typeof ch.topic === 'string' ? ch.topic : '',
+        voiceLimit: chType === 'voice' ? sanitizeVoiceLimit(ch.voiceLimit) : null,
+        readOnly: Boolean(ch.readOnly),
+      };
+    });
+
+  const rawRoles = Array.isArray(data.rolesSummary) ? data.rolesSummary : [];
+  const rolesSummary: FeaturedRoleSummary[] = rawRoles.slice(0, 15).map((item, idx) => {
+    const r = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
+    return {
+      id: String(r.id || `rol_${idx}`),
+      name: String(r.name || 'Rol'),
+      color: sanitizeHexColor(r.color, '#E8A33D'),
+    };
+  });
+
+  return {
+    serverId: String(data.serverId || docId),
+    name: String(data.name || 'Sunucu'),
+    description: typeof data.description === 'string' ? data.description : '',
+    iconText: String(data.iconText || 'KS'),
+    iconColor: sanitizeHexColor(data.iconColor, '#5B6BFF'),
+    avatarUrl: typeof data.avatarUrl === 'string' ? data.avatarUrl : null,
+    bannerUrl: typeof data.bannerUrl === 'string' ? data.bannerUrl : null,
+    bannerColor: sanitizeHexColor(data.bannerColor, DEFAULT_SERVER_BANNER_COLOR),
+    inviteCode: String(data.inviteCode || ''),
+    ownerId: String(data.ownerId || ''),
+    memberCount:
+      typeof data.memberCount === 'number' && Number.isFinite(data.memberCount)
+        ? Math.max(1, Math.floor(data.memberCount))
+        : 1,
+    channelsSummary,
+    rolesSummary,
+    featured: data.featured === undefined ? true : Boolean(data.featured),
+    createdAt: toMillis(data.createdAt),
+    updatedAt: toMillis(data.updatedAt),
+  };
+}
+
+export function subscribeFeaturedServers(
+  onList: (entries: FeaturedServerEntry[]) => void,
+): Unsubscribe {
+  const q = query(
+    collection(firestoreDb, 'featured_servers'),
+    where('featured', '==', true),
+    limit(50),
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => mapFeaturedServerDoc(d.data() as Record<string, unknown>, d.id))
+        .filter((e) => e.featured !== false);
+      list.sort((a, b) => b.memberCount - a.memberCount || b.updatedAt - a.updatedAt);
+      onList(list);
+    },
+    () => {
+      onList([]);
+    },
+  );
+}
+
+export async function ensureCommunityFeaturedEntryInFirestore(): Promise<void> {
+  try {
+    const featRef = doc(firestoreDb, 'featured_servers', DEFAULT_SERVER_ID);
+    const featSnap = await getDoc(featRef).catch(() => null);
+    if (featSnap?.exists()) return;
+
+    const srvSnap = await getDoc(doc(firestoreDb, 'servers', DEFAULT_SERVER_ID)).catch(() => null);
+    if (!srvSnap?.exists()) return;
+    const sd = srvSnap.data() as Record<string, unknown>;
+    if (sd.featured === false) return;
+
+    const preset = pickDefaultBannerForServer(DEFAULT_SERVER_ID);
+    const chSnap = await getDocs(
+      query(collection(firestoreDb, 'servers', DEFAULT_SERVER_ID, 'channels'), orderBy('position', 'asc'), limit(20)),
+    ).catch(() => null);
+
+    const channelsSummary: FeaturedChannelSummary[] = (chSnap?.docs ?? []).map((c) => {
+      const cd = c.data() as Record<string, unknown>;
+      const chType = normalizeChannelType(cd.type);
+      return {
+        id: String(cd.id || c.id),
+        name: String(cd.name || 'kanal'),
+        type: chType,
+        topic: typeof cd.topic === 'string' ? cd.topic : '',
+        voiceLimit: chType === 'voice' ? sanitizeVoiceLimit(cd.voiceLimit) : null,
+        readOnly: Boolean(cd.readOnly),
+      };
+    });
+
+    await setDoc(featRef, {
+      serverId: DEFAULT_SERVER_ID,
+      name: String(sd.name || 'Kora Topluluk'),
+      description:
+        typeof sd.description === 'string' && sd.description.trim()
+          ? sd.description
+          : 'Kora Sohbet ana topluluk alanı — metin, medya, duyuru ve canlı sesli odalar.',
+      iconText: String(sd.iconText || 'KT'),
+      iconColor: sanitizeHexColor(sd.iconColor, '#5B6BFF'),
+      avatarUrl: typeof sd.avatarUrl === 'string' ? sd.avatarUrl : DEFAULT_SERVER_EMBLEM,
+      bannerUrl: typeof sd.bannerUrl === 'string' ? sd.bannerUrl : preset.url,
+      bannerColor: sanitizeHexColor(sd.bannerColor, preset.accentColor),
+      inviteCode: String(sd.inviteCode || 'KORA2026'),
+      ownerId: String(sd.ownerId || 'system'),
+      memberCount: 1,
+      channelsSummary,
+      rolesSummary: [
+        { id: 'rol_kurucu', name: 'Kurucu', color: '#E8A33D' },
+        { id: 'rol_admin', name: 'Admin', color: '#38BDF8' },
+        { id: 'rol_yonetici', name: 'Yönetici', color: '#2EC486' },
+      ],
+      featured: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }).catch(() => {});
+  } catch {
+    // Ignore non-critical seed error
+  }
+}
+
+export function subscribeShowcasePackage(
+  uid: string,
+  onChange: (entitlement: ShowcasePackageEntitlement | null) => void,
+): Unsubscribe {
+  const storageKey = buildShowcasePackageStorageKey(uid);
+  try {
+    const raw = window.localStorage.getItem(storageKey);
+    if (raw) {
+      const parsed = JSON.parse(raw) as ShowcasePackageEntitlement;
+      if (parsed && parsed.userId === uid) {
+        onChange(parsed);
+      }
+    }
+  } catch {
+    // Ignore local cache read error
+  }
+
+  return onSnapshot(
+    doc(firestoreDb, 'showcase_packages', uid),
+    (snap) => {
+      if (!snap.exists()) {
+        onChange(null);
+        return;
+      }
+      const d = snap.data() as Record<string, unknown>;
+      const ent: ShowcasePackageEntitlement = {
+        userId: String(d.userId || uid),
+        packageId: String(d.packageId || KORA_SHOWCASE_PACKAGE_ID),
+        active: Boolean(d.active),
+        unlockedAt: toMillis(d.unlockedAt),
+        updatedAt: toMillis(d.updatedAt),
+      };
+      try {
+        window.localStorage.setItem(storageKey, JSON.stringify(ent));
+      } catch {
+        // Ignore storage write error
+      }
+      onChange(ent);
+    },
+    () => {
+      // Keep local cache value on transient read error
+    },
+  );
+}
+
+export async function activateShowcasePackageInFirestore(
+  uid: string,
+): Promise<ShowcasePackageEntitlement> {
+  const ref = doc(firestoreDb, 'showcase_packages', uid);
+  const now = Date.now();
+  const nextEntitlement: ShowcasePackageEntitlement = {
+    userId: uid,
+    packageId: KORA_SHOWCASE_PACKAGE_ID,
+    active: true,
+    unlockedAt: now,
+    updatedAt: now,
+  };
+
+  try {
+    window.localStorage.setItem(
+      buildShowcasePackageStorageKey(uid),
+      JSON.stringify(nextEntitlement),
+    );
+  } catch {
+    // Ignore storage error
+  }
+
+  try {
+    const existing = await getDoc(ref).catch(() => null);
+    if (existing?.exists()) {
+      await updateDoc(ref, {
+        packageId: KORA_SHOWCASE_PACKAGE_ID,
+        active: true,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        userId: uid,
+        packageId: KORA_SHOWCASE_PACKAGE_ID,
+        active: true,
+        unlockedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, ref.path);
+  }
+
+  return nextEntitlement;
+}
+
 
