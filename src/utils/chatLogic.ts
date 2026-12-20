@@ -488,7 +488,7 @@ export function categorizeChannels(channels: Channel[]): ChannelCategories {
 
 export function shouldInitiateWebRtcPeer(localUserId: string, remoteUserId: string): boolean {
   if (!localUserId || !remoteUserId || localUserId === remoteUserId) return false;
-  return localUserId.localeCompare(remoteUserId) < 0;
+  return localUserId < remoteUserId;
 }
 
 export function groupVoiceParticipantsByChannel(

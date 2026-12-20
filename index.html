@@ -34,8 +34,14 @@
       <div style="min-height:100vh;width:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;background:radial-gradient(circle at 20% 15%, rgba(240,170,67,0.10), transparent 48%), radial-gradient(circle at 82% 85%, rgba(46,196,134,0.08), transparent 45%), #090B10;font-family:Manrope,system-ui,sans-serif;gap:20px;padding:24px;">
         <div style="width:68px;height:68px;border-radius:20px;background:linear-gradient(135deg,#191E2A 0%,#0D1017 100%);border:1px solid rgba(240,170,67,0.38);display:flex;align-items:center;justify-content:center;box-shadow:0 18px 42px rgba(240,170,67,0.18), inset 0 1px 0 rgba(255,255,255,0.12);">
           <svg width="34" height="34" viewBox="0 0 32 32" fill="none">
-            <rect x="6" y="6" width="5.2" height="20" rx="2.6" fill="#F0AA43" />
-            <path d="M13.5 16L22.8 6.8C23.8 5.8 25.4 5.8 26.3 6.8C27.2 7.8 27.2 9.3 26.2 10.3L18.9 16L26.2 21.7C27.2 22.7 27.2 24.2 26.3 25.2C25.4 26.2 23.8 26.2 22.8 25.2L13.5 16Z" fill="#2EC486" />
+            <defs>
+              <linearGradient id="splashK" x1="6" y1="5" x2="26" y2="27" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#F7C46D" />
+                <stop offset="55%" stop-color="#F0AA43" />
+                <stop offset="100%" stop-color="#2EC486" />
+              </linearGradient>
+            </defs>
+            <path d="M9 6.5V25.5M23.5 6.5L11.5 16.5L23.5 25.5" stroke="url(#splashK)" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round" />
           </svg>
         </div>
         <div style="text-align:center;">

@@ -93,7 +93,8 @@ service cloud.firestore {
     }
 
     function isDmParticipant(threadId) {
-      return request.auth.uid in get(/databases/$(database)/documents/dm_threads/$(threadId)).data.participantIds;
+      return exists(/databases/$(database)/documents/dm_threads/$(threadId))
+        && request.auth.uid in get(/databases/$(database)/documents/dm_threads/$(threadId)).data.participantIds;
     }
 
     function isValidAuthorSnippet(author, expectedUid) {
@@ -1778,19 +1779,43 @@ service cloud.firestore {
           && isValidVoiceParticipantDoc(incoming(), threadId, participantId)
           && incoming().userId == existing().userId
           && incoming().serverId == existing().serverId
-          && incoming().joinedAt == existing().joinedAt
           && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly([
-            'channelId',
-            'muted',
-            'deafened',
-            'speaking',
-            'isStreaming',
-            'streamTitle',
-            'streamSource',
-            'streamStartedAt',
-            'updatedAt'
-          ]);
+          && (
+            (
+              incoming().joinedAt == existing().joinedAt
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'channelId',
+                'muted',
+                'deafened',
+                'speaking',
+                'isStreaming',
+                'streamTitle',
+                'streamSource',
+                'streamStartedAt',
+                'updatedAt'
+              ])
+            )
+            || (
+              incoming().joinedAt == request.time
+              && (!('serverMuted' in incoming()) || incoming().serverMuted == false)
+              && (!('mutedBy' in incoming()) || incoming().mutedBy == null)
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'username',
+                'displayName',
+                'avatarUrl',
+                'channelId',
+                'muted',
+                'deafened',
+                'speaking',
+                'isStreaming',
+                'streamTitle',
+                'streamSource',
+                'streamStartedAt',
+                'joinedAt',
+                'updatedAt'
+              ])
+            )
+          );
 
         allow delete: if isValidId(threadId)
           && isValidId(participantId)

@@ -7,8 +7,9 @@ import {
   type DragEvent,
 } from 'react';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
-import { Phone, UploadCloud, Users, Volume2, X } from 'lucide-react';
+import { MessageSquare, Phone, PhoneOff, UploadCloud, Users, Volume2, X } from 'lucide-react';
 import { AuthScreen, type BlockedAccessInfo } from './components/AuthScreen';
+import { Avatar } from './components/Avatar';
 import { ChatHeader } from './components/ChatHeader';
 import { CreateGroupModal } from './components/CreateGroupModal';
 import { DmHubSidebar } from './components/DmHubSidebar';
@@ -27,10 +28,10 @@ import { VoiceStageView } from './components/VoiceStageView';
 import { auth } from './firebase';
 import { useVoiceChat } from './hooks/useVoiceChat';
 import {
-  playIncomingCallRing,
   playMessageChime,
   playVoiceCallChime,
   showDesktopNotification,
+  startIncomingCallRingtone,
 } from './utils/notificationSounds';
 import type {
   AppPreferences,
@@ -121,6 +122,18 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [isDragOver, setIsDragOver] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [incomingCallAlert, setIncomingCallAlert] = useState<{
+    threadId: string;
+    title: string;
+    callerName: string;
+    avatarUrl: string | null;
+  } | null>(null);
+  const [messageAlert, setMessageAlert] = useState<{
+    threadId: string;
+    title: string;
+    body: string;
+    avatarUrl: string | null;
+  } | null>(null);
 
   // Modals
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -187,6 +200,12 @@ export default function App() {
     const timer = window.setTimeout(() => setToastMessage(null), 3500);
     return () => window.clearTimeout(timer);
   }, [toastMessage]);
+
+  useEffect(() => {
+    if (!messageAlert) return;
+    const timer = window.setTimeout(() => setMessageAlert(null), 4800);
+    return () => window.clearTimeout(timer);
+  }, [messageAlert]);
 
   // Keep refs fresh for callbacks
   const currentUserRef = useRef<UserProfile | null>(null);
@@ -261,6 +280,9 @@ export default function App() {
   useEffect(() => {
     activeVoiceThreadIdRef.current = voice.activeVoiceChannel?.id ?? null;
   }, [voice.activeVoiceChannel?.id]);
+
+  const handleVoiceSignalRef = useRef(voice.handleVoiceSignal);
+  handleVoiceSignalRef.current = voice.handleVoiceSignal;
 
   // Enrich directory users, friends & threads with live effective online presence
   const directoryUsers = useMemo<UserProfile[]>(() => {
@@ -462,7 +484,7 @@ export default function App() {
       setRawDmThreads(threads);
     });
     const unsubSignals = subscribeMyVoiceSignals(uid, (payload) => {
-      void voice.handleVoiceSignal(payload);
+      void handleVoiceSignalRef.current(payload);
     });
 
     return () => {
@@ -528,13 +550,55 @@ export default function App() {
   // Notification tracking refs so initial Firestore hydration never triggers alerts
   const seenThreadLastMsgRef = useRef<Map<string, number> | null>(null);
   const lastSentByMeAtRef = useRef<Map<string, number>>(new Map());
+  const lastNotifiedThreadAtRef = useRef<Map<string, number>>(new Map());
   const seenActiveMsgIdsRef = useRef<{ threadId: string; ids: Set<string> } | null>(null);
   const prevVoiceCountsRef = useRef<Map<string, number> | null>(null);
+  const incomingRingStopRef = useRef<(() => void) | null>(null);
+  const baseTitleRef = useRef<string>(
+    typeof document !== 'undefined' ? document.title : 'Kora Sohbet',
+  );
 
-  // Incoming voice call ringtone when another person starts a call in a DM or group thread
+  const stopIncomingRing = useCallback(() => {
+    if (incomingRingStopRef.current) {
+      incomingRingStopRef.current();
+      incomingRingStopRef.current = null;
+    }
+  }, []);
+
+  const dismissIncomingCall = useCallback(() => {
+    stopIncomingRing();
+    setIncomingCallAlert(null);
+  }, [stopIncomingRing]);
+
+  useEffect(() => () => stopIncomingRing(), [stopIncomingRing]);
+
+  // Restore document title when tab regains focus and there is no active incoming call
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    if (incomingCallAlert) {
+      document.title = `📞 ${incomingCallAlert.callerName} seni arıyor... — Kora Sohbet`;
+      return;
+    }
+    if (isTabVisible && isWindowFocused) {
+      document.title = baseTitleRef.current;
+    }
+  }, [incomingCallAlert, isTabVisible, isWindowFocused]);
+
+  // Clear incoming call alert automatically if caller hangs up or user joins the call
+  useEffect(() => {
+    if (!incomingCallAlert) return;
+    const activeCount = voiceByThread[incomingCallAlert.threadId]?.length ?? 0;
+    const joinedSame = voice.activeVoiceChannel?.id === incomingCallAlert.threadId;
+    if (activeCount === 0 || joinedSame) {
+      dismissIncomingCall();
+    }
+  }, [incomingCallAlert, voiceByThread, voice.activeVoiceChannel?.id, dismissIncomingCall]);
+
+  // Incoming voice call ringtone + in-app banner + desktop notification
   useEffect(() => {
     if (!currentUser?.id) {
       prevVoiceCountsRef.current = null;
+      dismissIncomingCall();
       return;
     }
     const keys = Object.keys(voiceByThread);
@@ -552,17 +616,25 @@ export default function App() {
       if (prevCount === 0 && list.length > 0 && voice.activeVoiceChannel?.id !== tid) {
         const caller = list.find((p) => p.userId !== currentUser.id);
         if (!caller) continue;
+        const thread = rawDmThreads.find((t) => t.id === tid);
+        const title = thread?.isGroup
+          ? thread.groupName || 'Grup Sohbeti'
+          : caller.displayName;
+        stopIncomingRing();
         if (appPreferences.voiceJoinSound) {
-          playIncomingCallRing();
+          incomingRingStopRef.current = startIncomingCallRingtone();
         }
+        setIncomingCallAlert({
+          threadId: tid,
+          title,
+          callerName: caller.displayName,
+          avatarUrl: thread?.isGroup ? null : caller.avatarUrl ?? null,
+        });
         if (appPreferences.desktopNotifications) {
-          const thread = rawDmThreads.find((t) => t.id === tid);
-          const title = thread?.isGroup
-            ? thread.groupName || 'Grup Sohbeti'
-            : caller.displayName;
-          showDesktopNotification(title, `${caller.displayName} sesli arama başlattı.`, {
+          showDesktopNotification(title, `${caller.displayName} seni arıyor...`, {
             tag: `kora-call-${tid}`,
             onClick: () => {
+              dismissIncomingCall();
               if (thread) void handleJoinThreadVoice(thread);
             },
           });
@@ -576,6 +648,8 @@ export default function App() {
     rawDmThreads,
     appPreferences.voiceJoinSound,
     appPreferences.desktopNotifications,
+    stopIncomingRing,
+    dismissIncomingCall,
   ]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Incoming background DM / Group notifications (fires when another thread gets a message)
@@ -599,13 +673,24 @@ export default function App() {
       if (nextTs > prevTs && nextTs > 0) {
         prevMap.set(th.id, nextTs);
         const myLastSend = lastSentByMeAtRef.current.get(th.id) ?? 0;
-        const likelyMine = Math.abs(Date.now() - myLastSend) < 5000 || Math.abs(nextTs - myLastSend) < 5000;
+        const likelyMine =
+          Math.abs(Date.now() - myLastSend) < 5000 || Math.abs(nextTs - myLastSend) < 5000;
         const isOpenThread = dmSubView === 'thread' && activeDmThreadId === th.id && !voiceStageOpen;
         if (!likelyMine && !isOpenThread && appPreferences.dmNotifications) {
           const title = th.isGroup ? th.groupName || 'Grup Sohbeti' : th.peer.displayName;
           const body = appPreferences.messagePreviewNotification
             ? th.lastMessage?.content || (th.lastMessage?.hasAttachments ? 'Bir ek gönderdi.' : 'Yeni mesaj')
             : 'Yeni bir mesajın var.';
+          lastNotifiedThreadAtRef.current.set(th.id, Date.now());
+          setMessageAlert({
+            threadId: th.id,
+            title,
+            body,
+            avatarUrl: th.isGroup ? null : th.peer.avatarUrl ?? null,
+          });
+          if (!isTabVisible || !isWindowFocused) {
+            document.title = `💬 ${title} — Kora Sohbet`;
+          }
           if (appPreferences.soundEffects) {
             playMessageChime();
           }
@@ -613,6 +698,7 @@ export default function App() {
             showDesktopNotification(title, body, {
               tag: `kora-dm-${th.id}`,
               onClick: () => {
+                setMessageAlert(null);
                 setActiveDmThreadId(th.id);
                 setDmSubView('thread');
                 setVoiceStageOpen(false);
@@ -628,6 +714,8 @@ export default function App() {
     dmSubView,
     activeDmThreadId,
     voiceStageOpen,
+    isTabVisible,
+    isWindowFocused,
     appPreferences.dmNotifications,
     appPreferences.soundEffects,
     appPreferences.desktopNotifications,
@@ -657,16 +745,35 @@ export default function App() {
     const shouldNotify = !isTabVisible || !isWindowFocused || voiceStageOpen;
     if (!shouldNotify) return;
 
+    // Avoid duplicate alerts when background thread listener just fired
+    const lastNotified = lastNotifiedThreadAtRef.current.get(activeDmThreadId) ?? 0;
+    if (Date.now() - lastNotified < 1500) return;
+    lastNotifiedThreadAtRef.current.set(activeDmThreadId, Date.now());
+
+    const body = appPreferences.messagePreviewNotification
+      ? latestOther.content || 'Yeni bir ek gönderdi.'
+      : 'Yeni bir mesajın var.';
+    if (voiceStageOpen) {
+      setMessageAlert({
+        threadId: activeDmThreadId,
+        title: latestOther.author.displayName,
+        body,
+        avatarUrl: latestOther.author.avatarUrl ?? null,
+      });
+    }
+    if (!isTabVisible || !isWindowFocused) {
+      document.title = `💬 ${latestOther.author.displayName} — Kora Sohbet`;
+    }
     if (appPreferences.soundEffects) {
       playMessageChime();
     }
     if (appPreferences.desktopNotifications) {
-      const body = appPreferences.messagePreviewNotification
-        ? latestOther.content || 'Yeni bir ek gönderdi.'
-        : 'Yeni bir mesajın var.';
       showDesktopNotification(latestOther.author.displayName, body, {
         tag: `kora-dm-${activeDmThreadId}`,
-        onClick: () => setVoiceStageOpen(false),
+        onClick: () => {
+          setMessageAlert(null);
+          setVoiceStageOpen(false);
+        },
       });
     }
   }, [
@@ -905,13 +1012,30 @@ export default function App() {
     [currentUser],
   );
 
-  const handleAcceptFriend = useCallback(async (relationId: string) => {
-    await acceptFriendInFirestore(relationId);
-  }, []);
+  const handleAcceptFriend = useCallback(
+    async (relationId: string) => {
+      try {
+        await acceptFriendInFirestore(relationId);
+        showToast('Arkadaşlık isteği kabul edildi.');
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Arkadaşlık isteği kabul edilemedi.';
+        showToast(msg.startsWith('{') ? 'Arkadaşlık isteği kabul edilemedi.' : msg);
+      }
+    },
+    [showToast],
+  );
 
-  const handleRemoveFriend = useCallback(async (relationId: string) => {
-    await removeFriendInFirestore(relationId);
-  }, []);
+  const handleRemoveFriend = useCallback(
+    async (relationId: string) => {
+      try {
+        await removeFriendInFirestore(relationId);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Arkadaşlık işlemi başarısız oldu.';
+        showToast(msg.startsWith('{') ? 'Arkadaşlık işlemi başarısız oldu.' : msg);
+      }
+    },
+    [showToast],
+  );
 
   // File uploads scoped to DM / Group thread
   const handleFilesSelected = useCallback(
@@ -1260,6 +1384,7 @@ export default function App() {
             onOpenGoLive={() => setGoLiveModalOpen(true)}
             onStopStream={voice.stopStream}
             onUnlockAudio={() => void voice.unlockAudioPlayback()}
+            onReconnect={voice.reconnectPeers}
             onRetryMicrophone={() => void voice.retryMicrophone()}
             onToggleMute={voice.toggleMute}
             onToggleDeafen={voice.toggleDeafen}
@@ -1456,6 +1581,103 @@ export default function App() {
       />
 
       <MediaLightbox item={lightboxItem} onClose={() => setLightboxItem(null)} />
+
+      {/* Incoming Voice Call Notification Banner */}
+      {incomingCallAlert && (
+        <div
+          role="alertdialog"
+          aria-label="Gelen Arama"
+          className="fixed top-4 left-1/2 -translate-x-1/2 sm:left-auto sm:translate-x-0 sm:right-5 z-[60] w-[calc(100vw-2rem)] sm:w-[340px] p-3.5 rounded-2xl bg-[var(--kora-elevated)] border border-[#2EC486]/50 shadow-[0_20px_50px_-10px_rgba(0,0,0,0.75)] flex items-center gap-3 backdrop-blur-xl"
+        >
+          <div className="relative shrink-0">
+            <Avatar
+              name={incomingCallAlert.callerName}
+              avatarUrl={incomingCallAlert.avatarUrl}
+              size="md"
+              online
+            />
+            <span className="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full bg-[#2EC486] border-2 border-[var(--kora-elevated)] animate-pulse" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="text-xs font-bold text-white truncate">
+              {incomingCallAlert.title}
+            </div>
+            <div className="text-[11px] text-[#5CE0A8] font-medium truncate">
+              {incomingCallAlert.callerName} seni arıyor...
+            </div>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                const thread = rawDmThreads.find((t) => t.id === incomingCallAlert.threadId);
+                dismissIncomingCall();
+                if (thread) void handleJoinThreadVoice(thread);
+              }}
+              aria-label="Aramaya Katıl"
+              title="Aramaya Katıl"
+              className="inline-flex items-center justify-center w-9 h-9 rounded-xl bg-[#2EC486] hover:bg-[#38d594] text-[#08120D] transition-colors cursor-pointer"
+            >
+              <Phone className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={dismissIncomingCall}
+              aria-label="Bildirimi Kapat"
+              title="Kapat"
+              className="inline-flex items-center justify-center w-9 h-9 rounded-xl bg-rose-500/20 hover:bg-rose-500/35 text-rose-300 border border-rose-500/30 transition-colors cursor-pointer"
+            >
+              <PhoneOff className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Clickable Incoming Message Notification */}
+      {messageAlert && !incomingCallAlert && (
+        <div
+          role="status"
+          className="fixed top-4 left-1/2 -translate-x-1/2 sm:left-auto sm:translate-x-0 sm:right-5 z-[55] w-[calc(100vw-2rem)] sm:w-[320px] p-3 rounded-2xl bg-[var(--kora-elevated)] border border-[var(--kora-accent)]/40 shadow-[0_18px_45px_-12px_rgba(0,0,0,0.75)] flex items-center gap-2.5 backdrop-blur-xl"
+        >
+          <button
+            type="button"
+            onClick={() => {
+              const targetId = messageAlert.threadId;
+              setMessageAlert(null);
+              setActiveDmThreadId(targetId);
+              setDmSubView('thread');
+              setVoiceStageOpen(false);
+            }}
+            className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
+          >
+            <Avatar
+              name={messageAlert.title}
+              avatarUrl={messageAlert.avatarUrl}
+              size="sm"
+              online
+            />
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5">
+                <MessageSquare className="w-3 h-3 text-[var(--kora-accent)] shrink-0" />
+                <span className="text-xs font-bold text-white truncate">
+                  {messageAlert.title}
+                </span>
+              </div>
+              <div className="text-[11px] text-zinc-300 truncate mt-0.5">
+                {messageAlert.body}
+              </div>
+            </div>
+          </button>
+          <button
+            type="button"
+            onClick={() => setMessageAlert(null)}
+            aria-label="Bildirimi Kapat"
+            className="text-zinc-400 hover:text-white p-1 rounded-lg hover:bg-white/5 shrink-0 cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Subtle Toast Notification */}
       {toastMessage && (

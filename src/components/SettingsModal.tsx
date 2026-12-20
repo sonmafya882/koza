@@ -2050,48 +2050,6 @@ export function SettingsModal({
                   </div>
                 </div>
 
-                {/* Sunucu Panel Düzeni (Discord Tarzı vs Klasik Çekmece) */}
-                <div className="p-4 rounded-2xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)] space-y-3">
-                  <div>
-                    <div className="text-xs font-semibold text-white">{t(lang, 'layoutSectionTitle')}</div>
-                    <div className="text-[11px] text-zinc-400 mt-0.5">
-                      {t(lang, 'layoutSectionDesc')}
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    {[
-                      {
-                        id: 'discord' as const,
-                        title: 'Discord Tarzı (Sol Sabit Panel)',
-                        desc: 'Sunucu simgeleri en solda dikey şeritte, kanallar hemen yanında sabit durur.',
-                      },
-                      {
-                        id: 'drawer' as const,
-                        title: 'Klasik Açılır Çekmece',
-                        desc: 'Sunucu ve kanallar sol kenardan çekilerek açılır, sohbet alanı tam genişlik kullanır.',
-                      },
-                    ].map((opt) => {
-                      const active = appPreferences.sidebarLayout === opt.id;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          data-testid={`layout-option-${opt.id}`}
-                          onClick={() => onUpdateAppPreferences({ sidebarLayout: opt.id })}
-                          className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
-                            active
-                              ? 'border-[var(--kora-accent)] bg-[var(--kora-accent-soft)] text-white'
-                              : 'border-[var(--kora-hairline)] bg-[var(--kora-elevated)]/60 text-zinc-300 hover:border-white/25'
-                          }`}
-                        >
-                          <div className="text-xs font-semibold">{opt.title}</div>
-                          <div className="text-[11px] text-zinc-400 mt-1">{opt.desc}</div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
                 {/* Theme Surface, Font Size & Time Format */}
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div className="p-3.5 rounded-xl bg-[var(--kora-canvas)] border border-[var(--kora-hairline)] space-y-2">
@@ -2479,8 +2437,8 @@ export function SettingsModal({
                   },
                   {
                     key: 'showStatusInServers' as const,
-                    title: 'Özel Durumumu Sunucularda Paylaş',
-                    desc: 'Durum mesajınızın ve ikonunuzun sunucu üyelerine görünür olmasını kontrol eder.',
+                    title: 'Özel Durumumu Arkadaşlarla Paylaş',
+                    desc: 'Durum mesajınızın ve ikonunuzun arkadaşlarınız ve gruplarda görünür olmasını kontrol eder.',
                   },
                   {
                     key: 'sendTypingIndicator' as const,
@@ -2490,7 +2448,7 @@ export function SettingsModal({
                   {
                     key: 'allowDmFromNonFriends' as const,
                     title: 'Arkadaş Olmayanlardan DM İsteği Kabul Et',
-                    desc: 'Aynı sunucudaki arkadaş listenizde olmayan kişilerden direkt mesaj alın.',
+                    desc: 'Arkadaş listenizde olmayan kişilerden direkt mesaj alın.',
                   },
                 ].map((item) => (
                   <div

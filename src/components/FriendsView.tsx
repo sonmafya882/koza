@@ -40,6 +40,20 @@ export function FriendsView({
   const [usernameInput, setUsernameInput] = useState('');
   const [statusMsg, setStatusMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [busyRelationId, setBusyRelationId] = useState<string | null>(null);
+
+  const handleRelationAction = async (
+    relationId: string,
+    action: (id: string) => Promise<void>,
+  ) => {
+    if (busyRelationId) return;
+    setBusyRelationId(relationId);
+    try {
+      await action(relationId);
+    } finally {
+      setBusyRelationId((prev) => (prev === relationId ? null : prev));
+    }
+  };
 
   const accepted = friends.filter((f) => f.status === 'accepted');
   const onlineFriends = accepted.filter((f) => f.peer.online);
@@ -371,17 +385,19 @@ export function FriendsView({
                       {rel.direction === 'incoming' && (
                         <button
                           type="button"
-                          onClick={() => void onAcceptFriend(rel.id)}
-                          className="px-3 py-1.5 rounded-xl bg-[var(--kora-accent)] hover:bg-[var(--kora-accent-hover)] text-[var(--kora-accent-fg)] text-xs font-bold flex items-center gap-1 cursor-pointer"
+                          disabled={busyRelationId === rel.id}
+                          onClick={() => void handleRelationAction(rel.id, onAcceptFriend)}
+                          className="px-3 py-1.5 rounded-xl bg-[var(--kora-accent)] hover:bg-[var(--kora-accent-hover)] disabled:opacity-55 text-[var(--kora-accent-fg)] text-xs font-bold flex items-center gap-1 cursor-pointer disabled:cursor-wait"
                         >
                           <Check className="w-3.5 h-3.5" />
-                          <span>Kabul Et</span>
+                          <span>{busyRelationId === rel.id ? '...' : 'Kabul Et'}</span>
                         </button>
                       )}
                       <button
                         type="button"
-                        onClick={() => void onRemoveFriend(rel.id)}
-                        className="px-3 py-1.5 rounded-xl bg-[var(--kora-elevated)] hover:bg-rose-500/20 text-xs font-medium text-zinc-300 hover:text-rose-300 cursor-pointer"
+                        disabled={busyRelationId === rel.id}
+                        onClick={() => void handleRelationAction(rel.id, onRemoveFriend)}
+                        className="px-3 py-1.5 rounded-xl bg-[var(--kora-elevated)] hover:bg-rose-500/20 disabled:opacity-55 text-xs font-medium text-zinc-300 hover:text-rose-300 cursor-pointer disabled:cursor-wait"
                       >
                         {rel.direction === 'incoming' ? 'Reddet' : 'İptal Et'}
                       </button>

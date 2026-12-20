@@ -86,6 +86,7 @@ interface VoiceStageViewProps {
   onOpenGoLive?: () => void;
   onStopStream?: () => void;
   onUnlockAudio: () => void;
+  onReconnect?: () => void;
   onRetryMicrophone: () => void;
   onToggleMute: () => void;
   onToggleDeafen: () => void;
@@ -143,6 +144,7 @@ export function VoiceStageView({
   onOpenGoLive,
   onStopStream,
   onUnlockAudio,
+  onReconnect,
   onRetryMicrophone,
   onToggleMute,
   onToggleDeafen,
@@ -425,6 +427,42 @@ export function VoiceStageView({
 
       {/* Main Scrollable Stage Body */}
       <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-6">
+        {audioPlaybackBlocked && (
+          <div
+            role="alert"
+            className="max-w-5xl mx-auto px-4 py-2.5 rounded-xl bg-[var(--kora-accent-soft)] border border-[var(--kora-accent-ring)] text-xs text-white flex flex-wrap items-center justify-between gap-3"
+          >
+            <span>Tarayıcı karşı tarafın sesini engelledi. Duymak için etkinleştirin.</span>
+            <button
+              type="button"
+              onClick={onUnlockAudio}
+              className="px-3 py-1.5 rounded-lg bg-[var(--kora-accent)] hover:bg-[var(--kora-accent-hover)] text-[var(--kora-accent-fg)] font-bold whitespace-nowrap cursor-pointer"
+            >
+              Sesi Etkinleştir
+            </button>
+          </div>
+        )}
+
+        {connectionState === 'reconnecting' && participants.length > 1 && (
+          <div
+            role="status"
+            className="max-w-5xl mx-auto px-4 py-2.5 rounded-xl bg-amber-500/15 border border-amber-400/35 text-xs text-amber-100 flex flex-wrap items-center justify-between gap-3"
+          >
+            <span>
+              Ses bağlantısı kurulamadı veya koptu. Ağ/güvenlik duvarı engelliyor olabilir.
+            </span>
+            {onReconnect && (
+              <button
+                type="button"
+                onClick={onReconnect}
+                className="px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-zinc-950 font-bold whitespace-nowrap cursor-pointer"
+              >
+                Bağlantıyı Yenile
+              </button>
+            )}
+          </div>
+        )}
+
         {voiceNotice && (
           <div
             role="status"

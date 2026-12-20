@@ -13,10 +13,10 @@ const SIZE_CLASSES: Record<NonNullable<KoraBrandMarkProps['size']>, string> = {
 
 const SVG_SIZES: Record<NonNullable<KoraBrandMarkProps['size']>, string> = {
   xs: 'w-3.5 h-3.5',
-  sm: 'w-4 h-4',
-  md: 'w-5 h-5',
-  lg: 'w-6 h-6',
-  xl: 'w-8 h-8',
+  sm: 'w-4.5 h-4.5',
+  md: 'w-5.5 h-5.5',
+  lg: 'w-7 h-7',
+  xl: 'w-9 h-9',
 };
 
 export function KoraBrandMark({ size = 'md', className = '' }: KoraBrandMarkProps) {
@@ -31,16 +31,18 @@ export function KoraBrandMark({ size = 'md', className = '' }: KoraBrandMarkProp
         aria-hidden="true"
       >
         <defs>
-          <linearGradient id="koraPrismDynamic" x1="5" y1="5" x2="27" y2="27" gradientUnits="userSpaceOnUse">
+          <linearGradient id="koraKMarkGrad" x1="6" y1="5" x2="26" y2="27" gradientUnits="userSpaceOnUse">
             <stop offset="0%" style={{ stopColor: 'var(--kora-accent-hover)' }} />
             <stop offset="55%" style={{ stopColor: 'var(--kora-accent)' }} />
             <stop offset="100%" style={{ stopColor: 'var(--kora-secondary)' }} />
           </linearGradient>
         </defs>
-        <rect x="6" y="6" width="5.2" height="20" rx="2.6" fill="url(#koraPrismDynamic)" />
         <path
-          d="M13.5 16L22.8 6.8C23.8 5.8 25.4 5.8 26.3 6.8C27.2 7.8 27.2 9.3 26.2 10.3L18.9 16L26.2 21.7C27.2 22.7 27.2 24.2 26.3 25.2C25.4 26.2 23.8 26.2 22.8 25.2L13.5 16Z"
-          fill="url(#koraPrismDynamic)"
+          d="M9 6.5V25.5M23.5 6.5L11.5 16.5L23.5 25.5"
+          stroke="url(#koraKMarkGrad)"
+          strokeWidth="4.4"
+          strokeLinecap="round"
+          strokeLinejoin="round"
         />
       </svg>
     </span>

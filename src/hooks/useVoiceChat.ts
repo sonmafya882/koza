@@ -160,13 +160,37 @@ async function applyAudioSenderBitrate(sender: RTCRtpSender) {
   }
 }
 
-const RTC_CONFIG: RTCConfiguration = {
-  iceServers: [
+function buildRtcConfig(): RTCConfiguration {
+  const iceServers: RTCIceServer[] = [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun2.l.google.com:19302' },
     { urls: 'stun:stun.cloudflare.com:3478' },
-  ],
-};
+    { urls: 'stun:global.stun.twilio.com:3478' },
+  ];
+
+  const env = (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env;
+  const rawTurnUrls = env?.VITE_TURN_URLS?.trim();
+  if (rawTurnUrls) {
+    const urls = rawTurnUrls
+      .split(',')
+      .map((u: string) => u.trim())
+      .filter(Boolean);
+    if (urls.length > 0) {
+      const turnServer: RTCIceServer = { urls };
+      if (env?.VITE_TURN_USERNAME?.trim()) turnServer.username = env.VITE_TURN_USERNAME.trim();
+      if (env?.VITE_TURN_CREDENTIAL?.trim()) turnServer.credential = env.VITE_TURN_CREDENTIAL.trim();
+      iceServers.push(turnServer);
+    }
+  }
+
+  return {
+    iceServers,
+    iceCandidatePoolSize: 4,
+  };
+}
+
+const RTC_CONFIG: RTCConfiguration = buildRtcConfig();
 
 function downsampleFloat32ToInt16Base64(
   input: Float32Array,
@@ -318,6 +342,7 @@ export function useVoiceChat({
   const lastMeterUpdateMsRef = useRef(0);
   const relayFallbackRef = useRef(false);
   const relayFallbackTimerRef = useRef<number | null>(null);
+  const peerRetryTimersRef = useRef<Map<string, number>>(new Map());
   const mobileDeviceRef = useRef<boolean>(isMobileVoiceDevice());
 
   const isPeerP2pConnected = useCallback((pc: RTCPeerConnection | undefined) => {
@@ -436,6 +461,11 @@ export function useVoiceChat({
         audioElsRef.current.delete(peerUserId);
       }
       pendingIceRef.current.delete(peerUserId);
+      const retryTimer = peerRetryTimersRef.current.get(peerUserId);
+      if (retryTimer !== undefined) {
+        window.clearTimeout(retryTimer);
+        peerRetryTimersRef.current.delete(peerUserId);
+      }
       recomputeConnectionState();
     },
     [recomputeConnectionState, syncRemoteVideoState],
@@ -899,25 +929,28 @@ export function useVoiceChat({
           if (ctx.state === 'suspended') {
             ctx.resume().catch(() => {});
           }
-          // If AudioContext woke up after initial join on mobile iOS/Android, swap peers to processed stream
-          if (
+          // Swap peer senders between processed WebAudio track and raw mic track if AudioContext sleeps/wakes
+          const wantProcessed =
             ctx.state === 'running' &&
             outboundDestRef.current &&
-            localStreamRef.current !== outboundDestRef.current.stream
-          ) {
-            const processedTrack = outboundDestRef.current.stream.getAudioTracks()[0] ?? null;
-            if (processedTrack) {
+            outboundDestRef.current.stream.getAudioTracks().length > 0;
+          const desiredStream = wantProcessed ? outboundDestRef.current!.stream : rawStreamRef.current;
+          if (desiredStream && localStreamRef.current !== desiredStream) {
+            const desiredTrack = desiredStream.getAudioTracks()[0] ?? null;
+            if (desiredTrack) {
               const activeNow =
                 !mutedRef.current &&
                 !serverMutedRef.current &&
                 !deafenedRef.current &&
                 (voiceSettingsRef.current.inputMode !== 'ptt' || pttActiveRef.current);
-              processedTrack.enabled = activeNow;
-              localStreamRef.current = outboundDestRef.current.stream;
+              desiredTrack.enabled = activeNow;
+              localStreamRef.current = desiredStream;
               for (const pc of peersRef.current.values()) {
-                const audioSender = pc.getSenders().find((s) => s.track?.kind === 'audio');
+                const audioSender = pc
+                  .getSenders()
+                  .find((s) => s.track?.kind === 'audio' || s.track === null);
                 if (audioSender) {
-                  void audioSender.replaceTrack(processedTrack).catch(() => {});
+                  void audioSender.replaceTrack(desiredTrack).catch(() => {});
                 }
               }
             }
@@ -1019,14 +1052,103 @@ export function useVoiceChat({
     setAudioPlaybackBlocked(blocked);
   }, []);
 
+  const attachLocalAudioToPeer = useCallback((pc: RTCPeerConnection) => {
+    const stream = localStreamRef.current;
+    const audioTrack = stream?.getAudioTracks()[0] ?? null;
+    if (audioTrack && stream) {
+      const enabled =
+        !mutedRef.current &&
+        !serverMutedRef.current &&
+        !deafenedRef.current &&
+        (voiceSettingsRef.current.inputMode !== 'ptt' || pttActiveRef.current);
+      audioTrack.enabled = enabled;
+
+      const audioSender = pc
+        .getSenders()
+        .find((s) => s.track?.kind === 'audio' || (s.track === null && pc.getTransceivers().some((t) => t.sender === s && t.receiver.track?.kind === 'audio')));
+      if (audioSender) {
+        if (audioSender.track !== audioTrack) {
+          void audioSender.replaceTrack(audioTrack).catch(() => {});
+        }
+        const transceivers = pc.getTransceivers?.() ?? [];
+        for (const t of transceivers) {
+          if (t.sender === audioSender && t.direction === 'recvonly') {
+            t.direction = 'sendrecv';
+          }
+        }
+        void applyAudioSenderBitrate(audioSender);
+      } else {
+        const sender = pc.addTrack(audioTrack, stream);
+        void applyAudioSenderBitrate(sender);
+      }
+      return;
+    }
+
+    const hasAudioTransceiver = (pc.getTransceivers?.() ?? []).some(
+      (t) => t.receiver.track?.kind === 'audio' || t.sender.track?.kind === 'audio',
+    );
+    if (!hasAudioTransceiver) {
+      pc.addTransceiver('audio', { direction: 'recvonly' });
+    }
+  }, []);
+
+  const setLocalDescriptionWithOpusFallback = useCallback(
+    async (pc: RTCPeerConnection, desc: RTCSessionDescriptionInit) => {
+      try {
+        await pc.setLocalDescription({
+          type: desc.type,
+          sdp: tuneOpusSdp(desc.sdp),
+        });
+      } catch {
+        await pc.setLocalDescription(desc);
+      }
+    },
+    [],
+  );
+
+  const createAndSendOffer = useCallback(
+    async (
+      peerUserId: string,
+      channelId: string,
+      pc: RTCPeerConnection,
+      st: PeerNegotiationState,
+      options?: { iceRestart?: boolean },
+    ) => {
+      if (st.makingOffer || pc.signalingState === 'closed') return;
+      if (!options?.iceRestart && pc.signalingState !== 'stable') return;
+      try {
+        st.makingOffer = true;
+        attachLocalAudioToPeer(pc);
+        const offer = await pc.createOffer(
+          options?.iceRestart ? { iceRestart: true } : undefined,
+        );
+        if (String(pc.signalingState) === 'closed') return;
+        if (!options?.iceRestart && pc.signalingState !== 'stable') return;
+        await setLocalDescriptionWithOpusFallback(pc, offer);
+        if (pc.localDescription) {
+          sendVoiceSignal(peerUserId, channelId, { sdp: pc.localDescription.toJSON() });
+        }
+      } catch (err) {
+        console.warn('WebRTC offer oluşturulamadı:', err);
+      } finally {
+        st.makingOffer = false;
+      }
+    },
+    [attachLocalAudioToPeer, sendVoiceSignal, setLocalDescriptionWithOpusFallback],
+  );
+
   const ensurePeerConnection = useCallback(
     (peerUserId: string, channelId: string, initiateOffer: boolean): RTCPeerConnection => {
       const existing = peersRef.current.get(peerUserId);
-      if (existing) return existing;
+      if (existing) {
+        attachLocalAudioToPeer(existing);
+        return existing;
+      }
 
       const pc = new RTCPeerConnection(RTC_CONFIG);
       peersRef.current.set(peerUserId, pc);
-      const polite = currentUserId ? currentUserId.localeCompare(peerUserId) > 0 : true;
+      // Strictly locale-independent ASCII comparison matching shouldInitiateWebRtcPeer
+      const polite = currentUserId ? currentUserId > peerUserId : true;
       const st: PeerNegotiationState = {
         polite,
         makingOffer: false,
@@ -1035,6 +1157,27 @@ export function useVoiceChat({
       };
       peerStateRef.current.set(peerUserId, st);
 
+      const scheduleIceRetry = () => {
+        if (!initiateOffer || peerRetryTimersRef.current.has(peerUserId)) return;
+        const timer = window.setTimeout(() => {
+          peerRetryTimersRef.current.delete(peerUserId);
+          const currentPc = peersRef.current.get(peerUserId);
+          if (!currentPc || currentPc !== pc || !activeChannelRef.current) return;
+          if (isPeerP2pConnected(currentPc)) return;
+          st.canNegotiate = true;
+          void createAndSendOffer(peerUserId, channelId, currentPc, st, { iceRestart: true });
+        }, 4500);
+        peerRetryTimersRef.current.set(peerUserId, timer);
+      };
+
+      const clearIceRetry = () => {
+        const timer = peerRetryTimersRef.current.get(peerUserId);
+        if (timer !== undefined) {
+          window.clearTimeout(timer);
+          peerRetryTimersRef.current.delete(peerUserId);
+        }
+      };
+
       pc.onicecandidate = (event) => {
         if (event.candidate) {
           sendVoiceSignal(peerUserId, channelId, { candidate: event.candidate.toJSON() });
@@ -1042,13 +1185,28 @@ export function useVoiceChat({
       };
 
       pc.oniceconnectionstatechange = () => {
-        if (pc.iceConnectionState === 'failed' && typeof pc.restartIce === 'function') {
-          pc.restartIce();
+        const state = pc.iceConnectionState;
+        if (state === 'connected' || state === 'completed') {
+          clearIceRetry();
+        } else if (state === 'failed') {
+          clearIceRetry();
+          if (initiateOffer) {
+            void createAndSendOffer(peerUserId, channelId, pc, st, { iceRestart: true });
+          } else if (typeof pc.restartIce === 'function') {
+            pc.restartIce();
+          }
+        } else if (state === 'disconnected' || state === 'checking') {
+          scheduleIceRetry();
         }
         recomputeConnectionState();
       };
 
       pc.onconnectionstatechange = () => {
+        if (pc.connectionState === 'connected') {
+          clearIceRetry();
+        } else if (pc.connectionState === 'failed') {
+          scheduleIceRetry();
+        }
         recomputeConnectionState();
       };
 
@@ -1084,6 +1242,7 @@ export function useVoiceChat({
         if (!audioEl) {
           audioEl = document.createElement('audio');
           audioEl.autoplay = true;
+          audioEl.setAttribute('autoplay', '');
           audioEl.setAttribute('playsinline', 'true');
           audioEl.style.display = 'none';
           document.body.appendChild(audioEl);
@@ -1100,35 +1259,12 @@ export function useVoiceChat({
         recomputeConnectionState();
       };
 
-      pc.onnegotiationneeded = async () => {
-        if (!st.canNegotiate || st.makingOffer) return;
-        try {
-          st.makingOffer = true;
-          const offer = await pc.createOffer();
-          if (pc.signalingState !== 'stable') return;
-          await pc.setLocalDescription({
-            type: offer.type,
-            sdp: tuneOpusSdp(offer.sdp),
-          });
-          if (pc.localDescription) {
-            sendVoiceSignal(peerUserId, channelId, { sdp: pc.localDescription.toJSON() });
-          }
-        } catch {
-          // Ignore transient negotiation conflict
-        } finally {
-          st.makingOffer = false;
-        }
+      pc.onnegotiationneeded = () => {
+        if (!st.canNegotiate || st.makingOffer || pc.signalingState !== 'stable') return;
+        void createAndSendOffer(peerUserId, channelId, pc, st);
       };
 
-      const stream = localStreamRef.current;
-      if (stream && stream.getAudioTracks().length > 0) {
-        for (const track of stream.getAudioTracks()) {
-          const sender = pc.addTrack(track, stream);
-          void applyAudioSenderBitrate(sender);
-        }
-      } else {
-        pc.addTransceiver('audio', { direction: 'recvonly' });
-      }
+      attachLocalAudioToPeer(pc);
 
       const activeBroadcastStream = localVideoStreamRef.current;
       if (activeBroadcastStream && activeBroadcastStream.getTracks().length > 0) {
@@ -1139,10 +1275,28 @@ export function useVoiceChat({
         videoSendersRef.current.set(peerUserId, addedSenders);
       }
 
+      if (initiateOffer) {
+        // Explicit initial offer avoids missed onnegotiationneeded on mobile browsers
+        window.setTimeout(() => {
+          if (peersRef.current.get(peerUserId) === pc && pc.signalingState === 'stable' && !pc.remoteDescription) {
+            void createAndSendOffer(peerUserId, channelId, pc, st);
+          }
+        }, 0);
+        scheduleIceRetry();
+      }
+
       recomputeConnectionState();
       return pc;
     },
-    [currentUserId, recomputeConnectionState, sendVoiceSignal, syncRemoteVideoState],
+    [
+      attachLocalAudioToPeer,
+      createAndSendOffer,
+      currentUserId,
+      isPeerP2pConnected,
+      recomputeConnectionState,
+      sendVoiceSignal,
+      syncRemoteVideoState,
+    ],
   );
 
   const joinVoiceChannel = useCallback(
@@ -1605,11 +1759,13 @@ export function useVoiceChat({
   const handleVoiceSignal = useCallback(
     async (payload: { fromUserId: string; channelId: string; signal: WebRtcSignalPayload }) => {
       if (!activeChannelRef.current || activeChannelRef.current.id !== payload.channelId) return;
+      if (!payload.fromUserId || payload.fromUserId === currentUserId) return;
       if (typeof RTCPeerConnection === 'undefined') return;
 
       const pc = ensurePeerConnection(payload.fromUserId, payload.channelId, false);
+      if (pc.signalingState === 'closed') return;
       const st = peerStateRef.current.get(payload.fromUserId) ?? {
-        polite: true,
+        polite: currentUserId ? currentUserId > payload.fromUserId : true,
         makingOffer: false,
         ignoreOffer: false,
         canNegotiate: false,
@@ -1625,7 +1781,15 @@ export function useVoiceChat({
             return;
           }
 
-          await pc.setRemoteDescription(new RTCSessionDescription(sdp));
+          if (offerCollision && st.polite) {
+            await Promise.all([
+              pc.setLocalDescription({ type: 'rollback' }).catch(() => {}),
+              pc.setRemoteDescription(new RTCSessionDescription(sdp)),
+            ]);
+          } else {
+            await pc.setRemoteDescription(new RTCSessionDescription(sdp));
+          }
+
           const queued = pendingIceRef.current.get(payload.fromUserId) ?? [];
           pendingIceRef.current.delete(payload.fromUserId);
           for (const c of queued) {
@@ -1633,11 +1797,10 @@ export function useVoiceChat({
           }
 
           if (sdp.type === 'offer') {
+            // Guarantee local mic track is attached as sendrecv before creating answer
+            attachLocalAudioToPeer(pc);
             const answer = await pc.createAnswer();
-            await pc.setLocalDescription({
-              type: answer.type,
-              sdp: tuneOpusSdp(answer.sdp),
-            });
+            await setLocalDescriptionWithOpusFallback(pc, answer);
             st.canNegotiate = true;
             if (pc.localDescription) {
               sendVoiceSignal(payload.fromUserId, payload.channelId, {
@@ -1649,7 +1812,7 @@ export function useVoiceChat({
           }
         } else if (candidate) {
           if (st.ignoreOffer) return;
-          if (pc.remoteDescription) {
+          if (pc.remoteDescription && pc.remoteDescription.type) {
             await pc.addIceCandidate(new RTCIceCandidate(candidate)).catch(() => {});
           } else {
             const arr = pendingIceRef.current.get(payload.fromUserId) ?? [];
@@ -1657,11 +1820,17 @@ export function useVoiceChat({
             pendingIceRef.current.set(payload.fromUserId, arr);
           }
         }
-      } catch {
-        // Ignore transient WebRTC negotiation error
+      } catch (err) {
+        console.warn('WebRTC sinyal işleme hatası:', err);
       }
     },
-    [ensurePeerConnection, sendVoiceSignal],
+    [
+      attachLocalAudioToPeer,
+      currentUserId,
+      ensurePeerConnection,
+      sendVoiceSignal,
+      setLocalDescriptionWithOpusFallback,
+    ],
   );
 
   const handleVoiceAudio = useCallback(
@@ -1769,6 +1938,67 @@ export function useVoiceChat({
     };
   }, [cleanupAllPeers, stopLocalAudio, stopLocalVideoStreamOnly, stopPlaybackContext]);
 
+  // Automatically recover AudioContext & blocked remote <audio> on the next user tap/keypress
+  useEffect(() => {
+    if (!audioPlaybackBlocked && !activeVoiceChannel) return;
+    const onGesture = () => {
+      if (audioPlaybackBlocked) {
+        void unlockAudioPlayback();
+      } else if (audioCtxRef.current?.state === 'suspended') {
+        void audioCtxRef.current.resume().catch(() => {});
+      }
+    };
+    window.addEventListener('pointerdown', onGesture, { passive: true });
+    window.addEventListener('keydown', onGesture, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', onGesture);
+      window.removeEventListener('keydown', onGesture);
+    };
+  }, [activeVoiceChannel, audioPlaybackBlocked, unlockAudioPlayback]);
+
+  // Recover microphone stream immediately if tab returns from background with a suspended AudioContext
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState !== 'visible' || !activeChannelRef.current) return;
+      if (audioCtxRef.current && audioCtxRef.current.state !== 'running') {
+        void audioCtxRef.current.resume().catch(() => {});
+      }
+      if (playbackCtxRef.current && playbackCtxRef.current.state !== 'running') {
+        void playbackCtxRef.current.resume().catch(() => {});
+      }
+      if (audioPlaybackBlocked) {
+        void unlockAudioPlayback();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [audioPlaybackBlocked, unlockAudioPlayback]);
+
+  const reconnectPeers = useCallback(() => {
+    const channel = activeChannelRef.current;
+    if (!channel || !currentUserId) return;
+    const peerIds = [...peersRef.current.keys()];
+    for (const peerId of peerIds) {
+      closePeer(peerId);
+    }
+    setVoiceConnectionState('connecting');
+    const participants = voiceParticipantsByChannel[channel.id] ?? [];
+    for (const p of participants) {
+      if (p.userId === currentUserId) continue;
+      const shouldInitiate = shouldInitiateWebRtcPeer(currentUserId, p.userId);
+      ensurePeerConnection(p.userId, channel.id, shouldInitiate);
+    }
+    void unlockAudioPlayback();
+    recomputeConnectionState();
+  }, [
+    closePeer,
+    currentUserId,
+    ensurePeerConnection,
+    recomputeConnectionState,
+    unlockAudioPlayback,
+    voiceParticipantsByChannel,
+  ]);
+
   return {
     activeVoiceChannel,
     muted,
@@ -1794,6 +2024,7 @@ export function useVoiceChat({
     dismissVoiceNotice: () => setVoiceNotice(null),
     dismissStreamError: () => setStreamError(null),
     unlockAudioPlayback,
+    reconnectPeers,
     retryMicrophone,
     updateVoiceSettings,
     joinVoiceChannel,

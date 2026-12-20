@@ -20,6 +20,7 @@ import {
 } from 'firebase/firestore';
 import type { User as FirebaseUser } from 'firebase/auth';
 import {
+  auth,
   firestoreDb,
   handleFirestoreError,
   OperationType,
@@ -2949,16 +2950,22 @@ export async function joinDmVoiceInFirestore(input: {
   muted: boolean;
   deafened: boolean;
 }): Promise<void> {
+  if (!input.threadId || !input.user?.id) return;
   const ref = doc(firestoreDb, 'dm_threads', input.threadId, 'voice_participants', input.user.id);
+  const safeUsername = clampTextField(input.user.username, 32, 'kullanici').trim() || 'kullanici';
+  const safeDisplayName = clampTextField(input.user.displayName, 40, 'Üye').trim() || 'Üye';
+  const safeAvatarUrl =
+    typeof input.user.avatarUrl === 'string' &&
+    input.user.avatarUrl.trim().length > 0 &&
+    input.user.avatarUrl.length <= 150_000
+      ? input.user.avatarUrl
+      : null;
   try {
     await setDoc(ref, {
       userId: input.user.id,
-      username: clampTextField(input.user.username, 32, 'kullanici'),
-      displayName: clampTextField(input.user.displayName, 40, 'Üye'),
-      avatarUrl:
-        typeof input.user.avatarUrl === 'string' && input.user.avatarUrl.length <= 150_000
-          ? input.user.avatarUrl
-          : null,
+      username: safeUsername,
+      displayName: safeDisplayName,
+      avatarUrl: safeAvatarUrl,
       channelId: input.threadId,
       serverId: input.threadId,
       muted: Boolean(input.muted),
@@ -2972,7 +2979,7 @@ export async function joinDmVoiceInFirestore(input: {
       updatedAt: serverTimestamp(),
     });
   } catch (err) {
-    handleFirestoreError(err, OperationType.CREATE, ref.path);
+    handleFirestoreError(err, OperationType.WRITE, ref.path);
   }
 }
 
@@ -3074,6 +3081,8 @@ export function subscribeFriendships(
         const reqId = String(d.requesterId || '');
         const addId = String(d.addresseeId || '');
         const isRequester = reqId === uid;
+        const isAddressee = addId === uid;
+        if (!isRequester && !isAddressee) continue;
         const peerId = isRequester ? addId : reqId;
         const peer = directoryById.get(peerId) || fetchedPeers.get(peerId);
         if (!peer) continue;
@@ -3081,7 +3090,7 @@ export function subscribeFriendships(
         list.push({
           id: String(d.id || r.id),
           status,
-          direction: status === 'accepted' ? 'accepted' : isRequester ? 'outgoing' : 'incoming',
+          direction: status === 'accepted' ? 'accepted' : isAddressee ? 'incoming' : 'outgoing',
           peer,
           createdAt: toMillis(d.createdAt),
         });
@@ -3158,6 +3167,30 @@ export async function sendFriendRequestInFirestore(
 
 export async function acceptFriendInFirestore(relationId: string): Promise<void> {
   const ref = doc(firestoreDb, 'friendships', relationId);
+  await auth.authStateReady().catch(() => {});
+  const myUid = auth.currentUser?.uid || '';
+  if (!myUid) {
+    throw new Error('İsteği kabul etmek için oturum açmış olmanız gerekir.');
+  }
+
+  let snap;
+  try {
+    snap = await resilientGetDoc(ref);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, `friendships/${relationId}`);
+  }
+
+  if (!snap.exists()) {
+    throw new Error('Bu arkadaşlık isteği artık mevcut değil.');
+  }
+  const data = snap.data() as Record<string, unknown>;
+  if (data.status === 'accepted') {
+    return;
+  }
+  if (String(data.addresseeId || '') !== myUid) {
+    throw new Error('Bu arkadaşlık isteğini yalnızca alıcı kabul edebilir.');
+  }
+
   try {
     await updateDoc(ref, {
       status: 'accepted',
@@ -3633,12 +3666,48 @@ export function subscribeVoiceReactions(
   );
 }
 
+function sanitizeVoiceSignalPayload(signal: WebRtcSignalPayload): WebRtcSignalPayload | null {
+  const clean: WebRtcSignalPayload = {};
+  if (signal.sdp && typeof signal.sdp.type === 'string' && typeof signal.sdp.sdp === 'string') {
+    clean.sdp = {
+      type: signal.sdp.type,
+      sdp: signal.sdp.sdp,
+    };
+  }
+  if (signal.candidate && typeof signal.candidate.candidate === 'string') {
+    const c: RTCIceCandidateInit = {
+      candidate: signal.candidate.candidate,
+    };
+    if (typeof signal.candidate.sdpMid === 'string' || signal.candidate.sdpMid === null) {
+      c.sdpMid = signal.candidate.sdpMid;
+    }
+    if (
+      typeof signal.candidate.sdpMLineIndex === 'number' ||
+      signal.candidate.sdpMLineIndex === null
+    ) {
+      c.sdpMLineIndex = signal.candidate.sdpMLineIndex;
+    }
+    if (
+      typeof signal.candidate.usernameFragment === 'string' ||
+      signal.candidate.usernameFragment === null
+    ) {
+      c.usernameFragment = signal.candidate.usernameFragment;
+    }
+    clean.candidate = c;
+  }
+  if (!clean.sdp && !clean.candidate) return null;
+  return clean;
+}
+
 export async function sendVoiceSignalInFirestore(
   fromUserId: string,
   toUserId: string,
   channelId: string,
   signal: WebRtcSignalPayload,
 ): Promise<void> {
+  if (!fromUserId || !toUserId || fromUserId === toUserId || !channelId) return;
+  const cleanSignal = sanitizeVoiceSignalPayload(signal);
+  if (!cleanSignal) return;
   const signalId = `sig_${crypto.randomUUID()}`;
   const ref = doc(firestoreDb, 'voice_signals', signalId);
   try {
@@ -3647,11 +3716,13 @@ export async function sendVoiceSignalInFirestore(
       fromUserId,
       toUserId,
       channelId,
-      signal,
+      signal: cleanSignal,
       createdAt: serverTimestamp(),
     });
-  } catch {
-    // Ignore transient signaling race if peer disconnected
+  } catch (err) {
+    if (!isFirestoreOfflineError(err)) {
+      console.warn('Ses sinyali gönderilemedi:', err);
+    }
   }
 }
 
@@ -3673,19 +3744,50 @@ export function subscribeMyVoiceSignals(
   return onSnapshot(
     q,
     (snap) => {
+      const sdpBatch: Array<{
+        fromUserId: string;
+        channelId: string;
+        signal: WebRtcSignalPayload;
+      }> = [];
+      const iceBatch: Array<{
+        fromUserId: string;
+        channelId: string;
+        signal: WebRtcSignalPayload;
+      }> = [];
+
       for (const change of snap.docChanges()) {
+        if (change.type === 'removed') {
+          seen.delete(change.doc.id);
+          continue;
+        }
         if (change.type !== 'added' || seen.has(change.doc.id)) continue;
         seen.add(change.doc.id);
+        if (seen.size > 400) {
+          const oldest = seen.values().next().value;
+          if (oldest) seen.delete(oldest);
+        }
         const d = change.doc.data() as Record<string, unknown>;
-        onSignal({
+        const signal = (d.signal || {}) as WebRtcSignalPayload;
+        const payload = {
           fromUserId: String(d.fromUserId || ''),
           channelId: String(d.channelId || ''),
-          signal: (d.signal || {}) as WebRtcSignalPayload,
-        });
+          signal,
+        };
+        if (signal.sdp) {
+          sdpBatch.push(payload);
+        } else {
+          iceBatch.push(payload);
+        }
         deleteDoc(change.doc.ref).catch(() => {});
       }
+
+      for (const payload of sdpBatch) onSignal(payload);
+      for (const payload of iceBatch) onSignal(payload);
     },
-    (error) => handleFirestoreError(error, OperationType.LIST, path),
+    (error) => {
+      if (isFirestoreOfflineError(error)) return;
+      console.warn('Ses sinyali dinleyicisi hatası:', error);
+    },
   );
 }
 

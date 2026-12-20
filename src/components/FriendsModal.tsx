@@ -45,8 +45,22 @@ export function FriendsModal({
   const [statusMsg, setStatusMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [invitedIds, setInvitedIds] = useState<Set<string>>(new Set());
+  const [busyRelationId, setBusyRelationId] = useState<string | null>(null);
 
   if (!open) return null;
+
+  const handleRelationAction = async (
+    relationId: string,
+    action: (id: string) => Promise<void>,
+  ) => {
+    if (busyRelationId) return;
+    setBusyRelationId(relationId);
+    try {
+      await action(relationId);
+    } finally {
+      setBusyRelationId((prev) => (prev === relationId ? null : prev));
+    }
+  };
 
   const accepted = friends.filter((f) => f.status === 'accepted');
   const onlineFriends = accepted.filter((f) => f.peer.online);
@@ -368,17 +382,19 @@ export function FriendsModal({
                       {rel.direction === 'incoming' && (
                         <button
                           type="button"
-                          onClick={() => void onAcceptFriend(rel.id)}
-                          className="px-3 py-1.5 rounded-lg bg-[#2EC486] hover:bg-[#38D493] text-[#08120E] text-xs font-bold flex items-center gap-1"
+                          disabled={busyRelationId === rel.id}
+                          onClick={() => void handleRelationAction(rel.id, onAcceptFriend)}
+                          className="px-3 py-1.5 rounded-lg bg-[#2EC486] hover:bg-[#38D493] disabled:opacity-55 text-[#08120E] text-xs font-bold flex items-center gap-1 disabled:cursor-wait"
                         >
                           <Check className="w-3.5 h-3.5" />
-                          <span>Kabul Et</span>
+                          <span>{busyRelationId === rel.id ? '...' : 'Kabul Et'}</span>
                         </button>
                       )}
                       <button
                         type="button"
-                        onClick={() => void onRemoveFriend(rel.id)}
-                        className="px-3 py-1.5 rounded-lg bg-[#1D2028] hover:bg-rose-500/20 text-xs font-medium text-zinc-300 hover:text-rose-300"
+                        disabled={busyRelationId === rel.id}
+                        onClick={() => void handleRelationAction(rel.id, onRemoveFriend)}
+                        className="px-3 py-1.5 rounded-lg bg-[#1D2028] hover:bg-rose-500/20 disabled:opacity-55 text-xs font-medium text-zinc-300 hover:text-rose-300 disabled:cursor-wait"
                       >
                         {rel.direction === 'incoming' ? 'Reddet' : 'İptal Et'}
                       </button>

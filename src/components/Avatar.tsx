@@ -59,7 +59,12 @@ export function Avatar({
     setImgFailed(false);
   }, [avatarUrl]);
 
-  const safeAvatarUrl = typeof avatarUrl === 'string' && avatarUrl.trim() ? avatarUrl.trim() : null;
+  const rawAvatarUrl = typeof avatarUrl === 'string' && avatarUrl.trim() ? avatarUrl.trim() : null;
+  const isLegacyDiamond =
+    rawAvatarUrl !== null &&
+    (rawAvatarUrl.includes('avatar_neon_abstract_') ||
+      rawAvatarUrl.includes('server_community_emblem_'));
+  const safeAvatarUrl = isLegacyDiamond ? null : rawAvatarUrl;
   const resolvedSrc = useResolvedFileUrl(safeAvatarUrl);
 
   const radiusClass =
