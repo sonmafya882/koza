@@ -17,7 +17,7 @@ const mainActivityPath = path.join(
   'MainActivity.java',
 );
 const resDir = path.join(androidDir, 'app', 'src', 'main', 'res');
-const colorsPath = path.join(resDir, 'values', 'colors.xml');
+const colorsPath = path.join(resDir, 'values', 'ic_launcher_background.xml');
 const iconSource = path.join(rootDir, 'public', 'pwa-512x512.png');
 const maskableSource = path.join(rootDir, 'public', 'pwa-maskable-512x512.png');
 
